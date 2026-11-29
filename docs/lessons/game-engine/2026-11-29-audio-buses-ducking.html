@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio buses and mixing: volume groups and ducking · Game Dev Daily</title>
+<meta name="description" content="How sounds route through music, effects and voice buses into a master, how decibels add up along the way, and how ducking keeps dialogue clear.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-11-29">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Audio buses and mixing: volume groups and ducking</h1>
+  <p class="lede">How sounds route through music, effects and voice buses into a master, how decibels add up along the way, and how ducking keeps dialogue clear.</p>
+</header>
+
+<section data-section="hook">
+  <p>A player drags your music slider down, but only the menu music gets quieter: the level music was started by another script that set its own volume. Later, in a cutscene, the boss theme drowns out the one line of dialogue that explains the plot.</p>
+  <p>Both bugs have one cause: nothing groups the sounds.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A bus is a shared volume knob for a group of sounds</h2>
+  <p>A <dfn>sound player</dfn> is the object that plays one sound: an <code>AudioStreamPlayer</code> in Godot, an <code>AudioSource</code> in Unity. A <dfn>bus</dfn> is a mixing channel that many players feed into. It adds their signals together, runs its effects, applies its own volume, and passes the result on to its parent bus. Every chain ends at the <dfn>master bus</dfn>, which feeds the speakers.</p>
+  <p>Each player chooses one bus and knows nothing else. The settings menu only touches buses.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 240" role="img" aria-label="Three sound players, music, dialogue and footsteps, each feed their own bus: Music at minus 6 decibels, Voice at 0 decibels and SFX at minus 6 decibels. All three buses send into the Master bus at minus 3 decibels, which goes to the output. A dashed arrow from the Voice bus to the Music bus is labelled ducks.">
+      <text class="d-muted" x="95" y="18" text-anchor="middle">players</text>
+      <text class="d-muted" x="310" y="18" text-anchor="middle">buses</text>
+      <rect class="d-box" x="20" y="30" width="150" height="44" rx="6"/>
+      <text class="d-text" x="95" y="57" text-anchor="middle">Music player</text>
+      <rect class="d-box" x="20" y="100" width="150" height="44" rx="6"/>
+      <text class="d-text" x="95" y="127" text-anchor="middle">Dialogue</text>
+      <rect class="d-box" x="20" y="170" width="150" height="44" rx="6"/>
+      <text class="d-text" x="95" y="197" text-anchor="middle">Footsteps, shots</text>
+
+      <path class="d-stroke" d="M170 52 H244"/><path class="d-stroke" d="M238 47 L246 52 L238 57"/>
+      <path class="d-stroke" d="M170 122 H244"/><path class="d-stroke" d="M238 117 L246 122 L238 127"/>
+      <path class="d-stroke" d="M170 192 H244"/><path class="d-stroke" d="M238 187 L246 192 L238 197"/>
+
+      <rect class="d-accent-soft" x="250" y="30" width="120" height="44" rx="6"/>
+      <text class="d-text" x="310" y="49" text-anchor="middle">Music</text>
+      <text class="d-mono" x="310" y="66" text-anchor="middle">-6 dB</text>
+      <rect class="d-accent-soft" x="250" y="100" width="120" height="44" rx="6"/>
+      <text class="d-text" x="310" y="119" text-anchor="middle">Voice</text>
+      <text class="d-mono" x="310" y="136" text-anchor="middle">0 dB</text>
+      <rect class="d-accent-soft" x="250" y="170" width="120" height="44" rx="6"/>
+      <text class="d-text" x="310" y="189" text-anchor="middle">SFX</text>
+      <text class="d-mono" x="310" y="206" text-anchor="middle">-6 dB</text>
+
+      <path class="d-accent d-dash" d="M270 100 V80"/><path class="d-accent" d="M265 85 L270 77 L275 85"/>
+      <text class="d-label" x="280" y="93">ducks</text>
+
+      <path class="d-stroke" d="M370 52 C410 52 410 116 444 118"/>
+      <path class="d-stroke" d="M370 122 H444"/>
+      <path class="d-stroke" d="M370 192 C410 192 410 128 444 126"/>
+      <path class="d-stroke" d="M438 117 L446 122 L438 127"/>
+
+      <rect class="d-box" x="450" y="100" width="100" height="44" rx="6"/>
+      <text class="d-text" x="500" y="119" text-anchor="middle">Master</text>
+      <text class="d-mono" x="500" y="136" text-anchor="middle">-3 dB</text>
+      <path class="d-stroke" d="M550 122 H584"/><path class="d-stroke" d="M578 117 L586 122 L578 127"/>
+      <text class="d-text" x="592" y="127">out</text>
+    </svg>
+    <figcaption>Players pick a bus. Buses send into Master. The dashed arrow is ducking: while the voice bus is busy, the music bus is turned down.</figcaption>
+  </figure>
+
+  <h2>Volume is measured in decibels, and decibels add</h2>
+  <p>Mixers measure volume in <dfn>decibels</dfn> (dB), a logarithmic scale. 0 dB means "leave the signal as it is". Negative values make it quieter. To turn decibels into the number a sample is actually multiplied by, its <dfn>linear gain</dfn>, use <code>gain = 10 ^ (dB / 20)</code>.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th class="num">dB</th><th class="num">Linear gain</th><th>Roughly</th></tr></thead>
+    <tbody>
+      <tr><td class="num">0</td><td class="num">1.00</td><td>unchanged</td></tr>
+      <tr><td class="num">-6</td><td class="num">0.50</td><td>half the amplitude</td></tr>
+      <tr><td class="num">-12</td><td class="num">0.25</td><td>a typical duck</td></tr>
+      <tr><td class="num">-20</td><td class="num">0.10</td><td>quiet background</td></tr>
+      <tr><td class="num">-80</td><td class="num">0.0001</td><td>silent in practice</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Along a path, decibels add. A sound on the Music bus at -6 dB, going into Master at -3 dB, comes out at -9 dB. The linear gains multiply: 0.50 times 0.71 is about 0.35.</p>
+
+  <h2>What happens, in what order, and who owns what</h2>
+  <p>The mixer does not run in your game loop. Both engines mix on a separate audio thread, in blocks of a few milliseconds. For each block, simplified:</p>
+  <ol>
+    <li>Every playing sound writes its samples, scaled by its own volume, into its bus.</li>
+    <li>Each bus sums what it received, runs its effects, applies its volume and mute, and adds the result into its parent.</li>
+    <li>Master does the same, and the result goes to the speakers.</li>
+  </ol>
+  <p>Ownership is split three ways. The player owns its sound and volume. The bus layout, a project asset, owns bus volumes, mutes and effects. Your code owns the decisions, such as moving a bus volume when a slider moves; the change applies from the next block.</p>
+  <p>Summing has a cost. The output can only hold values between -1 and 1. That ceiling is called 0 <dfn>dBFS</dfn>, decibels relative to full scale. Three loud buses that each peak at 0.6 add up to more than 1, and the output <dfn>clips</dfn>: the tops of the waves are cut off and you hear distortion. Keeping buses below the ceiling leaves <dfn>headroom</dfn>.</p>
+
+  <h2>Ducking: turn the music down while someone talks</h2>
+  <p><dfn>Ducking</dfn> means lowering one bus while another is active, usually music under dialogue. It needs three numbers: how far to drop (the duck depth, here -12 dB), how quickly to drop (the <dfn>attack</dfn>) and how quickly to recover (the <dfn>release</dfn>). A fast attack keeps the first word clear; a slow release stops the music pumping up between sentences.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 200" role="img" aria-label="Timeline. A voice line plays for a while. Below it the music gain drops quickly from 0 decibels to minus 12 decibels when the line starts, which is the attack, stays down while the line plays, and climbs back slowly after the line ends, which is the release.">
+      <text class="d-muted" x="12" y="45">voice</text>
+      <rect class="d-accent-soft" x="200" y="28" width="240" height="24" rx="4"/>
+      <text class="d-text" x="320" y="45" text-anchor="middle">voice line playing</text>
+      <text class="d-muted" x="12" y="96">0 dB</text>
+      <text class="d-muted" x="12" y="146">-12 dB</text>
+      <path class="d-dash" d="M80 92 H600"/>
+      <path class="d-dash" d="M80 142 H600"/>
+      <path class="d-accent" d="M80 92 H200 C204 130 208 140 220 142 H440 C470 120 520 96 600 93"/>
+      <path class="d-thin" d="M200 56 V182"/>
+      <path class="d-thin" d="M440 56 V182"/>
+      <text class="d-label" x="208" y="172">attack 0.05 s</text>
+      <text class="d-label" x="452" y="172">release 0.5 s</text>
+      <text class="d-muted" x="600" y="196" text-anchor="end">time</text>
+    </svg>
+    <figcaption>The music gain follows a target: -12 dB while the line plays, 0 dB otherwise. It chases the target fast on the way down and slowly on the way up.</figcaption>
+  </figure>
+
+  <p><strong>Gameplay-driven</strong> ducking is code that knows a line has started and moves the music bus, as the demo and code below do. <strong>Signal-driven</strong> ducking puts an effect on the music bus that listens to the voice bus level, a <dfn>sidechain</dfn>, so it follows the actual sound. Godot's Compressor bus effect has a sidechain setting for this. Unity's Audio Mixer has a Duck Volume effect that you feed with a Send effect on the voice group.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Each strip shows the peak level leaving a bus. An effect fires every 0.75 seconds and a two-second voice line plays every six. Sound stays off until you tick Sound.</p>
+  <p>Watch the Music meter drop when the voice line starts and climb back slowly after it ends. Then push SFX and Master up to +6 dB and fire effects during a voice line until the CLIP light comes on. Untick ducking and compare how much the music competes with the voice.</p>
+
+  <figure class="demo wide" data-demo="mixer">
+    <canvas id="mixer"></canvas>
+    <figcaption>Meters are green below -12 dBFS, amber up to 0 and red above. The triangle is the bus volume. The model simply adds peak levels, the worst case; real signals partly cancel. Sound plays at a reduced, safe volume and the clip light comes from the model.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>LÖVE has sources but no buses, so the Lua builds the bus tree as a table and multiplies gains along the path each frame. It makes its own tones and runs in an empty project: V plays a voice line, Space an effect, M mutes music.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Buses form a tree. Each has a volume in dB and sends to its parent.</span>
+local buses = {
+  master = { db = -3, mute = false },
+  music  = { db = -6, mute = false, parent = "master" },
+  voice  = { db = 0,  mute = false, parent = "master" },
+  sfx    = { db = -6, mute = false, parent = "master" },
+}
+local DUCK_DB = -12   <span class="c">-- how far music drops under dialogue</span>
+local ATTACK  = 0.05  <span class="c">-- seconds: how fast it drops</span>
+local RELEASE = 0.5   <span class="c">-- seconds: how fast it recovers</span>
+local duckDb  = 0     <span class="c">-- current extra gain on the music bus</span>
+
+local function dbToLinear(db) return 10 ^ (db / 20) end
+
+<span class="c">-- Multiply the gains on the path from a bus up to master.</span>
+local function busGain(name)
+  local gain = 1
+  while name do
+    local bus = buses[name]
+    if bus.mute then return 0 end
+<span class="k">    gain = gain * dbToLinear(bus.db)
+    name = bus.parent</span>
+  end
+  return gain
+end
+
+<span class="c">-- A sine tone made in code, so no sound files are needed.</span>
+local function tone(freq, seconds)
+  local rate = 44100
+  local count = math.floor(rate * seconds)
+  local data = love.sound.newSoundData(count, rate, 16, 1)
+  for i = 0, count - 1 do
+    data:setSample(i, 0.5 * math.sin(2 * math.pi * freq * i / rate))
+  end
+  return love.audio.newSource(data)
+end
+
+local players = {}
+
+function love.load()
+  players.music = { source = tone(220, 1), bus = "music" }
+  players.voice = { source = tone(160, 2), bus = "voice" }
+  players.sfx   = { source = tone(880, 0.15), bus = "sfx" }
+  players.music.source:setLooping(true)
+  players.music.source:play()
+end
+
+function love.keypressed(key)
+  if key == "v" then players.voice.source:stop(); players.voice.source:play() end
+  if key == "space" then players.sfx.source:stop(); players.sfx.source:play() end
+  if key == "m" then buses.music.mute = not buses.music.mute end
+end
+
+function love.update(dt)
+  local talking = players.voice.source:isPlaying() and not buses.voice.mute
+  local target = talking and DUCK_DB or 0
+  local timeConstant = (target &lt; duckDb) and ATTACK or RELEASE
+<span class="k">  duckDb = duckDb + (target - duckDb) * (1 - math.exp(-dt / timeConstant))</span>
+  for _, p in pairs(players) do
+    local gain = busGain(p.bus)
+    if p.bus == "music" then gain = gain * dbToLinear(duckDb) end
+    p.source:setVolume(math.min(gain, 1))
+  end
+end
+
+function love.draw()
+  love.graphics.print(string.format("music duck: %.1f dB", duckDb), 10, 10)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. Build the buses in the Audio panel at the bottom of the editor:</span>
+<span class="c"># add Music, Voice and SFX, each sending to Master. The layout is saved in</span>
+<span class="c"># res://default_bus_layout.tres. Set each AudioStreamPlayer's Bus property.</span>
+extends Node
+
+@onready var voice: AudioStreamPlayer = $Voice   <span class="c"># Bus = "Voice"</span>
+
+const DUCK_DB := -12.0
+const ATTACK := 0.05
+const RELEASE := 0.5
+var duck_db := 0.0
+var music_db := -6.0   <span class="c"># the player's setting</span>
+
+<span class="c"># Connect a settings HSlider (0 to 1) to this.</span>
+func set_music_slider(linear: float) -&gt; void:
+    music_db = linear_to_db(maxf(linear, 0.0001))
+
+func _ready() -&gt; void:
+    process_mode = Node.PROCESS_MODE_ALWAYS   <span class="c"># keep mixing while paused</span>
+
+func _process(delta: float) -&gt; void:
+    var target: float = DUCK_DB if voice.playing else 0.0
+    var time_constant: float = ATTACK if target &lt; duck_db else RELEASE
+    duck_db += (target - duck_db) * (1.0 - exp(-delta / time_constant))
+    var music := AudioServer.get_bus_index("Music")
+<span class="k">    AudioServer.set_bus_volume_db(music, music_db + duck_db)</span></code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 / 2022 LTS. Create an Audio Mixer asset with groups Music, Voice</span>
+<span class="c">// and SFX under Master. Set each AudioSource's Output to its group.</span>
+<span class="c">// Select the Music group, right-click Volume in the Inspector, expose it</span>
+<span class="c">// to script, and rename the exposed parameter "MusicVolume".</span>
+using UnityEngine;
+using UnityEngine.Audio;
+
+public class MusicDucker : MonoBehaviour
+{
+    [SerializeField] AudioMixer mixer;
+    [SerializeField] AudioSource voice;   <span class="c">// Output = Voice group</span>
+
+    const float DuckDb = -12f, Attack = 0.05f, Release = 0.5f;
+    float duckDb = 0f;
+    float musicDb = -6f;   <span class="c">// the player's setting</span>
+
+    <span class="c">// Hook a UI Slider (0 to 1) to this.</span>
+    public void SetMusicSlider(float linear)
+    {
+        musicDb = 20f * Mathf.Log10(Mathf.Max(linear, 0.0001f));
+    }
+
+    void Update()
+    {
+        float target = voice.isPlaying ? DuckDb : 0f;
+        float timeConstant = target &lt; duckDb ? Attack : Release;
+        float dt = Time.unscaledDeltaTime;   <span class="c">// still runs when timeScale is 0</span>
+        duckDb += (target - duckDb) * (1f - Mathf.Exp(-dt / timeConstant));
+<span class="k">        mixer.SetFloat("MusicVolume", Mathf.Max(musicDb + duckDb, -80f));</span>
+    }
+}</code></pre>
+  </div>
+  <p>The highlighted smoothing line covers about 63% of the remaining distance every <code>timeConstant</code> seconds, at any frame rate.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Setting volume on each player instead of the bus.</strong> The menu must then find every player, and later spawns start at the wrong volume. Keep player volumes for per-sound balance.</li>
+    <li><strong>Feeding a 0 to 1 slider straight in as decibels.</strong> Mapping a slider linearly onto -80 to 0 dB leaves most of its travel almost silent. Convert with <code>20 * log10(value)</code> instead, and treat 0 specially, because the logarithm of 0 is minus infinity. Save the slider value, not the dB value.</li>
+    <li><strong>A player whose bus is missing.</strong> If a Godot player's <code>bus</code> names a bus that does not exist, for example after a rename, it falls back to Master and ignores the music slider. A Unity <code>AudioSource</code> with no Output group bypasses the mixer completely.</li>
+    <li><strong>No headroom on Master.</strong> Everything sums. Keep buses low enough that busy moments do not clip; a limiter on Master is a safety net, not the mix.</li>
+    <li><strong>Ducking that freezes on pause.</strong> Unity's <code>Time.deltaTime</code> is 0 when <code>timeScale</code> is 0, and a paused Godot node stops processing unless its process mode says otherwise. The music then never ducks or never recovers.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>The Master, Music, Effects and Voice sliders in most PC game settings menus are bus volumes, which is why one slider affects every sound of its kind.</p>
+  <p>Dedicated audio middleware is built around the same idea. FMOD Studio routes events through group buses and adds VCAs, volume controls that scale several buses at once without carrying audio themselves. Audiokinetic Wwise organises sound into a hierarchy of audio busses and supports ducking between them.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>In your own project, create Music, SFX and Voice buses under Master, and point every existing sound player at one of them. Add a settings slider for each bus that converts its 0 to 1 value to decibels. Then add the ducking code above, or the engine's sidechain effect, for any dialogue or narration.</p>
+  <p>You are done when the music slider changes all music, including music started after you moved it, and a voice line plays clearly over your loudest track.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A bus groups sounds: players feed it, it sums them, applies effects and volume, and sends the result to its parent, ending at Master.</li>
+    <li>Decibels add along the path; linear gains multiply. Convert with <code>10 ^ (dB / 20)</code> and <code>20 * log10(gain)</code>.</li>
+    <li>Buses sum, so leave headroom below 0 dBFS or the output clips.</li>
+    <li>Ducking lowers music while dialogue plays, with a fast attack and a slow release. Drive it from gameplay code or from a sidechain effect.</li>
+    <li>Players own their sound, the bus layout owns group volumes and effects, and your code owns when those change.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we place sounds in the world: how distance attenuation and panning make a sound seem to come from somewhere relative to the listener.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine documentation, <cite>Audio buses</cite> (tutorial), and the class references for <cite>AudioServer</cite>, <cite>AudioStreamPlayer</cite> and <cite>AudioEffectCompressor</cite>.</li>
+    <li>Unity Manual, <cite>Audio Mixer</cite>, <cite>Duck Volume Audio Effect</cite> and <cite>Send Effect</cite>, and the scripting reference for <cite>AudioMixer.SetFloat</cite>.</li>
+    <li>LÖVE wiki, <cite>love.sound.newSoundData</cite> and <cite>Source:setVolume</cite>.</li>
+    <li>Audiokinetic, <cite>Wwise documentation</cite>, sections on busses and ducking; Firelight Technologies, <cite>FMOD Studio documentation</cite>, sections on group buses and VCAs.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---- model: same names and numbers as the Lua ----
+  var ATTACK = 0.05, RELEASE = 0.5;
+  var SFX_EVERY = 0.75, VOICE_EVERY = 6, VOICE_LEN = 2, SFX_DECAY = 0.12;
+  var FLOOR = -48, CEIL = 6;
+  var ORDER = ['music', 'voice', 'sfx', 'master'];
+  var NAMES = { music: 'Music', voice: 'Voice', sfx: 'SFX', master: 'Master' };
+  var buses = {
+    master: { db: -3, mute: false },
+    music: { db: -6, mute: false, parent: 'master' },
+    voice: { db: 0, mute: false, parent: 'master' },
+    sfx: { db: -6, mute: false, parent: 'master' }
+  };
+  var duckDb = 0;
+  var t = 0;
+  var voiceStart = -100, sfxTime = -100;
+  var nextSfx = 0.4, nextVoice = 1;
+  var meter = { music: FLOOR, voice: FLOOR, sfx: FLOOR, master: FLOOR };
+  var clipHold = 0;
+  var out = { music: 0, voice: 0, sfx: 0, master: 0 };
+
+  function dbToLinear(db) { return Math.pow(10, db / 20); }
+  function linToDb(g) { return g > 0 ? 20 * Math.log10(g) : -Infinity; }
+  function busGain(name) { var b = buses[name]; return b.mute ? 0 : dbToLinear(b.db); }
+
+  function voicePlaying() { return t - voiceStart >= 0 && t - voiceStart < VOICE_LEN; }
+  function sourceAmp(name) {
+    if (name === 'music') return 0.5 * (0.8 + 0.2 * Math.sin(2 * Math.PI * 0.5 * t));
+    if (name === 'voice') {
+      if (!voicePlaying()) return 0;
+      return 0.6 * (0.55 + 0.45 * Math.abs(Math.sin(Math.PI * 3 * (t - voiceStart))));
+    }
+    var age = t - sfxTime;
+    return age >= 0 ? 0.8 * Math.exp(-age / SFX_DECAY) : 0;
+  }
+
+  function fireSfx() { sfxTime = t; audioSfx(); }
+  function playVoice() { voiceStart = t; }
+
+  // ---- controls ----
+  function fmtDb(v) { return (v > 0 ? '+' : '') + v.toFixed(0) + ' dB'; }
+  var ui = DemoKit.controls('[data-demo="mixer"]');
+  var sliders = {};
+  ORDER.forEach(function (name) {
+    sliders[name] = ui.slider({
+      label: NAMES[name] + ' bus', min: -40, max: 6, step: 1, value: buses[name].db, format: fmtDb,
+      onInput: function (v) { buses[name].db = v; refresh(); }
+    });
+  });
+  ['music', 'voice', 'sfx'].forEach(function (name) {
+    ui.toggle({ label: 'Mute ' + NAMES[name], value: false,
+      onChange: function (v) { buses[name].mute = v; refresh(); } });
+  });
+  var duckOn = ui.toggle({ label: 'Duck music under voice', value: true, onChange: refresh });
+  var duckDepth = ui.slider({ label: 'Duck amount', min: -24, max: 0, step: 1, value: -12, format: fmtDb, onInput: refresh });
+  ui.button({ label: 'Play voice line', onClick: function () { playVoice(); refresh(); } });
+  ui.button({ label: 'Fire SFX', onClick: function () { fireSfx(); refresh(); } });
+  var auto = ui.toggle({ label: 'Auto-play events', value: true, onChange: function (v) {
+    if (v) { nextSfx = t + 0.2; nextVoice = t + 0.5; }
+  } });
+  var sound = ui.toggle({ label: 'Sound (generated tones)', value: false, onChange: function (v) {
+    if (v) startAudio(); else stopAudio();
+  } });
+
+  // ---- optional Web Audio mirror of the model. Created only when Sound is ticked. ----
+  var ac = null, nodes = null, lastStep = 0;
+  function startAudio() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { sound.set(false); return; }
+    if (!ac) {
+      try { ac = new AC(); } catch (e) { ac = null; sound.set(false); return; }
+      var safety = ac.createGain(); safety.gain.value = 0.25; safety.connect(ac.destination);
+      nodes = { bus: {}, src: {} };
+      nodes.bus.master = ac.createGain(); nodes.bus.master.connect(safety);
+      ['music', 'voice', 'sfx'].forEach(function (name) {
+        var g = ac.createGain(); g.connect(nodes.bus.master); nodes.bus[name] = g;
+        var s = ac.createGain(); s.gain.value = 0; s.connect(g); nodes.src[name] = s;
+      });
+      var m = ac.createOscillator(); m.type = 'triangle'; m.frequency.value = 220;
+      m.connect(nodes.src.music); m.start();
+      var v = ac.createOscillator(); v.type = 'sawtooth'; v.frequency.value = 160;
+      var lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1200;
+      v.connect(lp); lp.connect(nodes.src.voice); v.start();
+      var f = ac.createOscillator(); f.type = 'triangle'; f.frequency.value = 880;
+      f.connect(nodes.src.sfx); f.start();
+    }
+    if (ac.state === 'suspended') ac.resume();
+  }
+  function stopAudio() { if (ac && ac.state === 'running') ac.suspend(); }
+  function audioSfx() {
+    if (!ac || !sound.value) return;
+    var g = nodes.src.sfx.gain, now = ac.currentTime;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(0.8, now);
+    g.setTargetAtTime(0, now, SFX_DECAY);
+  }
+  function audioUpdate() {
+    if (!ac || !sound.value) return;
+    lastStep = performance.now();
+    if (ac.state === 'suspended') ac.resume();
+    var now = ac.currentTime;
+    nodes.src.music.gain.setTargetAtTime(sourceAmp('music'), now, 0.015);
+    nodes.src.voice.gain.setTargetAtTime(sourceAmp('voice'), now, 0.015);
+    nodes.bus.music.gain.setTargetAtTime(busGain('music') * dbToLinear(duckDb), now, 0.01);
+    nodes.bus.voice.gain.setTargetAtTime(busGain('voice'), now, 0.01);
+    nodes.bus.sfx.gain.setTargetAtTime(busGain('sfx'), now, 0.01);
+    nodes.bus.master.gain.setTargetAtTime(busGain('master'), now, 0.01);
+  }
+  // Silence the tones when the demo stops stepping (paused or scrolled away).
+  setInterval(function () {
+    if (ac && ac.state === 'running' && performance.now() - lastStep > 300) ac.suspend();
+  }, 250);
+
+  // ---- simulation step ----
+  function computeOutputs() {
+    out.music = sourceAmp('music') * busGain('music') * dbToLinear(duckDb);
+    out.voice = sourceAmp('voice') * busGain('voice');
+    out.sfx = sourceAmp('sfx') * busGain('sfx');
+    out.master = (out.music + out.voice + out.sfx) * busGain('master');
+  }
+
+  function step(dt) {
+    t += dt;
+    if (auto.value) {
+      while (t >= nextSfx) { fireSfx(); nextSfx += SFX_EVERY; }
+      while (t >= nextVoice) { playVoice(); nextVoice += VOICE_EVERY; }
+    }
+    var talking = voicePlaying() && !buses.voice.mute;
+    var target = (talking && duckOn.value) ? duckDepth.value : 0;
+    var timeConstant = target < duckDb ? ATTACK : RELEASE;
+    duckDb = duckDb + (target - duckDb) * (1 - Math.exp(-dt / timeConstant));
+    computeOutputs();
+    ORDER.forEach(function (name) {
+      var db = Math.max(FLOOR, linToDb(out[name]));
+      meter[name] = Math.max(db, meter[name] - 24 * dt);
+    });
+    if (out.master > 1) clipHold = 1; else clipHold = Math.max(0, clipHold - dt);
+    audioUpdate();
+  }
+
+  function refresh() {
+    computeOutputs();
+    ORDER.forEach(function (name) {
+      meter[name] = Math.max(meter[name], Math.max(FLOOR, linToDb(out[name])));
+    });
+    if (out.master > 1) clipHold = 1;
+    if (handle) handle.redraw();
+  }
+
+  // ---- drawing ----
+  function fmtLevel(db) { return db <= FLOOR + 0.05 ? '-inf' : db.toFixed(1); }
+
+  var handle = DemoKit.canvas('#mixer', {
+    height: 380,
+    label: 'A four strip audio mixer. Music, Voice and SFX bus meters feed a Master meter. The Music meter drops while a voice line plays, and a clip light shows when the master sum goes above 0 dBFS.',
+    update: function (dt) { step(dt); },
+    draw: function (ctx, s) {
+      var c = s.colors, W = s.width, H = s.height;
+      var pad = 10, gap = Math.min(30, W * 0.06);
+      var colW = (W - 2 * pad - gap) / 4;
+      var top = 70, bottom = H - 100;
+      var barW = Math.max(14, Math.min(26, colW * 0.3));
+      function yOf(db) { return bottom - (DemoKit.clamp(db, FLOOR, CEIL) - FLOOR) / (CEIL - FLOOR) * (bottom - top); }
+      function cxOf(i) { return pad + colW * (i + 0.5) + (i === 3 ? gap : 0); }
+
+      // duck arrow between Voice and Music
+      var ducking = duckDb < -0.3;
+      var ax0 = cxOf(1), ax1 = cxOf(0), ay = 54;
+      ctx.globalAlpha = ducking ? 1 : 0.25;
+      ctx.strokeStyle = c.topic; ctx.fillStyle = c.topic;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(ax0 - 8, ay); ctx.lineTo(ax1 + 10, ay); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(ax1 + 4, ay); ctx.lineTo(ax1 + 12, ay - 5); ctx.lineTo(ax1 + 12, ay + 5); ctx.closePath(); ctx.fill();
+      ctx.textAlign = 'center'; ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText('ducks', (ax0 + ax1) / 2, ay - 5);
+      ctx.globalAlpha = 1;
+
+      // sum line from the buses into master
+      var sy = bottom + 12;
+      ctx.strokeStyle = c.ink3; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(cxOf(0), bottom + 2); ctx.lineTo(cxOf(0), sy); ctx.lineTo(cxOf(3) - barW / 2 - 6, sy); ctx.stroke();
+      [1, 2].forEach(function (i) { ctx.beginPath(); ctx.moveTo(cxOf(i), bottom + 2); ctx.lineTo(cxOf(i), sy); ctx.stroke(); });
+      ctx.beginPath(); ctx.moveTo(cxOf(3) - barW / 2 - 6, sy); ctx.lineTo(cxOf(3) - barW / 2 - 12, sy - 4); ctx.moveTo(cxOf(3) - barW / 2 - 6, sy); ctx.lineTo(cxOf(3) - barW / 2 - 12, sy + 4); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cxOf(3) - barW / 2 - 6, sy); ctx.lineTo(cxOf(3) - barW / 2 - 6, bottom - 4); ctx.stroke();
+
+      ORDER.forEach(function (name, i) {
+        var cx = cxOf(i), x0 = cx - barW / 2;
+        var bus = buses[name];
+        // name and state
+        ctx.textAlign = 'center';
+        ctx.fillStyle = c.ink; ctx.font = '600 14px system-ui, sans-serif';
+        ctx.fillText(NAMES[name], cx, 18);
+        ctx.font = '12px system-ui, sans-serif'; ctx.fillStyle = c.ink2;
+        var state;
+        if (bus.mute) state = 'muted';
+        else if (name === 'master') state = 'sum';
+        else if (name === 'voice') state = voicePlaying() ? 'talking' : 'idle';
+        else if (name === 'sfx') state = (t - sfxTime) < 0.4 ? 'hit' : 'idle';
+        else state = 'looping';
+        ctx.fillText(state, cx, 34);
+
+        // meter background
+        ctx.fillStyle = c.surface2; ctx.fillRect(x0, top, barW, bottom - top);
+        ctx.strokeStyle = c.line; ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, top + 0.5, barW - 1, bottom - top - 1);
+        // level fill in three zones
+        var lvl = meter[name];
+        function zone(from, to, col) {
+          var hi = Math.min(lvl, to);
+          if (hi <= from) return;
+          ctx.fillStyle = col;
+          ctx.fillRect(x0 + 2, yOf(hi), barW - 4, yOf(from) - yOf(hi));
+        }
+        zone(FLOOR, -12, c.good); zone(-12, 0, c.warn); zone(0, CEIL, c.bad);
+        // 0 dB line
+        ctx.strokeStyle = c.ink2; ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(x0 - 4, yOf(0)); ctx.lineTo(x0 + barW + 4, yOf(0)); ctx.stroke();
+        ctx.setLineDash([]);
+        if (i === 0) {
+          ctx.fillStyle = c.ink3; ctx.textAlign = 'right'; ctx.font = '12px system-ui, sans-serif';
+          ctx.fillText('0', x0 - 6, yOf(0) + 4);
+          ctx.fillText('-24', x0 - 6, yOf(-24) + 4);
+          ctx.fillText('-48', x0 - 6, yOf(-48));
+          ctx.textAlign = 'center';
+        }
+        // fader triangle (bus volume, plus duck on music)
+        var fdb = bus.db + (name === 'music' ? duckDb : 0);
+        var fy = yOf(fdb), fx = x0 + barW + 3;
+        ctx.fillStyle = bus.mute ? c.ink3 : c.topic;
+        ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx + 9, fy - 6); ctx.lineTo(fx + 9, fy + 6); ctx.closePath(); ctx.fill();
+
+        // readouts under the meter
+        ctx.textAlign = 'center'; ctx.font = '12px ui-monospace, Menlo, Consolas, monospace';
+        ctx.fillStyle = c.ink;
+        ctx.fillText(fmtLevel(lvl), cx, bottom + 32);
+        ctx.fillStyle = c.ink2;
+        ctx.fillText('vol ' + fmtDb(bus.db), cx, bottom + 48);
+        if (name === 'music') {
+          ctx.fillStyle = ducking ? c.topic : c.ink3;
+          ctx.fillText('duck ' + duckDb.toFixed(1), cx, bottom + 64);
+        }
+        if (name === 'master') {
+          var clip = clipHold > 0;
+          ctx.fillStyle = clip ? c.bad : c.surface2;
+          ctx.strokeStyle = clip ? c.bad : c.line;
+          ctx.beginPath(); ctx.arc(cx - 16, 50, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = clip ? c.bad : c.ink3; ctx.textAlign = 'left';
+          ctx.font = '600 12px system-ui, sans-serif';
+          ctx.fillText('CLIP', cx - 6, 54);
+        }
+      });
+
+      ctx.textAlign = 'left'; ctx.fillStyle = c.ink3; ctx.font = '12px system-ui, sans-serif';
+      ctx.fillText('peak level after each bus, dBFS', pad, H - 12, Math.max(60, W - pad - 96));
+    }
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>

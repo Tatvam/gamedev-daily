@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixelation: snapping the lookup to a grid · Game Dev Daily</title>
+<meta name="description" content="Pixelate the whole frame in a full-screen pass by snapping each pixel's lookup to one point per block, so every block reads the same colour.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-11-29">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Pixelation: snapping the lookup to a grid</h1>
+  <p class="lede">Pixelate the whole frame in a full-screen pass by snapping each pixel's lookup to one point per block, so every block reads the same colour.</p>
+</header>
+
+<section data-section="hook">
+  <p>The level ends and the screen breaks into big chunky squares, then sharpens again on the next stage. Or a game wants to look like it runs at a low resolution while the window is 4K. Both are the same trick: every pixel inside a block reads the frame at the same place.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Many pixels, one lookup</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. In yesterday's full-screen pass, each pixel read the frame texture at its own position and changed the colour it found. Pixelation leaves the colour alone and changes <em>where</em> the pixel reads.</p>
+  <p>Split the screen into square <dfn>blocks</dfn>, each <code>block</code> pixels wide and tall. Every pixel works out which block it is in and reads the frame at one chosen point of that block. All the pixels of a block read the same point, so they all return the same colour, and the block looks like one big pixel. This is also called a <dfn>mosaic</dfn> effect.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 260" role="img" aria-label="A row of sixteen screen pixels, numbered 0 to 15, grouped into four blocks of four. Lines from every pixel in a block meet at one read point in the middle of that block, at x equals 2, 6, 10 and 14. Below, each block becomes one wide output cell that shows the colour found at its read point. A worked example underneath snaps pixel 13 to the read point 14.">
+      <text class="d-muted" x="64" y="22">Screen pixels, block size 4</text>
+      <g>
+        <rect class="d-box" x="64" y="32" width="32" height="32"/><text class="d-text" x="80" y="53" text-anchor="middle">0</text>
+        <rect class="d-box" x="96" y="32" width="32" height="32"/><text class="d-text" x="112" y="53" text-anchor="middle">1</text>
+        <rect class="d-box" x="128" y="32" width="32" height="32"/><text class="d-text" x="144" y="53" text-anchor="middle">2</text>
+        <rect class="d-box" x="160" y="32" width="32" height="32"/><text class="d-text" x="176" y="53" text-anchor="middle">3</text>
+        <rect class="d-box" x="192" y="32" width="32" height="32"/><text class="d-text" x="208" y="53" text-anchor="middle">4</text>
+        <rect class="d-box" x="224" y="32" width="32" height="32"/><text class="d-text" x="240" y="53" text-anchor="middle">5</text>
+        <rect class="d-box" x="256" y="32" width="32" height="32"/><text class="d-text" x="272" y="53" text-anchor="middle">6</text>
+        <rect class="d-box" x="288" y="32" width="32" height="32"/><text class="d-text" x="304" y="53" text-anchor="middle">7</text>
+        <rect class="d-box" x="320" y="32" width="32" height="32"/><text class="d-text" x="336" y="53" text-anchor="middle">8</text>
+        <rect class="d-box" x="352" y="32" width="32" height="32"/><text class="d-text" x="368" y="53" text-anchor="middle">9</text>
+        <rect class="d-box" x="384" y="32" width="32" height="32"/><text class="d-text" x="400" y="53" text-anchor="middle">10</text>
+        <rect class="d-box" x="416" y="32" width="32" height="32"/><text class="d-text" x="432" y="53" text-anchor="middle">11</text>
+        <rect class="d-box" x="448" y="32" width="32" height="32"/><text class="d-text" x="464" y="53" text-anchor="middle">12</text>
+        <rect class="d-accent-soft" x="480" y="32" width="32" height="32"/><text class="d-text" x="496" y="53" text-anchor="middle">13</text>
+        <rect class="d-box" x="512" y="32" width="32" height="32"/><text class="d-text" x="528" y="53" text-anchor="middle">14</text>
+        <rect class="d-box" x="544" y="32" width="32" height="32"/><text class="d-text" x="560" y="53" text-anchor="middle">15</text>
+      </g>
+      <path class="d-stroke" d="M192 28 V140 M320 28 V140 M448 28 V140"/>
+      <path class="d-thin" d="M80 66 L128 92 M112 66 L128 92 M144 66 L128 92 M176 66 L128 92"/>
+      <path class="d-thin" d="M208 66 L256 92 M240 66 L256 92 M272 66 L256 92 M304 66 L256 92"/>
+      <path class="d-thin" d="M336 66 L384 92 M368 66 L384 92 M400 66 L384 92 M432 66 L384 92"/>
+      <path class="d-thin" d="M464 66 L512 92 M528 66 L512 92 M560 66 L512 92"/>
+      <path class="d-accent" d="M496 66 L512 92"/>
+      <circle class="d-accent-fill" cx="128" cy="98" r="6"/>
+      <circle class="d-accent-fill" cx="256" cy="98" r="6"/>
+      <circle class="d-accent-fill" cx="384" cy="98" r="6"/>
+      <circle class="d-accent-fill" cx="512" cy="98" r="6"/>
+      <text class="d-label" x="14" y="102">read at</text>
+      <path class="d-stroke" d="M128 106 V146 M122 138 L128 146 L134 138 M256 106 V146 M250 138 L256 146 L262 138 M384 106 V146 M378 138 L384 146 L390 138 M512 106 V146 M506 138 L512 146 L518 138"/>
+      <text class="d-label" x="14" y="172">output</text>
+      <rect class="d-box" x="64" y="150" width="128" height="36"/><text class="d-text" x="128" y="173" text-anchor="middle">colour at 2</text>
+      <rect class="d-box" x="192" y="150" width="128" height="36"/><text class="d-text" x="256" y="173" text-anchor="middle">colour at 6</text>
+      <rect class="d-box" x="320" y="150" width="128" height="36"/><text class="d-text" x="384" y="173" text-anchor="middle">colour at 10</text>
+      <rect class="d-accent-soft" x="448" y="150" width="128" height="36"/><text class="d-text" x="512" y="173" text-anchor="middle">colour at 14</text>
+      <text class="d-mono" x="64" y="218">pixel 13: x = 13.5 → 13.5 / 4 = 3.375</text>
+      <text class="d-mono" x="64" y="242">floor → block 3 → (3 + 0.5) × 4 = 14</text>
+    </svg>
+    <figcaption>Every pixel in a block is pulled to the same read point, so the block comes out as one colour. The highlighted pixel 13 reads at x = 14, the middle of block 3. The same happens on the y axis.</figcaption>
+  </figure>
+
+  <h3>Three lines</h3>
+  <p>Work in pixels, not in 0 to 1 UVs, so the blocks come out square on any screen shape. <code>gl_FragCoord.xy</code> is the position of the pixel's centre, so the pixel in column 13 has x = 13.5.</p>
+<pre><code>vec2 cell = floor(gl_FragCoord.xy / u_block);   // 1. which block am I in?
+vec2 readPx = (cell + 0.5) * u_block;           // 2. the middle of that block
+vec2 snapped = readPx / u_resolution;           // 3. back to a 0 to 1 UV</code></pre>
+  <p>Follow pixel 13 with a block size of 4. Dividing gives 3.375. <code>floor</code> throws away the fraction and gives 3: the pixel is in block 3, which covers pixels 12 to 15. Adding 0.5 and multiplying back gives 14, the middle of that block. Pixels 12, 14 and 15 also land on 14. Dividing by the resolution turns that into the UV for <code>texture2D</code>.</p>
+
+  <h3>Why the middle, and not the corner?</h3>
+  <p>Leave out the <code>+ 0.5</code> and each block reads at its corner instead. The result is still blocky, but the picture shifts by half a block, because each block shows what was at its edge. At a block size of 32, the ball appears 16 pixels away from where the game put it. The middle keeps every block centred on what it stands for.</p>
+
+  <div class="callout">
+    <p class="callout-title">Which corner the grid starts from</p>
+    <p>The blocks line up with whichever corner is (0, 0). In WebGL, <code>gl_FragCoord</code> starts at the bottom-left, so leftover part-blocks appear along the top and right edges. In LÖVE and in Godot's <code>SCREEN_UV</code>, (0, 0) is the top-left, so the part-blocks are along the bottom and right. Unity's <code>uv</code> in a Blit starts at the bottom-left. Only the edge with the cut-off blocks moves.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Left of the split line is the frame as drawn; right of it is the frame pixelated. Step through <em>Stage</em>: the raw UV, the snapped UV (one flat colour per block), the frame with the block grid and the white read points, then the result. Drag <em>Block size</em> up to 32 and watch the thin fence posts: they flicker in and out as they scroll, because a post only shows when it happens to cover a read point. Then switch off <em>Read the centre of each block</em> and compare the ball on both sides of the split.</p>
+
+  <figure class="demo wide" data-demo="pixelate">
+    <canvas id="pixelate-shader"></canvas>
+    <figcaption>One shader draws all of this. The scene function stands in for the frame texture: reading it at the snapped point gives the colour a nearest-filtered texture would give. The grid and read points in stage 3 are hidden for very small blocks.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>In LÖVE, draw the scene into a Canvas, then draw the Canvas through the pixelate shader. Press the up and down arrows to change the block size and <code>c</code> to switch between centre and corner. LÖVE's <code>texture_coords</code> run from 0 to 1 over the Canvas with (0, 0) at the top-left, so multiplying by the Canvas size in pixels gives the pixel position.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local block = 12             <span class="c">-- block size in pixels</span>
+local centre = 1             <span class="c">-- 1 = read the centre of each block, 0 = its corner</span>
+local time = 0
+local frame                  <span class="c">-- the render target</span>
+local pixelate
+
+local pixelcode = [[
+uniform float u_block;       // block size in pixels
+uniform float u_centre;      // 1 = centre of the block, 0 = its corner
+uniform vec2 u_size;         // size of the frame texture in pixels
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec2 px = texture_coords * u_size;                  // this pixel, (0, 0) top-left
+  vec2 cell = floor(px / u_block);                    // 1. which block am I in?
+  vec2 readPx = (cell + 0.5 * u_centre) * u_block;    // 2. one point per block
+  return Texel(tex, readPx / u_size) * color;         // 3. read the frame there
+}
+]]
+
+function love.load()
+  frame = love.graphics.newCanvas()
+  frame:setFilter("nearest", "nearest")
+  pixelate = love.graphics.newShader(pixelcode)
+end
+
+function love.keypressed(key)
+  if key == "up" then block = math.min(block + 1, 32) end
+  if key == "down" then block = math.max(block - 1, 1) end
+  if key == "c" then centre = 1 - centre end
+end
+
+function love.update(dt)
+  time = time + dt
+end
+
+local function drawScene(w, h)
+  love.graphics.clear(0.35, 0.60, 0.90)                            <span class="c">-- sky</span>
+  love.graphics.setColor(1.00, 0.85, 0.30)
+  love.graphics.circle("fill", 0.22 * w, 0.26 * h, 0.10 * h)       <span class="c">-- sun</span>
+  love.graphics.setColor(0.30, 0.62, 0.30)
+  for x = 0, w, 2 do                                               <span class="c">-- hill, in 2 px strips</span>
+    local top = 0.28 + 0.04 * math.sin(x / h * 6 + 1)
+    love.graphics.rectangle("fill", x, (1 - top) * h, 2, top * h)
+  end
+  love.graphics.setColor(0.55, 0.35, 0.20)
+  local scroll = (time * 0.05) % 0.08
+  for k = 0, math.ceil(w / h / 0.08) do                            <span class="c">-- thin fence posts</span>
+    love.graphics.rectangle("fill", (k * 0.08 - scroll) * h, 0.76 * h, 0.0096 * h, 0.12 * h)
+  end
+  love.graphics.rectangle("fill", 0, 0.794 * h, w, 0.012 * h)      <span class="c">-- fence rail</span>
+  local bx = (0.5 + 0.3 * math.sin(time * 0.7)) * w
+  local by = (1 - (0.40 + 0.35 * math.abs(math.sin(time * 2.2)))) * h
+  love.graphics.setColor(0.90, 0.20, 0.25)
+  love.graphics.circle("fill", bx, by, 0.07 * h)                   <span class="c">-- ball</span>
+  love.graphics.setColor(1, 1, 1)
+  love.graphics.circle("fill", bx - 0.025 * h, by - 0.025 * h, 0.015 * h)
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  love.graphics.setCanvas(frame)            <span class="c">-- pass 1: the game, into the texture</span>
+  drawScene(w, h)
+  love.graphics.setCanvas()
+  love.graphics.setColor(1, 1, 1)
+  pixelate:send("u_block", block)
+  pixelate:send("u_centre", centre)
+  pixelate:send("u_size", { frame:getPixelDimensions() })
+<span class="k">  love.graphics.setShader(pixelate)</span>         <span class="c">-- pass 2: every pixel reads its block's point</span>
+  love.graphics.draw(frame, 0, 0)
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform vec2 u_ball;      // ball centre: x as a fraction of the width, y in screen heights
+uniform float u_scroll;   // how far the fence has scrolled, in screen heights
+uniform float u_block;    // block size in pixels
+uniform float u_centre;   // 1 = read the centre of each block, 0 = its corner
+uniform float u_split;    // pixels left of this fraction of the width are not pixelated
+uniform float u_stage;    // 0 raw UV, 1 snapped UV, 2 read points, 3 final
+
+// ---- stand-in for the frame texture. p is in screen heights, y up. ----
+vec3 scene(vec2 p, float aspect) {
+  vec3 col = vec3(0.35, 0.60, 0.90);                                      // sky
+  float sun = length(p - vec2(0.22 * aspect, 0.74)) - 0.10;
+  col = mix(col, vec3(1.0, 0.85, 0.30), 1.0 - smoothstep(0.0, 0.004, sun));
+  float ground = 0.28 + 0.04 * sin(p.x * 6.0 + 1.0);
+  if (p.y &lt; ground) col = vec3(0.30, 0.62, 0.30);                         // hill
+  float f = fract((p.x + u_scroll) / 0.08);
+  if (f &lt; 0.12 &amp;&amp; p.y &gt; 0.12 &amp;&amp; p.y &lt; 0.24) col = vec3(0.55, 0.35, 0.20); // thin fence posts
+  if (abs(p.y - 0.20) &lt; 0.006) col = vec3(0.55, 0.35, 0.20);              // fence rail
+  vec2 b = vec2(u_ball.x * aspect, u_ball.y);
+  float ball = length(p - b) - 0.07;
+  col = mix(col, vec3(0.90, 0.20, 0.25), 1.0 - smoothstep(0.0, 0.004, ball));
+  float shine = length(p - b - vec2(-0.025, 0.025)) - 0.015;
+  col = mix(col, vec3(1.0), 1.0 - smoothstep(0.0, 0.004, shine));
+  return col;
+}
+
+vec3 frame(vec2 uv, float aspect) {   // in a real pass: texture2D(u_frame, uv).rgb
+  return scene(vec2(uv.x * aspect, uv.y), aspect);
+}
+
+void main() {
+  vec2 px = gl_FragCoord.xy;                         // this pixel, (0, 0) bottom-left
+  vec2 uv = px / u_resolution;
+  float aspect = u_resolution.x / u_resolution.y;
+
+  vec2 cell = floor(px / u_block);                   // 1. which block am I in?
+  vec2 readPx = (cell + 0.5 * u_centre) * u_block;   // 2. one point per block
+  vec2 snapped = readPx / u_resolution;              // 3. back to a 0 to 1 UV
+
+  vec3 src = frame(uv, aspect);                      // what the game drew here
+  vec3 result = frame(snapped, aspect);              // what it drew at the block's point
+  if (uv.x &lt; u_split) result = src;                  // the untouched side of the split
+  if (u_split &gt; 0.0 &amp;&amp; u_split &lt; 1.0 &amp;&amp; abs(px.x - u_split * u_resolution.x) &lt; 1.5) {
+    result = vec3(1.0);
+  }
+
+  // the stage selector: show an intermediate value instead of the final colour
+  vec2 g = abs(fract(uv * 10.0) - 0.5);
+  vec3 uvView = vec3(uv, 0.0);
+  if (max(g.x, g.y) &gt; 0.47) uvView = mix(uvView, vec3(1.0), 0.35);
+
+  vec3 points = src;
+  if (u_block &gt; 5.5) {
+    vec2 local = px - cell * u_block;                // 0 to u_block inside this block
+    if (local.x &lt; 1.0 || local.y &lt; 1.0) points = mix(src, vec3(0.0), 0.3);
+    float o = 0.5 * u_centre;
+    vec2 nearestPt = (floor(px / u_block - o + 0.5) + o) * u_block;
+    float d = length(px - nearestPt);
+    float r = clamp(u_block * 0.08, 1.0, 4.0);
+    if (d &lt; r + 1.0) points = vec3(0.0);
+    if (d &lt; r) points = vec3(1.0);
+  }
+
+  vec3 shown = result;
+  if (u_stage &lt; 2.5) shown = points;
+  if (u_stage &lt; 1.5) shown = vec3(snapped, 0.0);
+  if (u_stage &lt; 0.5) shown = uvView;
+  gl_FragColor = vec4(shown, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4. Put this on a ShaderMaterial on a full-screen ColorRect
+// (anchors Full Rect, Mouse Filter Ignore) inside a CanvasLayer, as in a
+// screen-reading post-processing shader. SCREEN_UV has (0, 0) at the top-left.
+shader_type canvas_item;
+
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;
+uniform float block : hint_range(1.0, 32.0, 1.0) = 12.0;   // block size in screen pixels
+
+void fragment() {
+    vec2 px = SCREEN_UV / SCREEN_PIXEL_SIZE;               // this pixel, in pixels
+    vec2 cell = floor(px / block);                         // which block am I in?
+<span class="k">    vec2 uv = (cell + 0.5) * block * SCREEN_PIXEL_SIZE;</span>    // its middle, as a UV
+    COLOR = vec4(texture(screen_texture, uv).rgb, 1.0);
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline. Use with the same camera script as the
+// full-screen pass lesson: Graphics.Blit(source, destination, material)
+// inside OnRenderImage.
+Shader "GameDevDaily/Pixelate"
+{
+    Properties
+    {
+        _MainTex ("Frame", 2D) = "white" {}
+        _Block ("Block size (pixels)", Range(1, 32)) = 12
+    }
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            float4 _MainTex_TexelSize;   // x = 1/width, y = 1/height, z = width, w = height
+            float _Block;
+
+            fixed4 frag (v2f_img i) : SV_Target
+            {
+                float2 px = i.uv * _MainTex_TexelSize.zw;      // this pixel, in pixels
+                float2 cell = floor(px / _Block);
+<span class="k">                float2 uv = (cell + 0.5) * _Block * _MainTex_TexelSize.xy;</span>
+                return tex2D(_MainTex, uv);
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>The Unity tab is for the Built-in render pipeline. In URP, use a Fullscreen Shader Graph on a Full Screen Pass Renderer Feature, as in the previous lesson, and build the same sums from nodes: the <em>Screen Position</em> node multiplied by the <em>Screen</em> node's width and height gives pixels; then Divide by the block size, Floor, Add 0.5, Multiply by the block size, and Divide by the screen size again. Feed that into the UV input of the <em>URP Sample Buffer</em> node.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Rectangular blocks.</strong> <code>floor(uv * 40.0) / 40.0</code> on 0 to 1 UVs makes 40 blocks across <em>and</em> 40 down, so on a 16:9 screen each block is wider than it is tall. Snap in pixels, as above, or multiply the block count on one axis by the aspect ratio.</li>
+    <li><strong>Blurry or smeared blocks.</strong> If the frame texture uses linear filtering, the middle of an even-sized block falls exactly between four texels and you get their average. Set the render target to nearest filtering: <code>frame:setFilter("nearest", "nearest")</code> in LÖVE, <code>filter_nearest</code> in Godot, or set the source texture's <code>filterMode</code> to <code>FilterMode.Point</code> in Unity before the Blit.</li>
+    <li><strong>Thin details flicker.</strong> A line thinner than a block shows only if it covers that block's read point. As things move, they pop in and out, as the fence does in the demo. If that matters, draw important thin things (outlines, text) after the pass.</li>
+    <li><strong>Blocks wobble on phones.</strong> On many mobile GPUs, <code>mediump</code> floats cannot hold pixel positions near 2000 exactly, so <code>floor</code> can land in the wrong block at the far edge of the screen. Ask for <code>highp</code> where it is available, as the demo does.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>The maths is three cheap operations and one texture read per pixel, so the pass costs about the same as yesterday's greyscale: the price is reading and writing the whole screen once more. The cheaper route, if you want the game to always look low-resolution, is to skip the shader: render the game into a small canvas, for example 320 by 180, and draw it scaled up with nearest filtering. The GPU then shades far fewer pixels, a saving instead of an extra cost. The shader version earns its place when the block size has to change over time, as in a transition, or when only part of the screen is pixelated.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>The Super Nintendo had a mosaic feature built into its graphics hardware, and the Game Boy Advance has one too, so games of that era could pixelate backgrounds and sprites without any extra drawing, usually for transitions. Today's pixel-art games mostly use the cheaper route above: render at a low resolution and scale up with nearest filtering. Godot supports this directly with the <em>viewport</em> stretch mode in the project settings, which renders at the base window size you set and scales the result to fit the screen.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Turn the LÖVE program into a mosaic transition.</p>
+  <ol>
+    <li>Add <code>local fade = 0</code>, which runs from 0 to 1 while the transition plays. Pressing <code>t</code> starts it.</li>
+    <li>In <code>love.update</code>, raise <code>fade</code> by <code>dt</code> each frame and set <code>block = 1 + 31 * math.sin(fade * math.pi)</code>. The blocks grow to 32 pixels and shrink back over one second.</li>
+    <li>When <code>fade</code> passes 0.5, change the sky colour, so the "new level" appears while the screen is at its blockiest. Stop when <code>fade</code> reaches 1 and set <code>block</code> back to 1.</li>
+  </ol>
+  <p>You are done when pressing <code>t</code> breaks the scene into blocks and resolves it into a different sky, with the ball still in the right place at every block size.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Pixelation changes where each pixel reads the frame, not what it does with the colour.</li>
+    <li><code>floor(px / block)</code> finds the block; <code>(cell + 0.5) * block</code> is its middle; divide by the resolution to get the UV.</li>
+    <li>Snap in pixels so blocks stay square, and read the middle so the picture does not shift.</li>
+    <li>Use nearest filtering on the frame texture, and expect thin details to flicker.</li>
+    <li>For a permanent low-resolution look, rendering small and scaling up is cheaper than a shader.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, the pass reads its own pixel again but scales the colour by distance from the centre of the screen: a vignette.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>LÖVE wiki, <cite>love.graphics.newShader</cite>, <cite>Shader:send</cite>, <cite>Texture:setFilter</cite> and <cite>Texture:getPixelDimensions</cite>.</li>
+    <li>Godot documentation, <cite>CanvasItem shaders</cite> (for <code>SCREEN_UV</code> and <code>SCREEN_PIXEL_SIZE</code>) and <cite>Multiple resolutions</cite> (for the viewport stretch mode).</li>
+    <li>Unity documentation, <cite>Accessing shader properties in Cg/HLSL</cite> (for <code>_TexelSize</code>) and <cite>Graphics.Blit</cite>.</li>
+    <li>The Khronos Group, <cite>The OpenGL ES Shading Language, version 1.00</cite>, section 4.5 on precision qualifiers.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform vec2 u_ball;      // ball centre: x as a fraction of the width, y in screen heights",
+    "uniform float u_scroll;   // how far the fence has scrolled, in screen heights",
+    "uniform float u_block;    // block size in pixels",
+    "uniform float u_centre;   // 1 = read the centre of each block, 0 = its corner",
+    "uniform float u_split;    // pixels left of this fraction of the width are not pixelated",
+    "uniform float u_stage;    // 0 raw UV, 1 snapped UV, 2 read points, 3 final",
+    "",
+    "// ---- stand-in for the frame texture. p is in screen heights, y up. ----",
+    "vec3 scene(vec2 p, float aspect) {",
+    "  vec3 col = vec3(0.35, 0.60, 0.90);                                      // sky",
+    "  float sun = length(p - vec2(0.22 * aspect, 0.74)) - 0.10;",
+    "  col = mix(col, vec3(1.0, 0.85, 0.30), 1.0 - smoothstep(0.0, 0.004, sun));",
+    "  float ground = 0.28 + 0.04 * sin(p.x * 6.0 + 1.0);",
+    "  if (p.y < ground) col = vec3(0.30, 0.62, 0.30);                         // hill",
+    "  float f = fract((p.x + u_scroll) / 0.08);",
+    "  if (f < 0.12 && p.y > 0.12 && p.y < 0.24) col = vec3(0.55, 0.35, 0.20); // thin fence posts",
+    "  if (abs(p.y - 0.20) < 0.006) col = vec3(0.55, 0.35, 0.20);              // fence rail",
+    "  vec2 b = vec2(u_ball.x * aspect, u_ball.y);",
+    "  float ball = length(p - b) - 0.07;",
+    "  col = mix(col, vec3(0.90, 0.20, 0.25), 1.0 - smoothstep(0.0, 0.004, ball));",
+    "  float shine = length(p - b - vec2(-0.025, 0.025)) - 0.015;",
+    "  col = mix(col, vec3(1.0), 1.0 - smoothstep(0.0, 0.004, shine));",
+    "  return col;",
+    "}",
+    "",
+    "vec3 frame(vec2 uv, float aspect) {   // in a real pass: texture2D(u_frame, uv).rgb",
+    "  return scene(vec2(uv.x * aspect, uv.y), aspect);",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 px = gl_FragCoord.xy;                         // this pixel, (0, 0) bottom-left",
+    "  vec2 uv = px / u_resolution;",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "",
+    "  vec2 cell = floor(px / u_block);                   // 1. which block am I in?",
+    "  vec2 readPx = (cell + 0.5 * u_centre) * u_block;   // 2. one point per block",
+    "  vec2 snapped = readPx / u_resolution;              // 3. back to a 0 to 1 UV",
+    "",
+    "  vec3 src = frame(uv, aspect);                      // what the game drew here",
+    "  vec3 result = frame(snapped, aspect);              // what it drew at the block's point",
+    "  if (uv.x < u_split) result = src;                  // the untouched side of the split",
+    "  if (u_split > 0.0 && u_split < 1.0 && abs(px.x - u_split * u_resolution.x) < 1.5) {",
+    "    result = vec3(1.0);",
+    "  }",
+    "",
+    "  // the stage selector: show an intermediate value instead of the final colour",
+    "  vec2 g = abs(fract(uv * 10.0) - 0.5);",
+    "  vec3 uvView = vec3(uv, 0.0);",
+    "  if (max(g.x, g.y) > 0.47) uvView = mix(uvView, vec3(1.0), 0.35);",
+    "",
+    "  vec3 points = src;",
+    "  if (u_block > 5.5) {",
+    "    vec2 local = px - cell * u_block;                // 0 to u_block inside this block",
+    "    if (local.x < 1.0 || local.y < 1.0) points = mix(src, vec3(0.0), 0.3);",
+    "    float o = 0.5 * u_centre;",
+    "    vec2 nearestPt = (floor(px / u_block - o + 0.5) + o) * u_block;",
+    "    float d = length(px - nearestPt);",
+    "    float r = clamp(u_block * 0.08, 1.0, 4.0);",
+    "    if (d < r + 1.0) points = vec3(0.0);",
+    "    if (d < r) points = vec3(1.0);",
+    "  }",
+    "",
+    "  vec3 shown = result;",
+    "  if (u_stage < 2.5) shown = points;",
+    "  if (u_stage < 1.5) shown = vec3(snapped, 0.0);",
+    "  if (u_stage < 0.5) shown = uvView;",
+    "  gl_FragColor = vec4(shown, 1.0);",
+    "}"
+  ].join("\n");
+
+  var handle = null;
+  var time = 0;
+
+  var ui = DemoKit.controls('[data-demo="pixelate"]');
+  var blocks = null;
+  function showBlocks(s) {
+    if (blocks && s && s.width) blocks.set(String(Math.ceil(s.width / size.value)));
+  }
+  function changed() {
+    if (handle) {
+      showBlocks(handle.state);
+      handle.redraw();
+    }
+  }
+  var size = ui.slider({ label: 'Block size', min: 1, max: 32, step: 1, value: 12, unit: ' px', onInput: changed });
+  var centre = ui.toggle({ label: 'Read the centre of each block', value: true, onChange: changed });
+  var split = ui.slider({ label: 'Split (left side is not pixelated)', min: 0, max: 1, step: 0.01, value: 0.5, onInput: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Raw UV (each pixel its own)' },
+      { value: '1', label: '2. Snapped UV (one per block)' },
+      { value: '2', label: '3. Block grid and read points' },
+      { value: '3', label: '4. Final: pixelated frame' }
+    ],
+    value: '3',
+    onChange: changed
+  });
+  blocks = ui.readout({ label: 'Blocks across' });
+
+  function ball() {
+    return [0.5 + 0.3 * Math.sin(time * 0.7), 0.40 + 0.35 * Math.abs(Math.sin(time * 2.2))];
+  }
+
+  handle = DemoKit.shader('#pixelate-shader', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 280,
+    maxHeight: 420,
+    label: 'A live fragment shader showing a small scene: blue sky, a yellow sun, a green hill, a scrolling brown fence with thin posts and a bouncing red ball. Right of a split line the frame is pixelated into square blocks. Controls set the block size, whether each block reads its centre or its corner, the split position, and a stage that shows the raw UV, the snapped UV, the block grid with read points, or the final image.',
+    update: function (dt, s) {
+      time = (time + dt) % 3600;
+      if (s.frame % 15 === 0) showBlocks(s);
+    },
+    onResize: function (s) { showBlocks(s); },
+    uniforms: {
+      u_ball: function () { return ball(); },
+      u_scroll: function () { return (time * 0.05) % 0.08; },
+      u_block: function (s) { return Math.max(1, Math.round(size.value * (s.dpr || 1))); },
+      u_centre: function () { return centre.value ? 1 : 0; },
+      u_split: function () { return split.value; },
+      u_stage: function () { return Number(stage.value); }
+    }
+  });
+  showBlocks(handle.state);
+})();
+</script>
+</body>
+</html>

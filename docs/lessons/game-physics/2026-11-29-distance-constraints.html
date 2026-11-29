@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Distance constraints · Game Dev Daily</title>
+<meta name="description" content="How moving two points straight back to their rest distance makes a rigid stick at any timestep, and why shapes built from many sticks need several passes.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-11-29">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Distance constraints</h1>
+  <p class="lede">How moving two points straight back to their rest distance makes a rigid stick at any timestep, and why shapes built from many sticks need several passes.</p>
+</header>
+
+<section data-section="hook">
+  <p>You build a crate from four points and six springs, grab a corner and whip it around. Soft springs make it wobble like jelly. Springs stiff enough to look rigid explode, as the last lesson showed, unless you pay for many substeps.</p>
+  <p>A distance constraint skips the force altogether. It moves the points to where a rigid stick would hold them.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Do not push the points, put them back</h2>
+  <p>A <dfn>distance constraint</dfn> is a rule that two points must stay a fixed distance apart, the <dfn>rest length</dfn>. We call one such pair a <dfn>stick</dfn>. Instead of computing a force and waiting for it to act over time, we check the rule after the integrator has moved the points and correct the positions directly.</p>
+  <p>This works best with the Verlet integration from an earlier lesson, because Verlet stores the previous position instead of a velocity. When a constraint moves a point, its implied velocity (current minus previous) changes with it. Nothing else needs updating.</p>
+
+  <h3>One stick, one fix</h3>
+  <p>First measure how wrong the stick is:</p>
+<pre><code>error = distance - restLength</code></pre>
+  <p>In words: a positive error means the stick is stretched, a negative one means it is squashed. Both are in pixels.</p>
+  <p>Then move both ends along the line between them, towards each other if stretched and apart if squashed. With equal masses, each end moves half the error:</p>
+<pre><code>a = a + direction * error * 0.5
+b = b - direction * error * 0.5</code></pre>
+  <p>In words: <code>direction</code> is the unit vector from <code>a</code> to <code>b</code>, so <code>a</code> steps towards <code>b</code> and <code>b</code> steps towards <code>a</code>. Afterwards the distance is exactly the rest length, and the midpoint of the stick has not moved, so the fix creates no motion of its own.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 270" role="img" aria-label="Left: a stick from A at 0,0 to B at 96,72 is 120 pixels long but should be 100. Each end moves 10 pixels along the stick, to 8,6 and 88,66. Right: the same stick with A held by the mouse. A does not move and B moves the whole 20 pixels, to 80,60.">
+      <text class="d-text" x="20" y="22">Free ends: each moves half</text>
+      <path class="d-dash" d="M40 40 L232 184"/>
+      <circle class="d-stroke" cx="40" cy="40" r="6"/>
+      <circle class="d-stroke" cx="232" cy="184" r="6"/>
+      <path class="d-accent" d="M44 43 L52 49"/>
+      <path class="d-accent-fill" d="M58 54 L47 51 L52 44 Z"/>
+      <path class="d-accent" d="M228 181 L220 175"/>
+      <path class="d-accent-fill" d="M214 170 L225 173 L220 180 Z"/>
+      <path class="d-good" d="M56 52 L216 172"/>
+      <circle class="d-good-fill" cx="56" cy="52" r="5"/>
+      <circle class="d-good-fill" cx="216" cy="172" r="5"/>
+      <text class="d-muted" x="28" y="45" text-anchor="end">A</text>
+      <text class="d-mono" x="62" y="38">(0,0) → (8,6)</text>
+      <text class="d-muted" x="244" y="190">B</text>
+      <text class="d-mono" x="100" y="214">(96,72) → (88,66)</text>
+      <text class="d-label" x="150" y="98">was 120, rest 100</text>
+      <text class="d-muted" x="20" y="250">error 20 px: 10 px each</text>
+
+      <path class="d-thin" d="M320 12 V258"/>
+
+      <text class="d-text" x="340" y="22">A held: B moves all of it</text>
+      <path class="d-dash" d="M370 40 L562 184"/>
+      <circle class="d-accent-fill" cx="370" cy="40" r="6"/>
+      <circle class="d-stroke" cx="370" cy="40" r="11"/>
+      <circle class="d-stroke" cx="562" cy="184" r="6"/>
+      <path class="d-accent" d="M557 180 L540 167"/>
+      <path class="d-accent-fill" d="M534 163 L545 165 L540 172 Z"/>
+      <path class="d-good" d="M370 40 L530 160"/>
+      <circle class="d-good-fill" cx="530" cy="160" r="5"/>
+      <text class="d-mono" x="392" y="38">A held (w = 0)</text>
+      <text class="d-mono" x="430" y="214">(96,72) → (80,60)</text>
+      <text class="d-muted" x="574" y="190">B</text>
+      <text class="d-muted" x="340" y="250">wA = 0, so B takes all 20 px</text>
+    </svg>
+    <figcaption>Dashed: the stick after the integrator moved its ends, 20 px too long. Green: after the fix, exactly 100 px. With free ends the error is shared. When one end is held, the other end does all the moving.</figcaption>
+  </figure>
+
+  <h3>Splitting by mass</h3>
+  <p>Half and half is right only for equal masses. In general each end takes a share of the error proportional to its <dfn>inverse mass</dfn>, <code>w = 1 / mass</code>, the same split used for resolving penetration:</p>
+<pre><code>shareA = wA / (wA + wB)</code></pre>
+  <p>In words: the lighter end moves further. A point you hold with the mouse, or nail to a wall, gets <code>w = 0</code>, so it does not move at all and the other end takes the whole correction, as on the right of the diagram.</p>
+
+  <h3>Many sticks: the fixes fight</h3>
+  <p>One stick on its own is solved exactly by a single fix. Trouble starts when sticks share a point, because fixing one stick moves a point that another stick also uses, and breaks that one again.</p>
+  <p>Take three points on a line: <code>A</code> pinned at 0, <code>B</code> at 100 and <code>C</code> at 300, with two sticks of rest length 100. We solve stick A–B, then stick B–C, and call that one <dfn>iteration</dfn>, or pass.</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>After pass</th><th class="num">B</th><th class="num">C</th><th class="num">A–B error</th><th class="num">B–C error</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1</td><td class="num">150</td><td class="num">250</td><td class="num">50</td><td class="num">0</td></tr>
+      <tr><td>2</td><td class="num">125</td><td class="num">225</td><td class="num">25</td><td class="num">0</td></tr>
+      <tr><td>3</td><td class="num">112.5</td><td class="num">212.5</td><td class="num">12.5</td><td class="num">0</td></tr>
+      <tr><td>4</td><td class="num">106.25</td><td class="num">206.25</td><td class="num">6.25</td><td class="num">0</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>In pass 1, A–B is fine and B–C is 200 long, so B and C each move 50. That stretches A–B to 150. In pass 2, A is pinned, so B moves all the way back to 100, and fixing B–C again pulls B out to 125. Every pass halves the error. It never reaches zero, but it gets small quickly.</p>
+  <p>Fixing one constraint at a time with the updated positions is called <dfn>Gauss–Seidel relaxation</dfn>, the same idea as the solver iterations in the stacking lesson.</p>
+
+  <div class="callout">
+    <p class="callout-title">Real sticks versus game sticks</p>
+    <p>A real steel rod never stretches. A game stick stretches by whatever error the last pass left behind. That is usually fine: a few passes leave an error smaller than a pixel when things move gently, and a little give during a violent tug can even look good. Pick the smallest iteration count that looks rigid in your worst case.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>A stick, a triangle and a braced box, all Verlet points joined by distance constraints and starting with <strong>1 iteration</strong>. Grab a corner of the box and whip it around. The box stretches like rubber and the sticks turn red. Now raise the iterations to 4, then 20, and repeat the same whip.</p>
+  <p>Then try the single stick at 1 iteration: it stays rigid, because nothing else shares its points. Keyboard: focus the picture, press Space to pick a point and hold the arrow keys to drag it.</p>
+
+  <figure class="demo wide" data-demo="distance-constraints">
+    <canvas id="distance-constraints"></canvas>
+    <figcaption>Stick colour shows the error left after the last pass: blue under 1 px, amber up to 5 px, red beyond. With debug drawing on, hollow circles are previous positions, green arrows are the implied velocities, and stretched sticks are labelled with their error. The readout counts how many stick fixes each step costs.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The demo's box as a LÖVE program, with the same numbers: gravity 1000 px/s², a fixed step of 1/60 s and equal masses. Hold the left mouse button to grab corner 1. The demo adds side walls and a little floor friction, which are left out here.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local G = 1000              <span class="c">-- gravity, px/s^2 (screen y points down)</span>
+local STEP = 1 / 60         <span class="c">-- fixed step, seconds</span>
+local ITERATIONS = 8        <span class="c">-- constraint passes per step</span>
+local FLOOR = 450
+local points, sticks, accumulator = {}, {}, 0
+
+local function addPoint(x, y)
+  local p = { x = x, y = y, px = x, py = y, w = 1 }   <span class="c">-- w = 1 / mass</span>
+  points[#points + 1] = p
+  return p
+end
+
+local function addStick(a, b)
+  local dx, dy = b.x - a.x, b.y - a.y
+  sticks[#sticks + 1] = { a = a, b = b, len = math.sqrt(dx * dx + dy * dy) }
+end
+
+<span class="k">local function satisfy(s)
+  local a, b = s.a, s.b
+  local dx, dy = b.x - a.x, b.y - a.y
+  local d = math.sqrt(dx * dx + dy * dy)
+  local wsum = a.w + b.w
+  if d &lt; 1e-6 or wsum == 0 then return end
+  local k = (d - s.len) / d / wsum          <span class="c">-- error per unit of dx, per unit of w</span>
+  a.x, a.y = a.x + dx * k * a.w, a.y + dy * k * a.w
+  b.x, b.y = b.x - dx * k * b.w, b.y - dy * k * b.w
+end</span>
+
+local function step(dt)
+  for _, p in ipairs(points) do               <span class="c">-- Verlet: coast, then fall</span>
+    local vx, vy = p.x - p.px, p.y - p.py
+    p.px, p.py = p.x, p.y
+    if p.w == 0 then
+      p.x, p.y = love.mouse.getPosition()     <span class="c">-- held: follow the mouse</span>
+    else
+      p.x, p.y = p.x + vx, p.y + vy + G * dt * dt
+    end
+  end
+<span class="k">  for i = 1, ITERATIONS do
+    for _, s in ipairs(sticks) do satisfy(s) end
+    for _, p in ipairs(points) do p.y = math.min(p.y, FLOOR) end
+  end</span>
+end
+
+<span class="c">-- a box: four corners, four sides and two diagonals</span>
+local c = { addPoint(300, 100), addPoint(380, 100), addPoint(380, 180), addPoint(300, 180) }
+addStick(c[1], c[2]); addStick(c[2], c[3]); addStick(c[3], c[4])
+addStick(c[4], c[1]); addStick(c[1], c[3]); addStick(c[2], c[4])
+
+function love.update(dt)
+  c[1].w = love.mouse.isDown(1) and 0 or 1    <span class="c">-- held points do not move</span>
+  accumulator = accumulator + math.min(dt, 0.25)
+  while accumulator &gt;= STEP do
+    step(STEP)
+    accumulator = accumulator - STEP
+  end
+end
+
+function love.draw()
+  for _, s in ipairs(sticks) do
+    love.graphics.line(s.a.x, s.a.y, s.b.x, s.b.y)
+  end
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot's built-in 2D joints are PinJoint2D, GrooveJoint2D and</span>
+<span class="c"># DampedSpringJoint2D. For Verlet points you write the constraint yourself</span>
+<span class="c"># and run it from _physics_process, which ticks at a fixed rate.</span>
+extends Node2D
+
+class Point:
+    var pos: Vector2
+    var prev: Vector2
+    var w: float = 1.0      <span class="c"># 1 / mass, 0 when held</span>
+
+class Stick:
+    var a: Point
+    var b: Point
+    var length: float
+
+const ITERATIONS := 8
+var sticks: Array[Stick] = []
+
+func satisfy(s: Stick) -&gt; void:
+    var diff := s.b.pos - s.a.pos
+    var d := diff.length()
+    var wsum := s.a.w + s.b.w
+    if d &lt; 0.000001 or wsum == 0.0:
+        return
+<span class="k">    var k := (d - s.length) / d / wsum
+    s.a.pos += diff * k * s.a.w
+    s.b.pos -= diff * k * s.b.w</span>
+
+func _physics_process(delta: float) -&gt; void:
+    integrate(delta)        <span class="c"># your Verlet step from the earlier lesson</span>
+<span class="k">    for i in ITERATIONS:
+        for s in sticks:
+            satisfy(s)</span></code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity's 2D physics has a ready-made stick between two Rigidbody2D bodies.</span>
+var joint = gameObject.AddComponent&lt;DistanceJoint2D&gt;();
+joint.connectedBody = otherBody;         <span class="c">// a Rigidbody2D</span>
+joint.autoConfigureDistance = false;
+<span class="k">joint.distance = 1.5f;                   <span class="c">// world units, not pixels</span></span>
+joint.maxDistanceOnly = false;           <span class="c">// true lets it go slack, like a rope</span>
+
+<span class="c">// The 2D solver's passes play the role of the demo's slider:</span>
+<span class="c">// Physics2D.velocityIterations and Physics2D.positionIterations.</span></code></pre>
+  </div>
+  <p>Unity solves its joint with impulses rather than by moving Verlet points, but the trade is the same: more passes, less stretch, more work.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Moving each end by the full error.</strong> Forgetting the split moves the ends twice as far as needed, so a stick 20 px too long becomes 20 px too short, then too long again, and never settles. The shares <code>wA / (wA + wB)</code> and <code>wB / (wA + wB)</code> must add up to 1.</li>
+    <li><strong>Moving only one end.</strong> It fixes the length but shifts the middle of the stick. Verlet turns that shift into velocity, so shapes gain motion from nowhere and start to wander.</li>
+    <li><strong>Two points in the same place.</strong> The direction is undefined when the distance is zero. Skip the fix, as <code>satisfy</code> does, instead of dividing by zero.</li>
+    <li><strong>Collisions outside the loop.</strong> If the floor is checked once after all passes, the last pass can push a point into the floor, or the floor push can break a stick. Checking collisions inside each pass lets the two agree.</li>
+    <li><strong>Order bias.</strong> The last stick solved in a pass is always exact and the earlier ones carry the leftover error. With few passes a shape can lean towards one side. Shuffling or alternating the order helps, and more passes hide it.</li>
+    <li><strong>Cost.</strong> Work per step is iterations times sticks: the demo's 10 sticks at 20 passes are 200 fixes, each one square root. With thousands of cloth sticks, the count matters.</li>
+    <li><strong>Softness tied to iterations.</strong> Moving only a fraction of the error per pass makes a stick springy, but how springy depends on the pass count.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Thomas Jakobsen's GDC 2001 paper describes the physics of <cite>Hitman: Codename 47</cite>: Verlet particles joined by stick constraints, solved by repeated position fixes, for cloth and ragdolls. This lesson is that recipe.</p>
+  <p>Position Based Dynamics (Müller and colleagues, 2007) generalises it: every constraint, not just distance, is solved by moving positions, with an inverse mass weighting and a fixed number of iterations.</p>
+  <p>Engines expose the same idea as joints. Unity has <code>DistanceJoint2D</code>, which can also be set to limit only the maximum distance. Godot's <code>DampedSpringJoint2D</code> is a spring rather than a rigid stick, so for Verlet ropes and cloth in Godot you write a constraint like the one above yourself.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Build the box from the code section and add a counter that prints the largest stick error each second while you drag a corner in fast circles. Start at 1 iteration and double it until the printed error stays under 1 px. Then remove the two diagonal sticks and watch the box fold flat: you are done when you can explain why four sides alone cannot keep a square square.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A distance constraint moves two points back to the rest length directly, so there is no stiffness to blow up and no substeps to pay for.</li>
+    <li>Split the correction by inverse mass. Held or pinned points get <code>w = 0</code> and the other end does all the moving.</li>
+    <li>With Verlet, moving a point also changes its velocity, so constraints and motion stay consistent for free.</li>
+    <li>One stick is solved exactly in one pass. Sticks that share points need several passes, and each pass shrinks the error.</li>
+    <li>Iterations trade cost for rigidity. Use the fewest that look rigid in your worst case.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Chain many short sticks end to end, pin one end, and you have a rope: the next lesson builds one and shows what segment count and iterations do to it.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Thomas Jakobsen, <cite>Advanced Character Physics</cite> (Game Developers Conference, 2001). Verlet particles, stick constraints solved by relaxation, collisions, cloth and ragdolls.</li>
+    <li>Matthias Müller, Bruno Heidelberger, Marcus Hennix and John Ratcliff, <cite>Position Based Dynamics</cite> (Journal of Visual Communication and Image Representation, 2007). The general form of solving constraints by moving positions.</li>
+    <li>Unity documentation, <cite>Distance Joint 2D</cite>. The settings of Unity's built-in 2D distance joint.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var G = 1000;           // gravity, px/s^2, screen y points down
+  var STEP = 1 / 60;      // fixed step, seconds
+  var MAX_FRAME = 0.25;   // never simulate more than this per frame
+  var R = 6;              // point radius, keeps points inside the walls
+  var FRICTION = 0.9;     // share of sideways motion kept by a point on the floor
+  var KEY_SPEED = 260;    // px/s when moving a point with the arrow keys
+  var GRAB = 30;          // how close a press must be to grab a point
+
+  var W = 640, H = 340, FLOOR = H - 30;
+  var points = [], sticks = [];
+  var accumulator = 0;
+  var held = null, holdSource = null, targetX = 0, targetY = 0;
+  var keyIndex = 0, usedKeys = false;
+  var errorNow = 0, errorPeak = 0, peakHold = 0;
+
+  function addPoint(x, y) {
+    var p = { x: x, y: y, px: x, py: y, w: 1 };
+    points.push(p);
+    return p;
+  }
+
+  function addStick(a, b) {
+    sticks.push({ a: a, b: b, len: Math.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)) });
+  }
+
+  function build() {
+    points = [];
+    sticks = [];
+    held = null;
+    holdSource = null;
+    accumulator = 0;
+    errorNow = 0;
+    errorPeak = 0;
+    peakHold = 0;
+    var sc = DemoKit.clamp(W / 640, 0.55, 1);
+
+    // A lone stick, tilted so it tumbles when it lands.
+    var sx = W * 0.18;
+    var s1 = addPoint(sx - 55 * sc, 80);
+    var s2 = addPoint(sx + 55 * sc, 80 + 40 * sc);
+    addStick(s1, s2);
+
+    // A triangle: three points, three sticks.
+    var tx = W * 0.5, side = 92 * sc;
+    var t1 = addPoint(tx, 70);
+    var t2 = addPoint(tx + side / 2, 70 + side * 0.866);
+    var t3 = addPoint(tx - side / 2, 70 + side * 0.866);
+    addStick(t1, t2); addStick(t2, t3); addStick(t3, t1);
+
+    // A braced box rotated by 15 degrees: four sides and two diagonals.
+    var bx = W * 0.74, by = 120, half = 40 * sc, angle = 15 * Math.PI / 180;
+    var cos = Math.cos(angle), sin = Math.sin(angle);
+    var corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (c) {
+      var x = c[0] * half, y = c[1] * half;
+      return addPoint(bx + x * cos - y * sin, by + x * sin + y * cos);
+    });
+    addStick(corners[0], corners[1]); addStick(corners[1], corners[2]);
+    addStick(corners[2], corners[3]); addStick(corners[3], corners[0]);
+    addStick(corners[0], corners[2]); addStick(corners[1], corners[3]);
+
+    keyIndex = Math.min(keyIndex, points.length - 1);
+    errorOut.set('0.0 px now, 0.0 px peak');
+  }
+
+  // Move both ends along the stick, each by its share of the error.
+  function satisfy(s) {
+    var a = s.a, b = s.b;
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var d = Math.sqrt(dx * dx + dy * dy);
+    var wsum = a.w + b.w;
+    if (d < 1e-6 || wsum === 0) return;
+    var k = (d - s.len) / d / wsum;
+    a.x += dx * k * a.w; a.y += dy * k * a.w;
+    b.x -= dx * k * b.w; b.y -= dy * k * b.w;
+  }
+
+  function collide(p) {
+    if (p.x < R) p.x = R;
+    if (p.x > W - R) p.x = W - R;
+    if (p.y < R) p.y = R;
+    if (p.y > FLOOR) p.y = FLOOR;
+  }
+
+  function step(dt) {
+    var g = gravity.value ? G : 0;
+    var i, p;
+    for (i = 0; i < points.length; i++) {
+      p = points[i];
+      p.w = (p === held) ? 0 : 1;
+      var vx = p.x - p.px, vy = p.y - p.py;
+      p.px = p.x; p.py = p.y;
+      if (p === held) {
+        p.x = DemoKit.clamp(targetX, R, W - R);
+        p.y = DemoKit.clamp(targetY, R, FLOOR);
+      } else {
+        p.x += vx;
+        p.y += vy + g * dt * dt;
+      }
+    }
+    var n = iterations.value;
+    for (var it = 0; it < n; it++) {
+      for (i = 0; i < sticks.length; i++) satisfy(sticks[i]);
+      for (i = 0; i < points.length; i++) collide(points[i]);
+    }
+    for (i = 0; i < points.length; i++) {
+      p = points[i];
+      if (p !== held && p.y >= FLOOR - 0.01) p.px = p.x - (p.x - p.px) * FRICTION;
+    }
+  }
+
+  function stickError(s) {
+    var dx = s.b.x - s.a.x, dy = s.b.y - s.a.y;
+    return Math.sqrt(dx * dx + dy * dy) - s.len;
+  }
+
+  var ui = DemoKit.controls('[data-demo="distance-constraints"]');
+  var iterations = ui.slider({ label: 'Iterations per step', min: 1, max: 20, step: 1, value: 1, onInput: showCost });
+  var gravity = ui.toggle({ label: 'Gravity', value: true });
+  var debug = ui.toggle({ label: 'Show debug drawing', value: true, onChange: function () { handle.redraw(); } });
+  var errorOut = ui.readout({ label: 'Worst stick error' });
+  var costOut = ui.readout({ label: 'Stick fixes per step' });
+  ui.button({ label: 'Reset', onClick: function () { build(); handle.redraw(); } });
+
+  function showCost() {
+    costOut.set(iterations.value + ' × ' + sticks.length + ' sticks = ' + iterations.value * sticks.length);
+  }
+
+  function nearest(x, y) {
+    var best = null, bestD = GRAB * GRAB;
+    for (var i = 0; i < points.length; i++) {
+      var dx = points[i].x - x, dy = points[i].y - y, d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = points[i]; }
+    }
+    return best;
+  }
+
+  function arrow(ctx, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 2) return;
+    var ux = dx / len, uy = dy / len;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - ux * 7 - uy * 4, y2 - uy * 7 + ux * 4);
+    ctx.lineTo(x2 - ux * 7 + uy * 4, y2 - uy * 7 - ux * 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  var canvasEl = document.getElementById('distance-constraints');
+  var handle = DemoKit.canvas('#distance-constraints', {
+    height: 340,
+    drag: true,
+    keys: true,
+    label: 'A stick, a triangle and a braced box made of points joined by distance constraints. Drag a point to pull a shape around. With few iterations the box stretches, with many it stays rigid.',
+    onResize: function (s) {
+      W = s.width;
+      H = s.height;
+      FLOOR = H - 30;
+      build();
+      showCost();
+    },
+    onDown: function (p) {
+      var hit = nearest(p.x, p.y);
+      if (hit) {
+        held = hit;
+        holdSource = 'pointer';
+        targetX = p.x;
+        targetY = p.y;
+        keyIndex = points.indexOf(hit);
+      }
+    },
+    onMove: function (p) {
+      if (holdSource === 'pointer') { targetX = p.x; targetY = p.y; }
+    },
+    onUp: function () {
+      if (holdSource === 'pointer') { held = null; holdSource = null; }
+    },
+    onKey: function (key, isDown) {
+      if (key === 'space' && isDown && points.length) {
+        keyIndex = (keyIndex + 1) % points.length;
+        usedKeys = true;
+      }
+    },
+    update: function (dt, s) {
+      // Arrow keys hold the selected point and move it.
+      var kx = 0, ky = 0;
+      if (s.keys.has('arrowleft')) kx -= 1;
+      if (s.keys.has('arrowright')) kx += 1;
+      if (s.keys.has('arrowup')) ky -= 1;
+      if (s.keys.has('arrowdown')) ky += 1;
+      if (holdSource !== 'pointer') {
+        if (kx !== 0 || ky !== 0) {
+          usedKeys = true;
+          if (holdSource !== 'keys') {
+            held = points[keyIndex];
+            holdSource = 'keys';
+            targetX = held.x;
+            targetY = held.y;
+          }
+        } else if (holdSource === 'keys') {
+          held = null;
+          holdSource = null;
+        }
+      }
+
+      accumulator += Math.min(dt, MAX_FRAME);
+      while (accumulator >= STEP) {
+        if (holdSource === 'keys') {
+          targetX = DemoKit.clamp(targetX + kx * KEY_SPEED * STEP, R, W - R);
+          targetY = DemoKit.clamp(targetY + ky * KEY_SPEED * STEP, R, FLOOR);
+        }
+        step(STEP);
+        accumulator -= STEP;
+      }
+
+      errorNow = 0;
+      for (var i = 0; i < sticks.length; i++) errorNow = Math.max(errorNow, Math.abs(stickError(sticks[i])));
+      if (errorNow >= errorPeak) { errorPeak = errorNow; peakHold = 2; }
+      else {
+        peakHold -= dt;
+        if (peakHold <= 0) errorPeak = errorNow;
+      }
+      errorOut.set(errorNow.toFixed(1) + ' px now, ' + errorPeak.toFixed(1) + ' px peak');
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var i, p;
+
+      // Floor, drawn where the edge of a resting point touches it.
+      ctx.strokeStyle = c.ink2;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, FLOOR + R);
+      ctx.lineTo(W, FLOOR + R);
+      ctx.stroke();
+
+      ctx.fillStyle = c.ink3;
+      ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.fillText('Drag a point. Keys: Space picks, arrows move.', 12, 20);
+
+      // Sticks, coloured by the error left after the last pass.
+      ctx.lineWidth = 3;
+      for (i = 0; i < sticks.length; i++) {
+        var st = sticks[i];
+        var e = Math.abs(stickError(st));
+        ctx.strokeStyle = e < 1 ? c.topic : (e < 5 ? c.warn : c.bad);
+        ctx.beginPath();
+        ctx.moveTo(st.a.x, st.a.y);
+        ctx.lineTo(st.b.x, st.b.y);
+        ctx.stroke();
+      }
+
+      if (debug.value) {
+        // Error labels on stretched sticks.
+        ctx.font = '12px ui-monospace, Menlo, Consolas, monospace';
+        ctx.textAlign = 'center';
+        for (i = 0; i < sticks.length; i++) {
+          var sk = sticks[i];
+          var err = stickError(sk);
+          if (Math.abs(err) < 1) continue;
+          var dx = sk.b.x - sk.a.x, dy = sk.b.y - sk.a.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
+          var mx = (sk.a.x + sk.b.x) / 2 - dy / len * 14;
+          var my = (sk.a.y + sk.b.y) / 2 + dx / len * 14;
+          ctx.fillStyle = c.ink;
+          ctx.fillText((err > 0 ? '+' : '') + err.toFixed(1), mx, my + 4);
+        }
+        ctx.textAlign = 'left';
+
+        // Previous positions and implied velocities.
+        for (i = 0; i < points.length; i++) {
+          p = points[i];
+          ctx.strokeStyle = c.ink3;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(p.px, p.py, 4, 0, Math.PI * 2);
+          ctx.stroke();
+          var vx = (p.x - p.px) / STEP, vy = (p.y - p.py) / STEP;
+          if (vx * vx + vy * vy > 30 * 30) {
+            ctx.strokeStyle = c.good;
+            ctx.fillStyle = c.good;
+            ctx.lineWidth = 2;
+            arrow(ctx, p.x, p.y, p.x + vx * 0.06, p.y + vy * 0.06);
+          }
+        }
+      }
+
+      // Points.
+      var focused = document.activeElement === canvasEl;
+      for (i = 0; i < points.length; i++) {
+        p = points[i];
+        ctx.fillStyle = c.ink;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        if (p === held) {
+          ctx.strokeStyle = c.topic;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 11, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (i === keyIndex && (focused || usedKeys)) {
+          ctx.strokeStyle = c.ink2;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 15, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    }
+  });
+
+  showCost();
+})();
+</script>
+</body>
+</html>

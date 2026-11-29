@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Value noise: how do random numbers make smooth hills? · Game Dev Daily</title>
+<meta name="description" content="How putting random values on the corners of a grid and blending between them turns jagged random numbers into smooth hills, islands and clouds.">
+<meta name="gdd:topic" content="game-math">
+<meta name="gdd:date" content="2026-11-29">
+<meta name="gdd:level" content="beginner">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+<style>
+  .v-lat { color: var(--warn); font-weight: 650; }
+  .v-val { color: var(--topic); font-weight: 650; }
+  .d-warn-fill { fill: var(--warn); }
+  .d-warn-text { fill: var(--warn); font-family: var(--font-body); font-size: 13px; font-weight: 650; }
+</style>
+</head>
+<body class="lesson" data-topic="game-math">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Value noise: how do random numbers make smooth hills?</h1>
+  <p class="lede">How putting random values on the corners of a grid and blending between them turns jagged random numbers into smooth hills, islands and clouds.</p>
+</header>
+
+<section data-section="hook">
+  <p>You want rolling hills for a side-scroller, so you give every column of pixels a random height. The ground comes out as a wall of spikes, because each column ignores its neighbours. What is missing is that nearby places should get similar values.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Random values on a grid, blended in between</h2>
+  <p>Pick random values only at whole-number positions, such as x = 0, 1, 2, 3. These positions are the <dfn>lattice</dfn>, and the random number stored at each one is its <dfn>lattice value</dfn>. Every position in between gets a mix of the two lattice values on either side. The result is called <dfn>value noise</dfn>.</p>
+  <p>The lattice values come from the hash in the <a href="2026-11-24-hashing-grid-coordinates.html">hashing coordinates lesson</a>: <code>hash(seed, x, y) / 2^32</code> gives a repeatable number from 0 to 1 for any whole-number position, with nothing stored. In this lesson, <span class="v-lat">orange</span> always means a lattice value and <span class="v-val">green</span> means the blended noise value.</p>
+
+  <h3>Step 1: find the neighbours and how far along you are</h3>
+  <p>For a position <code>x</code>, the lattice point on its left is <code>i = floor(x)</code>, where <dfn>floor</dfn> means "round down to a whole number". The point on its right is <code>i + 1</code>. How far you are from left to right is <code>t = x - i</code>, a number from 0 up to (but not including) 1.</p>
+  <p>Worked example: x = 2.25 gives i = 2 and t = 0.25. You are a quarter of the way from lattice point 2 to lattice point 3.</p>
+
+  <h3>Step 2: blend the two lattice values</h3>
+  <p>Call the lattice value at the left <code>a</code> and the one at the right <code>b</code>. The straight-line blend, called <dfn>lerp</dfn> (linear interpolation), is:</p>
+<pre><code>value = a + (b - a) * t</code></pre>
+  <p>In words: start at a, then move the fraction t of the way towards b. Worked example: with <span class="v-lat">a = 0.2</span> and <span class="v-lat">b = 0.8</span>, at t = 0.25 the value is 0.2 + 0.6 × 0.25 = <span class="v-val">0.35</span>.</p>
+
+  <h3>Step 3: smooth the corners</h3>
+  <p>Straight lines meet at the lattice points with a sharp bend, so a linear landscape is made of ramps with creases. The fix is to bend t before using it. The usual choice is <dfn>smoothstep</dfn>:</p>
+<pre><code>s = t * t * (3 - 2 * t)</code></pre>
+  <p>It still runs from 0 to 1, but starts and ends flat. Worked example: at t = 0.25, s = 0.0625 × 2.5 = 0.15625. Blending with s instead of t gives 0.2 + 0.6 × 0.15625 = <span class="v-val">0.294</span>, a little lower, because the curve leaves a slowly.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 270" role="img" aria-label="A graph of six orange lattice values at x equals 0 to 5. A dashed line joins them with straight segments and sharp bends. A green curve joins the same points smoothly, flat at every lattice point. At x equals 2.25 the straight line reads 0.35 and the curve reads 0.294.">
+      <path class="d-thin" d="M60 220 H610"/>
+      <path class="d-thin" d="M60 230 V30"/>
+      <g text-anchor="middle">
+        <text class="d-muted" x="60" y="242">0</text>
+        <text class="d-muted" x="168" y="242">1</text>
+        <text class="d-muted" x="276" y="242">2</text>
+        <text class="d-muted" x="384" y="242">3</text>
+        <text class="d-muted" x="492" y="242">4</text>
+        <text class="d-muted" x="600" y="242">5</text>
+        <text class="d-muted" x="330" y="264">x (lattice points are the whole numbers)</text>
+      </g>
+      <g text-anchor="end">
+        <text class="d-muted" x="50" y="224">0</text>
+        <text class="d-muted" x="50" y="134">0.5</text>
+        <text class="d-muted" x="50" y="44">1</text>
+      </g>
+      <path class="d-dash" d="M60 40 H610"/>
+      <path class="d-dash" d="M60 112 L168 148 L276 184 L384 76 L492 130 L600 94"/>
+      <path class="d-accent" d="M60 112 C96 112 132 148 168 148 C204 148 240 184 276 184 C312 184 348 76 384 76 C420 76 456 130 492 130 C528 130 564 94 600 94"/>
+      <path class="d-thin" d="M303 220 V150"/>
+      <circle class="d-stroke" cx="303" cy="157" r="4"/>
+      <circle class="d-accent-fill" cx="303" cy="167" r="4"/>
+      <text class="d-text" x="294" y="144" text-anchor="end">linear 0.35</text>
+      <text class="d-label" x="312" y="200">smooth 0.294</text>
+      <text class="d-muted" x="312" y="214">x = 2.25</text>
+      <g>
+        <circle class="d-warn-fill" cx="60" cy="112" r="5"/>
+        <circle class="d-warn-fill" cx="168" cy="148" r="5"/>
+        <circle class="d-warn-fill" cx="276" cy="184" r="5"/>
+        <circle class="d-warn-fill" cx="384" cy="76" r="5"/>
+        <circle class="d-warn-fill" cx="492" cy="130" r="5"/>
+        <circle class="d-warn-fill" cx="600" cy="94" r="5"/>
+      </g>
+      <text class="d-warn-text" x="266" y="204" text-anchor="end">0.2</text>
+      <text class="d-warn-text" x="384" y="64" text-anchor="middle">0.8</text>
+    </svg>
+    <figcaption>One-dimensional value noise. The dashed line blends linearly and bends sharply. The green curve uses smoothstep and arrives flat at every lattice point. Height grows upwards in this graph.</figcaption>
+  </figure>
+
+  <h2>Two dimensions: blend twice, then once more</h2>
+  <p>For a map, the lattice is a grid of points, and any position (x, y) sits inside one square cell. The cell's top-left corner is (i, j) = (floor(x), floor(y)), and the distances into the cell are tx = x − i and ty = y − j. <strong>In this lesson y grows downwards</strong>, as on screens and in LÖVE, so "top" means the smaller y.</p>
+  <p>The four corners have lattice values a (top-left), b (top-right), c (bottom-left) and d (bottom-right). Blend along the top edge, along the bottom edge, then between those two results. These three lerps are called <dfn>bilinear</dfn> blending.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 300" role="img" aria-label="A square grid cell with orange corner values: a equals 0.2 top-left, b equals 0.8 top-right, c equals 0.6 bottom-left, d equals 0.4 bottom-right. A point a quarter of the way across and half way down. Blending along the top edge gives 0.35, along the bottom edge 0.55, and blending those downwards gives 0.45 at the point.">
+      <rect class="d-fill" x="120" y="50" width="200" height="200"/>
+      <path class="d-thin" d="M110 40 V270"/>
+      <path class="d-thin" d="M104 262 L110 274 L116 262"/>
+      <text class="d-muted" x="100" y="160" text-anchor="end">y grows</text>
+      <text class="d-muted" x="100" y="176" text-anchor="end">downwards</text>
+      <path class="d-dash" d="M170 50 V250"/>
+      <circle class="d-warn-fill" cx="120" cy="50" r="6"/>
+      <circle class="d-warn-fill" cx="320" cy="50" r="6"/>
+      <circle class="d-warn-fill" cx="120" cy="250" r="6"/>
+      <circle class="d-warn-fill" cx="320" cy="250" r="6"/>
+      <text class="d-warn-text" x="120" y="32" text-anchor="middle">a = 0.2</text>
+      <text class="d-warn-text" x="320" y="32" text-anchor="middle">b = 0.8</text>
+      <text class="d-warn-text" x="120" y="278" text-anchor="middle">c = 0.6</text>
+      <text class="d-warn-text" x="320" y="278" text-anchor="middle">d = 0.4</text>
+      <circle class="d-stroke" cx="170" cy="50" r="5"/>
+      <circle class="d-stroke" cx="170" cy="250" r="5"/>
+      <text class="d-text" x="200" y="72">top 0.35</text>
+      <text class="d-text" x="200" y="238">bottom 0.55</text>
+      <circle class="d-accent-fill" cx="170" cy="150" r="7"/>
+      <text class="d-label" x="184" y="155">0.45</text>
+      <text class="d-muted" x="145" y="122" text-anchor="middle">ty</text>
+      <text class="d-text" x="360" y="96">tx = 0.25, ty = 0.5</text>
+      <text class="d-text" x="360" y="130">top = 0.2 + (0.8 − 0.2) × 0.25 = 0.35</text>
+      <text class="d-text" x="360" y="160">bottom = 0.6 + (0.4 − 0.6) × 0.25</text>
+      <text class="d-text" x="420" y="180">= 0.55</text>
+      <text class="d-label" x="360" y="214">value = 0.35 + (0.55 − 0.35) × 0.5</text>
+      <text class="d-label" x="420" y="234">= 0.45</text>
+    </svg>
+    <figcaption>Bilinear blending inside one cell. Two blends across with tx, then one blend down with ty. With smoothstep you bend tx and ty first; here that gives 0.431 instead of 0.45.</figcaption>
+  </figure>
+
+  <p>The last ingredient is scale. The noise has one lattice point per whole number, so you divide pixel positions by a <dfn>cell size</dfn> before sampling: <code>noise(px / 64, py / 64)</code> puts a lattice point every 64 pixels. Bigger cells mean wider hills.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Value noise is only as random as its lattice. Between lattice points everything is a blend, so a value can never go below the smallest of the four corners or above the largest.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Drag the green probe anywhere on the map, or focus the map and use the arrow keys. The highlighted cell shows its four orange corner values. The strip below plots the noise along the probe's row, with dashed lines at the lattice.</p>
+  <p>Switch Blend to Linear: sharp bends appear in the strip on the dashed lines, and creases on the map. None shows the raw lattice values as blocks. Then pick Terrain colours and change Cell size.</p>
+
+  <figure class="demo wide" data-demo="valuenoise">
+    <canvas id="valuenoise"></canvas>
+    <figcaption>On the map y grows downwards, measured in cells. In the strip the value grows upwards. Seed 2 matches the Lua code: drag the probe into the top-left cell and corner a reads 0.135, the same as <code>hash(2, 0, 0) / M</code> in Lua.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>First the hash from the hashing lesson, unchanged. It returns a whole number from 0 to 2<sup>32</sup> − 1.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local bit = require("bit")
+local M = 4294967296          <span class="c">-- 2^32</span>
+
+local function mul32(a, k)    <span class="c">-- (a * k) mod 2^32, exact in Lua numbers</span>
+  local hi, lo = math.floor(a / 65536), a % 65536
+  return ((hi * k) % 65536 * 65536 + lo * k) % M
+end
+
+local function fold(h, n)
+  return bit.bxor(h, bit.rshift(h, n)) % M
+end
+
+local function scramble(h)
+  h = mul32(fold(h, 16), 0x7feb352d)
+  h = mul32(fold(h, 15), 0x846ca68b)
+  return fold(h, 16)
+end
+
+local function hash(seed, x, y)
+  local h = scramble((seed + 0x9e3779b9) % M)
+  h = scramble((h + x) % M)
+  return scramble((h + y) % M)
+end</code></pre>
+  </div>
+
+  <p>Then the noise, pasted below the hash. With seed 2 and a 64 pixel cell it draws the demo's greyscale view.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local SEED, CELL = 2, 64
+
+local function lattice(x, y)  <span class="c">-- the random value at a grid point, 0 to 1</span>
+  return hash(SEED, x, y) / M
+end
+
+local function lerp(a, b, t)
+  return a + (b - a) * t
+end
+
+local function smooth(t)      <span class="c">-- smoothstep, only for t from 0 to 1</span>
+  return t * t * (3 - 2 * t)
+end
+
+local function valueNoise(x, y)
+  local i, j = math.floor(x), math.floor(y)
+  local tx, ty = smooth(x - i), smooth(y - j)
+  local a = lattice(i, j)           <span class="c">-- top-left (y grows downwards)</span>
+  local b = lattice(i + 1, j)       <span class="c">-- top-right</span>
+  local c = lattice(i, j + 1)       <span class="c">-- bottom-left</span>
+  local d = lattice(i + 1, j + 1)   <span class="c">-- bottom-right</span>
+<span class="k">  local top = lerp(a, b, tx)
+  local bottom = lerp(c, d, tx)
+  return lerp(top, bottom, ty)</span>
+end
+
+local image
+
+function love.load()
+  local w, h = love.graphics.getDimensions()
+  local data = love.image.newImageData(w, h)
+  for py = 0, h - 1 do
+    for px = 0, w - 1 do
+      local v = valueNoise(px / CELL, py / CELL)
+      data:setPixel(px, py, v, v, v, 1)   <span class="c">-- LÖVE 11 colours are 0 to 1</span>
+    end
+  end
+  image = love.graphics.newImage(data)
+end
+
+function love.draw()
+  love.graphics.draw(image, 0, 0)
+end</code></pre>
+  </div>
+  <p>For linear blending, remove the two <code>smooth</code> calls. LÖVE's own <code>love.math.noise</code> is a different kind of noise, covered in the next lesson. Godot's <code>FastNoiseLite</code> offers value noise with <code>noise_type = FastNoiseLite.TYPE_VALUE</code>; its results are centred on 0 rather than running from 0 to 1.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Forgetting the cell size.</strong> <code>valueNoise(px, py)</code> with whole-number pixel positions lands exactly on a lattice point every time, so you get the hash itself: TV static, not hills. Always divide by a cell size.</li>
+    <li><strong>Rounding negative positions towards zero.</strong> For x = −0.25 the left neighbour is −1 and t = 0.75. Casting to an integer in C# or GDScript gives 0 and t = −0.25, and a seam appears at 0. Use a floor function.</li>
+    <li><strong>Smoothstep outside 0 to 1.</strong> The formula is only meant for t from 0 to 1. At t = 2 it gives −4. Inside <code>valueNoise</code> t is always in range because of the floor, but if you reuse <code>smooth</code> elsewhere, clamp t first.</li>
+    <li><strong>Expecting the full 0 to 1 range.</strong> Blending pulls values towards the middle. In a test over 200 by 200 cells, about 9 percent of samples fell below 0.2, against 20 percent for plain random numbers. Choose thresholds such as "water below 0.2" by looking.</li>
+    <li><strong>Grid-shaped features.</strong> Hills tend to line up with the grid. Smoothstep hides the creases but not the alignment. The next lesson fixes this.</li>
+    <li><strong>Cost.</strong> Four hashes per sample. For a fixed map, store the lattice values in a table once.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Godot's <code>FastNoiseLite</code> resource lists value noise as a noise type, next to Perlin, simplex and cellular noise. Unity's Shader Graph has a Simple Noise node, which its documentation describes as value noise.</p>
+  <p>In shaders it is a cheap building block for clouds, ripples and dissolve effects, since it needs only a hash and a few blends per pixel. Games usually stack several layers at different scales, which is the fractal noise lesson later in this track.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Make hills for a side-scroller in LÖVE. Paste the two code blocks, then in <code>love.draw</code> loop over every screen column <code>px</code> and draw a line from the bottom of the screen up to <code>ground = 400 - 200 * valueNoise((px + camX) / CELL, 0)</code>. Increase <code>camX</code> in <code>love.update(dt)</code> to scroll.</p>
+  <p>You are done when the ground scrolls smoothly, looks the same when you scroll back, and gets gentler with <code>CELL</code> at 200.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Value noise puts random values only at the lattice points and blends everywhere in between, so nearby positions get similar values.</li>
+    <li>In one dimension it is one lerp between two neighbours. In two dimensions it is three lerps between four corners.</li>
+    <li>Bending t with smoothstep, t × t × (3 − 2t), removes the creases at lattice points.</li>
+    <li>Dividing positions by a cell size sets how big the features are.</li>
+    <li>The results cluster towards the middle and line up with the grid.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next comes Perlin noise, which stores a random direction at each lattice point instead of a random value, and loses most of the grid-shaped look you saw today.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>David S. Ebert, F. Kenton Musgrave, Darwyn Peachey, Ken Perlin and Steven Worley, <cite>Texturing and Modeling: A Procedural Approach</cite>. Covers lattice value noise and gradient noise.</li>
+    <li>Inigo Quilez, <cite>Value Noise Derivatives</cite>, an article on his website. How to get the slope of value noise as well as its value.</li>
+    <li>Ken Perlin, <cite>Improving Noise</cite>, SIGGRAPH 2002. Replaces smoothstep with a smoother fade curve, 6t<sup>5</sup> − 15t<sup>4</sup> + 10t<sup>3</sup>, for gradient noise.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---- the hash from the hashing lesson (same numbers as the Lua) ----
+  var M = 4294967296, GOLD = 0x9e3779b9;
+  function mod(a) { return ((a % M) + M) % M; }
+  function scramble(h) {
+    h = (h ^ (h >>> 16)) >>> 0;
+    h = Math.imul(h, 0x7feb352d) >>> 0;
+    h = (h ^ (h >>> 15)) >>> 0;
+    h = Math.imul(h, 0x846ca68b) >>> 0;
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+  function hash(seed, x, y) {
+    var h = scramble(mod(seed + GOLD));
+    h = scramble(mod(h + x));
+    return scramble(mod(h + y));
+  }
+
+  function smooth(t) { return t * t * (3 - 2 * t); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+
+  // ---- controls ----
+  var ui = DemoKit.controls('[data-demo="valuenoise"]');
+  var cellSize = ui.slider({ label: 'Cell size', min: 16, max: 160, step: 8, value: 64, unit: ' px', onInput: redraw });
+  var blend = ui.select({
+    label: 'Blend',
+    options: [
+      { value: 'smooth', label: 'Smoothstep' },
+      { value: 'linear', label: 'Linear' },
+      { value: 'none', label: 'None (top-left corner)' }
+    ],
+    value: 'smooth',
+    onChange: redraw
+  });
+  var seedSlider = ui.slider({ label: 'Seed', min: 1, max: 50, step: 1, value: 2, onInput: redraw });
+  var palette = ui.select({
+    label: 'Colours',
+    options: [{ value: 'grey', label: 'Greyscale' }, { value: 'terrain', label: 'Terrain map' }],
+    value: 'grey',
+    onChange: redraw
+  });
+  var gridToggle = ui.toggle({ label: 'Show grid', value: true, onChange: redraw });
+  var outPos = ui.readout({ label: 'Probe position (in cells)' });
+  var outCell = ui.readout({ label: 'Cell and distances' });
+  var outCorners = ui.readout({ label: 'Corners a, b, c, d' });
+  var outValue = ui.readout({ label: 'Noise value' });
+
+  // ---- lattice cache: one value per grid point that the map can see ----
+  var cache = null, cacheKey = '', cols = 0;
+  function buildLattice(w, h, cell, seed) {
+    var key = w + ',' + h + ',' + cell + ',' + seed;
+    if (key === cacheKey) return;
+    cols = Math.floor((w - 1) / cell) + 2;
+    var rows = Math.floor((h - 1) / cell) + 2;
+    cache = new Float64Array(cols * rows);
+    for (var j = 0; j < rows; j++) {
+      for (var i = 0; i < cols; i++) cache[j * cols + i] = hash(seed, i, j) / M;
+    }
+    cacheKey = key;
+  }
+  function lattice(i, j) { return cache[j * cols + i]; }
+
+  // Value noise at (x, y) in cells. x and y are never negative here.
+  function sample(x, y, mode) {
+    var i = Math.floor(x), j = Math.floor(y);
+    var tx = x - i, ty = y - j;
+    var a = lattice(i, j), b = lattice(i + 1, j), c = lattice(i, j + 1), d = lattice(i + 1, j + 1);
+    var sx = tx, sy = ty, v;
+    if (mode === 'none') {
+      v = a;
+    } else {
+      if (mode === 'smooth') { sx = smooth(tx); sy = smooth(ty); }
+      var top = lerp(a, b, sx), bottom = lerp(c, d, sx);
+      v = lerp(top, bottom, sy);
+    }
+    return { i: i, j: j, tx: tx, ty: ty, sx: sx, a: a, b: b, c: c, d: d, v: v };
+  }
+
+  function terrain(v) {
+    if (v < 0.36) return [38, 92, 170];     // deep water
+    if (v < 0.44) return [70, 140, 210];    // shallow water
+    if (v < 0.48) return [222, 204, 140];   // sand
+    if (v < 0.62) return [96, 166, 72];     // grass
+    if (v < 0.74) return [52, 116, 56];     // forest
+    if (v < 0.84) return [130, 120, 108];   // rock
+    return [236, 236, 240];                 // snow
+  }
+
+  // ---- the map image, rebuilt only when a setting or the size changes ----
+  var off = document.createElement('canvas');
+  var offCtx = off.getContext('2d');
+  var imageKey = '';
+  function buildImage(w, h) {
+    var cell = cellSize.value, mode = blend.value, pal = palette.value;
+    var key = w + ',' + h + ',' + cell + ',' + seedSlider.value + ',' + mode + ',' + pal;
+    if (key === imageKey) return;
+    off.width = w;
+    off.height = h;
+    var img = offCtx.createImageData(w, h);
+    var data = img.data;
+    for (var py = 0; py < h; py++) {
+      for (var px = 0; px < w; px++) {
+        var v = sample(px / cell, py / cell, mode).v;
+        var k = (py * w + px) * 4;
+        if (pal === 'terrain') {
+          var rgb = terrain(v);
+          data[k] = rgb[0]; data[k + 1] = rgb[1]; data[k + 2] = rgb[2];
+        } else {
+          var g = Math.round(v * 255);
+          data[k] = g; data[k + 1] = g; data[k + 2] = g;
+        }
+        data[k + 3] = 255;
+      }
+    }
+    offCtx.putImageData(img, 0, 0);
+    imageKey = key;
+  }
+
+  // ---- probe, stored as a fraction of the map so resizing keeps it in place ----
+  var probe = { u: 0.31, v: 0.43 };
+  var STRIP = 96, GAP = 14;
+  function mapHeight(s) { return Math.max(120, s.height - STRIP - GAP); }
+
+  function placeProbe(p, s, onlyX) {
+    var mh = mapHeight(s);
+    probe.u = DemoKit.clamp(p.x, 0, s.width - 1) / Math.max(1, s.width - 1);
+    if (!onlyX) probe.v = DemoKit.clamp(p.y, 0, mh - 1) / Math.max(1, mh - 1);
+  }
+  var dragging = false, dragX = false;
+
+  function pill(ctx, text, x, y, align, s, color) {
+    ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    var w = ctx.measureText(text).width + 8;
+    var left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = s.colors.surface;
+    ctx.fillRect(left, y - 9, w, 18);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = color || s.colors.ink;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, left + 4, y + 1);
+  }
+
+  function draw(ctx, s) {
+    var W = s.width, mh = mapHeight(s);
+    var cell = cellSize.value, mode = blend.value, col = s.colors;
+    buildLattice(W, mh, cell, seedSlider.value);
+    buildImage(W, mh);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(off, 0, 0, W, mh);
+
+    var nx = Math.floor((W - 1) / cell), ny = Math.floor((mh - 1) / cell);
+    var labelEvery = Math.max(1, Math.ceil(32 / cell));
+    var i, j;
+
+    // grid lines
+    if (gridToggle.value) {
+      ctx.strokeStyle = col.ink;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (i = 1; i <= nx; i++) { ctx.moveTo(i * cell + 0.5, 0); ctx.lineTo(i * cell + 0.5, mh); }
+      for (j = 1; j <= ny; j++) { ctx.moveTo(0, j * cell + 0.5); ctx.lineTo(W, j * cell + 0.5); }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // axes: cell numbers along the top and left edges
+    for (i = labelEvery; i <= nx; i += labelEvery) pill(ctx, String(i), i * cell, 10, 'center', s);
+    for (j = labelEvery; j <= ny; j += labelEvery) pill(ctx, String(j), 2, j * cell, 'left', s);
+    pill(ctx, '0', 2, 10, 'left', s);
+    pill(ctx, 'x →', W - 4, 10, 'right', s);
+    pill(ctx, 'y ↓', 2, mh - 12, 'left', s);
+
+    // probe and its cell
+    var px = probe.u * (W - 1), py = probe.v * (mh - 1);
+    var r = sample(px / cell, py / cell, mode);
+    var cx0 = r.i * cell, cy0 = r.j * cell;
+    ctx.strokeStyle = col.warn;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx0, cy0, cell, cell);
+
+    if (mode !== 'none') {
+      // the two edge blends and the final blend down, as in the diagram
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = col.ink;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(px, cy0);
+      ctx.lineTo(px, cy0 + cell);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = col.surface;
+      ctx.strokeStyle = col.ink;
+      [cy0, cy0 + cell].forEach(function (yy) {
+        ctx.beginPath();
+        ctx.arc(px, yy, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+    }
+
+    var corners = [[cx0, cy0, r.a], [cx0 + cell, cy0, r.b], [cx0, cy0 + cell, r.c], [cx0 + cell, cy0 + cell, r.d]];
+    corners.forEach(function (k, n) {
+      ctx.beginPath();
+      ctx.arc(k[0], k[1], 5, 0, Math.PI * 2);
+      ctx.fillStyle = col.warn;
+      ctx.fill();
+      ctx.strokeStyle = col.surface;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      if (cell >= 56) {
+        // labels sit outside the cell, centred on their corner, flipped inside at the map edge
+        var below = n >= 2;
+        var ly = below ? k[1] + 14 : k[1] - 14;
+        if (ly < 10) ly = k[1] + 14;
+        if (ly > mh - 10) ly = k[1] - 14;
+        var lx = DemoKit.clamp(k[0], 26, W - 26);
+        pill(ctx, 'abcd'.charAt(n) + ' ' + k[2].toFixed(2), lx, ly, 'center', s, col.warn);
+      }
+    });
+
+    ctx.beginPath();
+    ctx.arc(px, py, 8, 0, Math.PI * 2);
+    ctx.fillStyle = col.topic;
+    ctx.fill();
+    ctx.strokeStyle = col.surface;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // ---- strip: the noise along the probe's row ----
+    var top = mh + GAP, bottom = s.height - 8, sh = bottom - top - 6;
+    ctx.fillStyle = col.surface2;
+    ctx.fillRect(0, top - 4, W, s.height - top + 4);
+    ctx.strokeStyle = col.ink3;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    for (i = 0; i <= nx; i++) { ctx.moveTo(i * cell + 0.5, top); ctx.lineTo(i * cell + 0.5, bottom); }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = col.topic;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (var x = 0; x < W; x++) {
+      var v = sample(x / cell, py / cell, mode).v;
+      var yy = bottom - v * sh;
+      if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
+    }
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(px, bottom - r.v * sh, 5, 0, Math.PI * 2);
+    ctx.fillStyle = col.topic;
+    ctx.fill();
+    ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = col.ink2;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'right';
+    ctx.fillText('value along the probe row (up = 1)', W - 6, top);
+
+    // ---- readouts ----
+    outPos.set('x = ' + (px / cell).toFixed(2) + ', y = ' + (py / cell).toFixed(2));
+    outCell.set('i = ' + r.i + ', j = ' + r.j + ', tx = ' + r.tx.toFixed(2) + ', ty = ' + r.ty.toFixed(2));
+    outCorners.set(r.a.toFixed(3) + ', ' + r.b.toFixed(3) + ', ' + r.c.toFixed(3) + ', ' + r.d.toFixed(3));
+    outValue.set(r.v.toFixed(3) + (mode === 'none' ? ' (just a)' : ''));
+  }
+
+  var handle = DemoKit.canvas('#valuenoise', {
+    height: 430,
+    animate: false,
+    drag: true,
+    keys: true,
+    label: 'A value noise map on a grid with a draggable probe, its cell corner values, and a graph of the noise along the probe row',
+    draw: draw,
+    onDown: function (p, s) {
+      dragging = true;
+      dragX = p.y > mapHeight(s);
+      placeProbe(p, s, dragX);
+    },
+    onMove: function (p, s) {
+      if (dragging && p.down) placeProbe(p, s, dragX);
+    },
+    onUp: function () { dragging = false; },
+    onKey: function (key, isDown, s) {
+      if (!isDown) return;
+      var mh = mapHeight(s);
+      var stepU = 8 / Math.max(1, s.width - 1), stepV = 8 / Math.max(1, mh - 1);
+      if (key === 'arrowleft') probe.u = Math.max(0, probe.u - stepU);
+      if (key === 'arrowright') probe.u = Math.min(1, probe.u + stepU);
+      if (key === 'arrowup') probe.v = Math.max(0, probe.v - stepV);
+      if (key === 'arrowdown') probe.v = Math.min(1, probe.v + stepV);
+    }
+  });
+
+  function redraw() { handle.redraw(); }
+})();
+</script>
+</body>
+</html>

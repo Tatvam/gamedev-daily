@@ -56,7 +56,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 
 ## Track 5: Characters and animation
 
-- [ ] **Silhouettes first** — Why a character should be recognisable from its filled outline alone. Demo: toggle a silhouette view and drag limbs and props until the pose reads clearly.
+- [x] **Silhouettes first** — Why a character should be recognisable from its filled outline alone. Demo: toggle a silhouette view and drag limbs and props until the pose reads clearly. (published 2026-11-29, silhouettes-first)
 - [ ] **Proportions at 16 and 32 pixels** — How head size and body ratios change the appeal of a character and how much room is left for detail. Demo: a head to body slider rebuilds a procedural character at both sizes.
 - [ ] **Faces in a handful of pixels** — How one or two pixels for the eyes and mouth can carry a whole expression. Demo: click pixels on an 8 by 8 face to build expressions and cycle through presets.
 - [ ] **Outlines: black, coloured, and selective** — How different outline styles change readability and softness. Demo: switch one sprite between no outline, black outline, coloured outline and selective outline on light and dark backgrounds.

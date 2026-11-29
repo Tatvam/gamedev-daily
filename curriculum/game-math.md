@@ -56,7 +56,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 
 ## Track 5: Noise and geometry
 
-- [ ] **Value noise** — How interpolating random values on a grid makes smooth randomness. Demo: sliders for grid size and interpolation type redraw a noise image.
+- [x] **Value noise** — How interpolating random values on a grid makes smooth randomness. Demo: sliders for grid size and interpolation type redraw a noise image. (published 2026-11-29, value-noise)
 - [ ] **Perlin noise** — How gradient noise gives more natural results than value noise. Demo: an A/B view shows value and gradient noise with a toggle that draws the gradient arrows.
 - [ ] **Simplex noise** — How a triangle grid makes noise with fewer directional artefacts and less work. Demo: an A/B comparison with Perlin noise has scale and scroll sliders.
 - [ ] **Fractal noise** — How stacking octaves of noise adds detail at several scales. Demo: sliders for octaves, lacunarity and gain shape a terrain height map coloured by height.
