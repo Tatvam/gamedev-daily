@@ -57,7 +57,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 
 - [x] **Full-screen passes** — How post-processing draws the finished frame to a texture and runs a shader over it, as with a screen shader in Godot or a full-screen pass in Unity. Demo: toggle simple effects such as invert and greyscale on a small animated scene with a strength slider. (published 2026-11-28, full-screen-passes)
 - [x] **Pixelation** — How snapping UVs to a grid lowers the apparent resolution. Demo: a pixel size slider pixelates an animated scene. (published 2026-11-29, pixelation-snapped-uvs)
-- [ ] **Vignette** — How darkening towards the edges focuses attention on the centre. Demo: sliders for radius, softness and strength shape the vignette.
+- [x] **Vignette** — How darkening towards the edges focuses attention on the centre. Demo: sliders for radius, softness and strength shape the vignette. (published 2026-11-30, vignette-darkened-edges)
 - [ ] **Chromatic aberration** — How sampling the red, green and blue channels at slightly different offsets imitates a lens. Demo: a strength slider and a radial toggle split the colours of a scene.
 - [ ] **CRT and scanlines** — How scanlines, screen curvature and a pixel mask imitate an old television. Demo: toggles and sliders for each part build up the look step by step.
 - [ ] **Blur** — How averaging neighbouring samples blurs an image and why a Gaussian blur is split into two passes. Demo: a radius slider blurs a scene with a toggle between box and Gaussian weights.

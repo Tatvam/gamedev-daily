@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spatial audio: distance falloff and stereo panning · Game Dev Daily</title>
+<meta name="description" content="How an engine turns a sound's position into a volume and a left-right pan, which falloff curves it offers, and how Godot and Unity set them up.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-11-30">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Spatial audio: distance falloff and stereo panning</h1>
+  <p class="lede">How an engine turns a sound's position into a volume and a left-right pan, which falloff curves it offers, and how Godot and Unity set them up.</p>
+</header>
+
+<section data-section="hook">
+  <p>A campfire on the far side of the map crackles as loudly as the one beside you. Or you walk past a generator and its hum jumps from the left speaker to the right in one frame.</p>
+  <p>Both come from two small calculations every engine runs for every positioned sound.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Two numbers per sound: how loud, and which side</h2>
+  <p>The <dfn>listener</dfn> is the pair of ears in the world: a position and a facing direction. An <dfn>emitter</dfn> is a sound player with a position, such as Godot's <code>AudioStreamPlayer2D</code> or a Unity <code>AudioSource</code> set to 3D. <dfn>Spatialisation</dfn> turns the emitter's position, as seen from the listener, into two numbers for the mixer:</p>
+  <ol>
+    <li><strong>Gain</strong> from <em>distance</em>: the further away, the quieter.</li>
+    <li><strong>Pan</strong> from <em>direction</em>: how far to the listener's left or right the sound is, from -1 (fully left) to +1 (fully right).</li>
+  </ol>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 240" role="img" aria-label="Top-down view. The listener faces up. A sound source sits 4 metres to the right and 3 metres ahead, 5 metres away. The 4 metre sideways part divided by the 5 metre distance gives a pan of 0.8. On the right, the pan becomes an angle of 81 degrees, which gives a left level of 0.16 and a right level of 0.99, both then multiplied by the distance gain.">
+      <path class="d-stroke" d="M180 154 V64"/><path class="d-stroke" d="M175 72 L180 62 L185 72"/>
+      <text class="d-label" x="170" y="70" text-anchor="end">facing</text>
+      <path class="d-stroke" d="M196 170 H290"/><path class="d-stroke" d="M282 165 L292 170 L282 175"/>
+      <text class="d-label" x="298" y="174">right</text>
+      <circle class="d-box" cx="180" cy="170" r="14"/>
+      <text class="d-muted" x="180" y="214" text-anchor="middle">listener</text>
+      <path class="d-accent" d="M190 160 L276 98"/>
+      <text class="d-text" x="228" y="122" text-anchor="end">5 m</text>
+      <path class="d-dash" d="M284 104 V164"/>
+      <text class="d-muted" x="244" y="192" text-anchor="middle">4 m to the right</text>
+      <circle class="d-accent-fill" cx="284" cy="92" r="9"/>
+      <text class="d-text" x="300" y="88">source</text>
+
+      <text class="d-muted" x="370" y="26">what the mixer gets</text>
+      <text class="d-mono" x="370" y="54">pan = 4 / 5 = 0.8</text>
+      <text class="d-mono" x="370" y="80">angle = (pan + 1) × 45° = 81°</text>
+      <text class="d-text" x="388" y="116" text-anchor="end">L</text>
+      <rect class="d-fill" x="396" y="104" width="180" height="16" rx="3"/>
+      <rect class="d-accent-fill" x="396" y="104" width="28" height="16" rx="3"/>
+      <text class="d-mono" x="584" y="117">0.16</text>
+      <text class="d-text" x="388" y="144" text-anchor="end">R</text>
+      <rect class="d-fill" x="396" y="132" width="180" height="16" rx="3"/>
+      <rect class="d-accent-fill" x="396" y="132" width="178" height="16" rx="3"/>
+      <text class="d-mono" x="584" y="145">0.99</text>
+      <text class="d-label" x="370" y="178">left = cos 81°, right = sin 81°,</text>
+      <text class="d-label" x="370" y="198">both multiplied by the distance gain</text>
+    </svg>
+    <figcaption>The sideways part of the direction gives the pan. A pan law turns the pan into a level for each speaker. Distance is handled separately and scales both.</figcaption>
+  </figure>
+
+  <h3>Gain from distance: the falloff curve</h3>
+  <p>In open air, a sound's amplitude roughly halves each time the distance doubles, which is -6 dB per doubling. That is an <dfn>inverse distance</dfn> curve: <code>gain = 1 / d</code>. Games bend it with two settings:</p>
+  <ul>
+    <li><dfn>Min distance</dfn> (also called reference distance): inside it the sound plays at full volume, so 1 / d cannot grow without limit.</li>
+    <li><dfn>Max distance</dfn>: where the curve ends. What happens beyond it depends on the curve.</li>
+  </ul>
+  <p>Three curve shapes cover the common cases:</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 212" role="img" aria-label="Graph of gain against distance from 0 to 12 metres, with min distance 1 metre and max distance 10 metres. The linear curve stays at 1 until 1 metre, then falls in a straight line to 0 at 10 metres. The inverse curve drops steeply after 1 metre and flattens out, stopping at 0.1 at 10 metres and staying there. The power curve with exponent 2 starts falling at once and curves down to 0 at 10 metres.">
+      <path class="d-stroke" d="M60 30 V170 H600"/>
+      <text class="d-muted" x="52" y="35" text-anchor="end">1</text>
+      <text class="d-muted" x="52" y="175" text-anchor="end">0</text>
+      <text class="d-muted" x="52" y="105" text-anchor="end">gain</text>
+      <path class="d-thin d-dash" d="M105 30 V170"/>
+      <path class="d-thin d-dash" d="M510 30 V170"/>
+      <text class="d-muted" x="105" y="188" text-anchor="middle">min 1 m</text>
+      <text class="d-muted" x="510" y="188" text-anchor="middle">max 10 m</text>
+      <text class="d-muted" x="600" y="206" text-anchor="end">distance</text>
+
+      <path class="d-stroke" d="M60 30 H105 L510 170 H600"/>
+      <path class="d-accent" d="M60 30 H105 L127.5 76.7 L150 100 L195 123.3 L240 135 L285 142 L330 146.7 L420 152.5 L510 156 H600"/>
+      <path class="d-stroke d-dash" d="M60 30 L150 80.4 L240 119.6 L330 147.6 L420 164.4 L510 170"/>
+
+      <path class="d-stroke" d="M420 44 H452"/>
+      <text class="d-text" x="460" y="49">linear</text>
+      <path class="d-accent" d="M420 68 H452"/>
+      <text class="d-text" x="460" y="73">inverse, clamped</text>
+      <path class="d-stroke d-dash" d="M420 92 H452"/>
+      <text class="d-text" x="460" y="97">power, exponent 2</text>
+    </svg>
+    <figcaption>Same min and max distance, three shapes. Only the inverse curve sounds like real air, and only it fails to reach silence at max distance.</figcaption>
+  </figure>
+
+  <ul>
+    <li><strong>Linear:</strong> full volume to min distance, then a straight line to zero at max distance.</li>
+    <li><strong>Inverse, clamped:</strong> <code>min / d</code>, with <code>d</code> held between min and max. Natural sounding, but beyond max distance it stays at <code>min / max</code>, here 0.1 or -20 dB. Unity's default Logarithmic rolloff is of this kind: its manual describes max distance as where attenuation stops.</li>
+    <li><strong>Power:</strong> <code>(1 - d / max) ^ exponent</code>. This is the formula in Godot's <code>AudioStreamPlayer2D</code> source, where the exponent is the <code>attenuation</code> property. It reaches zero at max distance and the engine skips the sound beyond it.</li>
+  </ul>
+
+  <h3>Pan from direction: the pan law</h3>
+  <p>Divide the direction to the source by its length and take the dot product with the listener's right vector. That is the pan: 0 straight ahead or behind, +1 directly to the right. In the diagram, 4 / 5 = 0.8.</p>
+  <p>A <dfn>pan law</dfn> turns the pan into a level per speaker. A linear split puts 0.5 in each speaker at the centre, so a sound crossing in front of you dips in loudness. The <dfn>equal-power</dfn> law maps the pan to an angle from 0° to 90° and uses its cosine for the left and its sine for the right. At the centre both are 0.71, and <code>left² + right²</code> is always 1, so total power stays constant. Godot's 2D player, in its source, uses a linear split and takes its pan from the horizontal offset divided by the screen width. Both are valid choices; they sound different.</p>
+
+  <h3>Who owns what, and in what order</h3>
+  <p>The emitter owns its position, curve and distances. The single active listener owns its position and facing. In Godot that is the current <code>AudioListener2D</code> or <code>AudioListener3D</code>; without one, 2D uses the screen centre and 3D the current camera. In Unity it is the <code>AudioListener</code> component, which the default Main Camera already has.</p>
+  <p>After your scripts have moved things, the engine reads both positions, computes gain and pan for each playing emitter, and the result enters the emitter's bus, so bus volumes and ducking from the previous lesson still apply on top.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Put the listener where the player's attention is: usually the camera in top-down and side views, and often on or near the character in third-person games.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Drag the source around the listener, or focus the canvas and use the arrow keys (Q and E turn the listener). Watch the level bars and the dot on the curve.</p>
+  <p>Drag the source straight through the listener and watch the pan jump sides. With Inverse, clamped, drag it past the max ring: the gain stops at -20 dB instead of going silent. Turn the listener to face the source and the pan returns to the centre. Sound stays off until you tick Sound.</p>
+
+  <figure class="demo wide" data-demo="spatial">
+    <canvas id="spatial"></canvas>
+    <figcaption>Bars show each speaker's level from -48 dB to 0 dB. The model computes gain and pan only; it leaves out Doppler shift, occlusion, reverb and head-related filtering.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua matches the demo: one metre is 30 pixels, the source starts 4 m right and 3 m ahead, and <code>spatialise</code> returns left level, right level, distance and pan. It makes its own tone, so it runs in an empty LÖVE project.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Spatial audio by hand: distance sets the volume, direction sets the pan.</span>
+local MIN_DISTANCE = 1      <span class="c">-- metres: full volume inside this</span>
+local MAX_DISTANCE = 10     <span class="c">-- metres: where the curve ends</span>
+local EXPONENT = 1          <span class="c">-- shape of the "power" curve</span>
+local curve = "inverse"     <span class="c">-- "linear", "inverse" or "power"</span>
+local PIXELS_PER_METRE = 30
+
+local listener = { x = 0, y = 0, facing = 0 }  <span class="c">-- facing: radians clockwise from up</span>
+local emitter = { x = 4, y = -3 }               <span class="c">-- 4 m right, 3 m ahead (y points down)</span>
+local left, right, distance, pan = 0, 0, 0, 0
+local tone
+
+local function falloff(d)
+  if curve == "linear" then
+    if d &lt;= MIN_DISTANCE then return 1 end
+    if d &gt;= MAX_DISTANCE then return 0 end
+    return 1 - (d - MIN_DISTANCE) / (MAX_DISTANCE - MIN_DISTANCE)
+  elseif curve == "inverse" then
+<span class="k">    return MIN_DISTANCE / math.min(math.max(d, MIN_DISTANCE), MAX_DISTANCE)</span>
+  end
+  if d &gt;= MAX_DISTANCE then return 0 end
+  return (1 - d / MAX_DISTANCE) ^ EXPONENT
+end
+
+local function spatialise(src, lis)
+  local dx, dy = src.x - lis.x, src.y - lis.y
+  local d = math.sqrt(dx * dx + dy * dy)
+  local p = 0
+  if d &gt; 0 then  <span class="c">-- dot product with the listener's right vector</span>
+<span class="k">    p = (dx * math.cos(lis.facing) + dy * math.sin(lis.facing)) / d</span>
+  end
+  local angle = (p + 1) * math.pi / 4   <span class="c">-- equal-power pan law</span>
+  local gain = falloff(d)
+<span class="k">  return gain * math.cos(angle), gain * math.sin(angle), d, p</span>
+end
+
+function love.load()
+  local rate = 44100   <span class="c">-- one second of a 330 Hz tone, looped</span>
+  local data = love.sound.newSoundData(rate, rate, 16, 1)
+  for i = 0, rate - 1 do
+    data:setSample(i, 0.3 * math.sin(2 * math.pi * 330 * i / rate))
+  end
+  tone = love.audio.newSource(data)
+  tone:setLooping(true)
+  tone:play()
+end
+
+function love.keypressed(key)
+  if key == "left" then emitter.x = emitter.x - 0.5 end
+  if key == "right" then emitter.x = emitter.x + 0.5 end
+  if key == "up" then emitter.y = emitter.y - 0.5 end
+  if key == "down" then emitter.y = emitter.y + 0.5 end
+  if key == "q" then listener.facing = listener.facing - math.rad(15) end
+  if key == "e" then listener.facing = listener.facing + math.rad(15) end
+end
+
+function love.update(dt)
+  left, right, distance, pan = spatialise(emitter, listener)
+  tone:setVolume(falloff(distance))   <span class="c">-- a source has no pan setter: see below</span>
+end
+
+function love.draw()
+  local cx, cy = 300, 300
+  love.graphics.circle("line", cx, cy, MAX_DISTANCE * PIXELS_PER_METRE)
+  love.graphics.circle("fill", cx, cy, 8)
+  love.graphics.circle("fill", cx + emitter.x * PIXELS_PER_METRE,
+                               cy + emitter.y * PIXELS_PER_METRE, 6)
+  love.graphics.rectangle("fill", 620, 40, left * 160, 16)
+  love.graphics.rectangle("fill", 620, 70, right * 160, 16)
+  love.graphics.print(string.format("d %.1f m  pan %+.2f", distance, pan), 620, 100)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4, 2D. Scene: a Node2D with two children, an AudioListener2D</span>
+<span class="c"># called Listener and an AudioStreamPlayer2D called Emitter.</span>
+<span class="c"># Give Emitter a looping sound in its Stream property in the Inspector.</span>
+extends Node2D
+
+@onready var emitter: AudioStreamPlayer2D = $Emitter
+@onready var listener: AudioListener2D = $Listener
+
+func _ready() -&gt; void:
+    listener.make_current()          <span class="c"># otherwise the screen centre listens</span>
+<span class="k">    emitter.max_distance = 300.0     <span class="c"># pixels: 10 m at 30 px per metre</span>
+    emitter.attenuation = 1.0        <span class="c"># gain = (1 - d / max_distance) ^ attenuation</span></span>
+    emitter.panning_strength = 1.0   <span class="c"># 0 turns panning off for this player</span>
+    emitter.position = Vector2(120, -90)   <span class="c"># 4 m right, 3 m ahead</span>
+    emitter.play()
+
+func _process(delta: float) -&gt; void:
+    var dir := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+    emitter.position += dir * 90.0 * delta   <span class="c"># 3 m per second</span>
+
+<span class="c"># In 3D, AudioStreamPlayer3D chooses a curve with attenuation_model</span>
+<span class="c"># (ATTENUATION_INVERSE_DISTANCE is the default), scales it with unit_size,</span>
+<span class="c"># and max_distance is a hard cut-off. Without a current AudioListener3D,</span>
+<span class="c"># the current Camera3D is the listener.</span></code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 / 2022 LTS. Add this to a GameObject with an AudioSource that has</span>
+<span class="c">// a clip assigned. The Main Camera's AudioListener is the listener.</span>
+using UnityEngine;
+
+[RequireComponent(typeof(AudioSource))]
+public class OrbitingEmitter : MonoBehaviour
+{
+    [SerializeField] Transform listener;   <span class="c">// drag the Main Camera here</span>
+
+    void Awake()
+    {
+        var source = GetComponent&lt;AudioSource&gt;();
+<span class="k">        source.spatialBlend = 1f;    <span class="c">// 0 = plain 2D sound, 1 = fully positioned</span>
+        source.rolloffMode = AudioRolloffMode.Logarithmic;   <span class="c">// the inverse curve</span>
+        source.minDistance = 1f;     <span class="c">// full volume inside 1 m</span>
+        source.maxDistance = 10f;    <span class="c">// attenuation stops here</span></span>
+        source.dopplerLevel = 0f;    <span class="c">// no pitch shift, to match the demo</span>
+        source.loop = true;
+        source.Play();
+    }
+
+    void Update()
+    {
+        <span class="c">// Circle the listener at 5 m, once every 6 seconds.</span>
+        float a = Time.time * Mathf.PI * 2f / 6f;
+        transform.position = listener.position + new Vector3(Mathf.Sin(a) * 5f, 0f, Mathf.Cos(a) * 5f);
+    }
+}
+<span class="c">// Use AudioRolloffMode.Linear for a curve that reaches silence at maxDistance,</span>
+<span class="c">// or Custom to draw your own curve in the AudioSource inspector.</span></code></pre>
+  </div>
+  <p>LÖVE can also do this itself through OpenAL, for mono sources only: <code>love.audio.setPosition</code> places the listener, <code>Source:setPosition</code> the emitter, <code>Source:setAttenuationDistances</code> sets the two distances and <code>love.audio.setDistanceModel</code> picks the curve.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>The sound is not positioned at all.</strong> A new Unity <code>AudioSource</code> has a spatial blend of 0, which means plain 2D sound. In Godot, a plain <code>AudioStreamPlayer</code> has no position; use the 2D or 3D variant. With OpenAL in LÖVE, stereo files are not positioned, only mono ones.</li>
+    <li><strong>Distant sounds never go quiet.</strong> A clamped inverse curve stops falling at max distance, so a hundred far-off torches add up to noise. Use a linear or custom curve, or stop distant emitters.</li>
+    <li><strong>Pan flips as a source passes through the listener.</strong> At distance zero the direction is undefined, so the pan jumps from -1 to +1. Fade it towards 0 inside the min distance by multiplying it by <code>math.min(d / MIN_DISTANCE, 1)</code>.</li>
+    <li><strong>Front and back sound the same.</strong> A stereo pan uses only the sideways part of the direction, so 3 m ahead and 3 m behind sound identical. Head-related filtering (HRTF) or a low-pass filter on sounds behind helps.</li>
+    <li><strong>Wrong units.</strong> Godot's 2D distances are in pixels (2D <code>max_distance</code> defaults to 2000); its 3D distances and Unity's are in world units, usually metres.</li>
+    <li><strong>Two listeners.</strong> Adding a second camera in Unity often adds a second <code>AudioListener</code>; keep only one enabled. In Godot, call <code>make_current()</code> on the listener you mean.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Godot and Unity expose the curve choice on each emitter, as shown above. Audio middleware such as FMOD Studio and Wwise lets sound designers draw attenuation curves per event, and drive more than volume with distance, such as a low-pass filter so far sounds lose their high end.</p>
+  <p>Games where players must locate sounds precisely go beyond stereo panning with HRTF processing, which models how the head and ears filter sound from each direction. Unity supports this through spatializer plugins chosen in the project's audio settings.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Pick one looping sound in your project, such as a fire. Decide where it should be at full volume and where it should be silent, for example the edge of the screen. Set min and max distance (or <code>max_distance</code> and <code>attenuation</code> in Godot 2D) with a curve that reaches zero.</p>
+  <p>Print the distance and your own <code>falloff(d)</code> value while you walk away. You are done when the sound goes silent where your numbers say it should.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Stereo spatialisation is two numbers: a gain from distance and a pan from direction.</li>
+    <li>Min distance sets the full-volume zone, max distance ends the curve, and only some curves reach silence there.</li>
+    <li>Pan is the direction dotted with the listener's right vector. An equal-power law keeps loudness steady across the middle.</li>
+    <li>The emitter owns its curve, the one active listener owns the ears, and the result flows into the emitter's bus.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next: how UI anchors and containers keep a health bar and minimap in place when the window changes size.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine contributors, <cite><a href="https://github.com/godotengine/godot/blob/master/scene/2d/audio_stream_player_2d.cpp">audio_stream_player_2d.cpp</a></cite>. The engine source for the 2D falloff and pan formulas quoted above.</li>
+    <li>Godot Engine contributors, class reference for <cite><a href="https://github.com/godotengine/godot/blob/master/doc/classes/AudioStreamPlayer2D.xml">AudioStreamPlayer2D</a></cite> and <cite><a href="https://github.com/godotengine/godot/blob/master/doc/classes/AudioStreamPlayer3D.xml">AudioStreamPlayer3D</a></cite>, as XML in the engine repository.</li>
+    <li>LÖVE contributors, <cite><a href="https://github.com/love2d/love/blob/main/src/modules/audio/wrap_Source.cpp">wrap_Source.cpp</a></cite>, the list of positional audio methods on a LÖVE Source.</li>
+    <li>Unity Technologies, <cite>Unity Manual: Audio Source</cite>. Describes spatial blend, the rolloff modes and min and max distance. Not checked in this session.</li>
+    <li>The Khronos Group and Creative Labs, <cite>OpenAL 1.1 Specification</cite>, section on distance models. The source of the inverse, linear and exponent curves LÖVE offers.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var source = { x: 4, y: -3 };   // metres; y points down the screen, so -3 is ahead
+  var dragging = false;
+  var handle = null;
+  var VIEW_METRES = 10.5;         // half the shorter side of the world view, in metres
+  var DB_FLOOR = -48;
+
+  var ui = DemoKit.controls('[data-demo="spatial"]');
+  var curve = ui.select({
+    label: 'Falloff curve',
+    options: [
+      { value: 'inverse', label: 'Inverse, clamped' },
+      { value: 'linear', label: 'Linear' },
+      { value: 'power', label: 'Power (Godot 2D)' }
+    ],
+    value: 'inverse',
+    onChange: refresh
+  });
+  var minD = ui.slider({ label: 'Min distance', min: 0.5, max: 3, step: 0.5, value: 1, unit: ' m', onInput: refresh });
+  var maxD = ui.slider({ label: 'Max distance', min: 4, max: 12, step: 1, value: 10, unit: ' m', onInput: refresh });
+  var expo = ui.slider({ label: 'Exponent (power curve)', min: 0.25, max: 4, step: 0.25, value: 1, onInput: refresh });
+  var facing = ui.slider({ label: 'Listener facing', min: 0, max: 345, step: 15, value: 0, unit: '°', onInput: refresh });
+  var sound = ui.toggle({ label: 'Sound', value: false, onChange: setSound });
+  var outDist = ui.readout({ label: 'Distance' });
+  var outGain = ui.readout({ label: 'Gain' });
+  var outPan = ui.readout({ label: 'Pan' });
+
+  function falloff(d) {
+    var mn = minD.value, mx = maxD.value;
+    if (curve.value === 'linear') {
+      if (d <= mn) return 1;
+      if (d >= mx) return 0;
+      return 1 - (d - mn) / (mx - mn);
+    }
+    if (curve.value === 'inverse') {
+      return mn / Math.min(Math.max(d, mn), mx);
+    }
+    if (d >= mx) return 0;
+    return Math.pow(1 - d / mx, expo.value);
+  }
+
+  function facingRad() { return facing.value * Math.PI / 180; }
+
+  function spatialise() {
+    var dx = source.x, dy = source.y;   // the listener sits at the origin
+    var d = Math.sqrt(dx * dx + dy * dy);
+    var f = facingRad();
+    var p = 0;
+    if (d > 0) p = (dx * Math.cos(f) + dy * Math.sin(f)) / d;
+    p = DemoKit.clamp(p, -1, 1);
+    var angle = (p + 1) * Math.PI / 4;
+    var g = falloff(d);
+    return { d: d, pan: p, gain: g, left: g * Math.cos(angle), right: g * Math.sin(angle) };
+  }
+
+  function toDb(g) { return g > 0.00001 ? 20 * Math.log10(g) : -Infinity; }
+  function dbText(g) {
+    var db = toDb(g);
+    return db === -Infinity ? 'silent' : db.toFixed(1) + ' dB';
+  }
+
+  function updateOutputs() {
+    var r = spatialise();
+    outDist.set(r.d.toFixed(2) + ' m');
+    outGain.set(r.gain.toFixed(2) + ' (' + dbText(r.gain) + ')');
+    outPan.set((r.pan >= 0 ? '+' : '') + r.pan.toFixed(2) + ' (L ' + r.left.toFixed(2) + ', R ' + r.right.toFixed(2) + ')');
+    applySound(r);
+  }
+
+  function refresh() {
+    updateOutputs();
+    if (handle) handle.redraw();
+  }
+
+  // ---- Optional sound, only after the reader ticks the box ----
+  var actx = null, distGain = null, panner = null;
+  function buildAudio() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    actx = new AC();
+    var osc = actx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.value = 330;
+    var pulse = actx.createGain();
+    pulse.gain.value = 0.5;
+    var lfo = actx.createOscillator();
+    lfo.frequency.value = 2;
+    var lfoDepth = actx.createGain();
+    lfoDepth.gain.value = 0.5;
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(pulse.gain);
+    distGain = actx.createGain();
+    distGain.gain.value = 0;
+    var master = actx.createGain();
+    master.gain.value = 0.15;
+    osc.connect(pulse);
+    pulse.connect(distGain);
+    if (actx.createStereoPanner) {
+      panner = actx.createStereoPanner();   // equal-power panning, like the model
+      distGain.connect(panner);
+      panner.connect(master);
+    } else {
+      distGain.connect(master);
+    }
+    master.connect(actx.destination);
+    osc.start();
+    lfo.start();
+    return true;
+  }
+  function setSound(on) {
+    if (on) {
+      if (!actx && !buildAudio()) { sound.set(false); return; }
+      actx.resume();
+      applySound(spatialise());
+    } else if (actx) {
+      actx.suspend();
+    }
+  }
+  function applySound(r) {
+    if (!actx || !sound.value) return;
+    var t = actx.currentTime;
+    distGain.gain.setTargetAtTime(r.gain, t, 0.03);
+    if (panner) panner.pan.setTargetAtTime(r.pan, t, 0.03);
+  }
+
+  // ---- Layout ----
+  var L = { world: null, meters: null, graph: null, scale: 10 };
+  function layout(s) {
+    if (s.width >= 560) {
+      var side = 236;
+      L.world = { x: 0, y: 0, w: s.width - side - 8, h: s.height };
+      L.meters = { x: s.width - side, y: 10, w: side - 12, h: 110 };
+      L.graph = { x: s.width - side, y: 140, w: side - 12, h: s.height - 150 };
+    } else {
+      L.world = { x: 0, y: 0, w: s.width, h: 230 };
+      L.meters = { x: 10, y: 240, w: s.width - 20, h: 84 };
+      L.graph = { x: 10, y: 330, w: s.width - 20, h: s.height - 336 };
+    }
+    L.scale = Math.min(L.world.w, L.world.h) / 2 / VIEW_METRES;
+  }
+  function centre() {
+    return { x: L.world.x + L.world.w / 2, y: L.world.y + L.world.h / 2 };
+  }
+  function inWorld(p) {
+    return p.x >= L.world.x && p.x <= L.world.x + L.world.w && p.y >= L.world.y && p.y <= L.world.y + L.world.h;
+  }
+  function clampSource() {
+    var hx = L.world.w / 2 / L.scale - 0.3;
+    var hy = L.world.h / 2 / L.scale - 0.3;
+    source.x = DemoKit.clamp(source.x, -hx, hx);
+    source.y = DemoKit.clamp(source.y, -hy, hy);
+  }
+  function moveTo(p) {
+    var c = centre();
+    source.x = (p.x - c.x) / L.scale;
+    source.y = (p.y - c.y) / L.scale;
+    clampSource();
+    updateOutputs();
+  }
+
+  // ---- Drawing ----
+  function drawWorld(ctx, c, r) {
+    var w = L.world, k = L.scale, o = centre();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(w.x, w.y, w.w, w.h);
+    ctx.clip();
+
+    // Grid, one line per metre.
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    var nx = Math.ceil(w.w / 2 / k), ny = Math.ceil(w.h / 2 / k);
+    ctx.beginPath();
+    for (var i = -nx; i <= nx; i++) { ctx.moveTo(o.x + i * k, w.y); ctx.lineTo(o.x + i * k, w.y + w.h); }
+    for (var j = -ny; j <= ny; j++) { ctx.moveTo(w.x, o.y + j * k); ctx.lineTo(w.x + w.w, o.y + j * k); }
+    ctx.stroke();
+
+    // Max and min distance rings.
+    ctx.strokeStyle = c.ink3;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, maxD.value * k, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, minD.value * k, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = c.ink3;
+    ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    var maxLabelY = o.y + maxD.value * k - 6;
+    if (maxLabelY < w.y + w.h - 4) ctx.fillText('max ' + maxD.value + ' m', o.x, maxLabelY);
+
+    // Line from listener to source, stronger when louder.
+    var sx = o.x + source.x * k, sy = o.y + source.y * k;
+    ctx.globalAlpha = 0.25 + 0.75 * r.gain;
+    ctx.strokeStyle = c.topic;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(o.x, o.y);
+    ctx.lineTo(sx, sy);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Listener: a head with a nose pointing where it faces, and two ears.
+    var f = facingRad();
+    var fx = Math.sin(f), fy = -Math.cos(f);     // forward
+    var rx = Math.cos(f), ry = Math.sin(f);      // right
+    ctx.strokeStyle = c.ink3;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(o.x + fx * 14, o.y + fy * 14);
+    ctx.lineTo(o.x + fx * 3 * k, o.y + fy * 3 * k);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = c.ink;
+    ctx.beginPath();
+    ctx.moveTo(o.x + fx * 18, o.y + fy * 18);
+    ctx.lineTo(o.x + rx * 7 + fx * 8, o.y + ry * 7 + fy * 8);
+    ctx.lineTo(o.x - rx * 7 + fx * 8, o.y - ry * 7 + fy * 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = c.surface;
+    ctx.strokeStyle = c.ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(o.x, o.y, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = c.ink2;
+    ctx.fillText('L', o.x - rx * 22, o.y - ry * 22);
+    ctx.fillText('R', o.x + rx * 22, o.y + ry * 22);
+    ctx.textBaseline = 'alphabetic';
+
+    // Source with sound waves that fade with gain.
+    var ang = Math.atan2(o.y - sy, o.x - sx);
+    ctx.strokeStyle = c.topic;
+    ctx.lineWidth = 2;
+    for (var n = 1; n <= 3; n++) {
+      ctx.globalAlpha = Math.max(0.12, r.gain) * (1 - (n - 1) * 0.25);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 10 + n * 6, ang - 0.6, ang + 0.6);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = c.topic;
+    ctx.beginPath();
+    ctx.arc(sx, sy, dragging ? 11 : 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hint.
+    ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = c.ink2;
+    ctx.fillText('Drag the source. Arrows move it, Q/E turn.', w.x + 8, w.y + 16);
+    ctx.restore();
+  }
+
+  function drawMeters(ctx, c, r) {
+    var m = L.meters;
+    ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = c.ink;
+    ctx.fillText('Speaker levels', m.x, m.y + 12);
+    var barX = m.x + 18, barW = m.w - 18 - 62;
+    var rows = [['L', r.left, m.y + 24], ['R', r.right, m.y + 46]];
+    ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    for (var i = 0; i < rows.length; i++) {
+      var label = rows[i][0], g = rows[i][1], y = rows[i][2];
+      var db = toDb(g);
+      var frac = db === -Infinity ? 0 : DemoKit.clamp((db - DB_FLOOR) / -DB_FLOOR, 0, 1);
+      ctx.fillStyle = c.ink2;
+      ctx.textAlign = 'left';
+      ctx.fillText(label, m.x, y + 12);
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(barX, y, barW, 16);
+      ctx.strokeStyle = c.line;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(barX + 0.5, y + 0.5, barW - 1, 15);
+      ctx.fillStyle = c.topic;
+      ctx.fillRect(barX, y, barW * frac, 16);
+      ctx.fillStyle = c.ink;
+      ctx.fillText(dbText(g), barX + barW + 6, y + 12);
+    }
+    ctx.fillStyle = c.ink3;
+    ctx.textAlign = 'left';
+    ctx.fillText(DB_FLOOR + ' dB', barX, m.y + 80);
+    ctx.textAlign = 'right';
+    ctx.fillText('0 dB', barX + barW, m.y + 80);
+  }
+
+  function drawGraph(ctx, c, r) {
+    var g = L.graph;
+    var px = g.x + 22, py = g.y + 22, pw = g.w - 34, ph = g.h - 44;
+    if (ph < 30) return;
+    var MAXX = 12;
+    function X(d) { return px + d / MAXX * pw; }
+    function Y(v) { return py + ph - v * ph; }
+
+    ctx.font = '600 12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = c.ink;
+    ctx.fillText('Gain against distance', g.x, g.y + 12);
+
+    ctx.strokeStyle = c.ink2;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px, py + ph);
+    ctx.lineTo(px + pw, py + ph);
+    ctx.stroke();
+
+    ctx.strokeStyle = c.ink3;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(X(minD.value), py);
+    ctx.lineTo(X(minD.value), py + ph);
+    ctx.moveTo(X(maxD.value), py);
+    ctx.lineTo(X(maxD.value), py + ph);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = c.topic;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (var i = 0; i <= 160; i++) {
+      var d = i / 160 * MAXX;
+      var v = falloff(d);
+      if (i === 0) ctx.moveTo(X(d), Y(v)); else ctx.lineTo(X(d), Y(v));
+    }
+    ctx.stroke();
+
+    var dd = Math.min(r.d, MAXX);
+    ctx.fillStyle = c.ink;
+    ctx.beginPath();
+    ctx.arc(X(dd), Y(r.gain), 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = c.ink3;
+    ctx.textAlign = 'right';
+    ctx.fillText('1', px - 5, py + 5);
+    ctx.fillText('0', px - 5, py + ph + 4);
+    ctx.textAlign = 'left';
+    ctx.fillText('0 m', px, py + ph + 16);
+    ctx.textAlign = 'right';
+    ctx.fillText(MAXX + ' m', px + pw, py + ph + 16);
+  }
+
+  handle = DemoKit.canvas('#spatial', {
+    height: 440,
+    animate: false,
+    drag: true,
+    keys: true,
+    label: 'A top-down view with a listener in the middle and a sound source you can drag. Level bars show the left and right speaker levels and a graph shows the falloff curve with the current distance marked.',
+    onResize: function (s) { layout(s); clampSource(); updateOutputs(); },
+    onDown: function (p) { if (inWorld(p)) { dragging = true; moveTo(p); } },
+    onMove: function (p) { if (dragging && p.down) moveTo(p); },
+    onUp: function () { dragging = false; },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'arrowleft') source.x -= 0.5;
+      else if (key === 'arrowright') source.x += 0.5;
+      else if (key === 'arrowup') source.y -= 0.5;
+      else if (key === 'arrowdown') source.y += 0.5;
+      else if (key === 'q') facing.set((facing.value + 345) % 360);
+      else if (key === 'e') facing.set((facing.value + 15) % 360);
+      else return;
+      clampSource();
+      refresh();
+    },
+    draw: function (ctx, s) {
+      if (!L.world) layout(s);
+      var c = s.colors;
+      var r = spatialise();
+      drawWorld(ctx, c, r);
+      drawMeters(ctx, c, r);
+      drawGraph(ctx, c, r);
+    }
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>

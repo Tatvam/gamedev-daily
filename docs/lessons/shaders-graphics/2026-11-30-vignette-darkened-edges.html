@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vignette: darkening the edges of the frame · Game Dev Daily</title>
+<meta name="description" content="Measure each pixel's distance from the centre, turn it into a soft mask with smoothstep, and multiply: a vignette in four lines.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-11-30">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Vignette: darkening the edges of the frame</h1>
+  <p class="lede">Measure each pixel's distance from the centre, turn it into a soft mask with smoothstep, and multiply: a vignette in four lines.</p>
+</header>
+
+<section data-section="hook">
+  <p>A horror game sinks the corners of the screen into shadow. A shooter tints the edges red when you are hurt. Both are a <dfn>vignette</dfn>: the frame gets darker (or redder) towards its edges, so the eye settles on the middle, where the action is.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Darker the further from the centre</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. In a vignette pass, what goes in is the pixel's position and the colour the game drew there. What comes out is that colour, multiplied by a number between 1 (untouched) and something smaller (darker). The effect is choosing that number from the pixel's distance to the centre.</p>
+  <p>It takes four steps, and each one is a single line:</p>
+<pre><code>vec2 p = uv - 0.5;                               // 1. move (0, 0) to the centre
+float r = length(p);                             // 2. distance from the centre
+float v = smoothstep(radius, radius + soft, r);  // 3. mask: 0 inside, 1 outside
+colour = colour * (1.0 - strength * v);          // 4. darken by the mask</code></pre>
+  <p>Step 3 is the shaping step from the smoothstep lesson. Up to <code>radius</code> the mask is 0, so the pixel is untouched. Over the next <code>soft</code> units it rises smoothly to 1. Beyond that it stays at 1. Step 4 turns the mask into a multiplier: 1 where the mask is 0, and <code>1 - strength</code> where the mask is 1. With a strength of 0.7, the darkest pixels keep 30% of their brightness.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Left: a screen rectangle with its centre C, a pixel P near the top-right, and two circles around C: a solid one at the radius, 0.35 screen heights, and a dashed one at radius plus softness, 0.75. P lies between them, 0.61 from C. Right: a graph of the colour multiplier against the distance r. It stays at 1 up to 0.35, curves smoothly down to 0.3 at 0.75, and stays at 0.3 beyond. P is marked on the curve at 0.50.">
+      <defs>
+        <clipPath id="vig-screen"><rect x="20" y="30" width="280" height="175"/></clipPath>
+      </defs>
+      <text class="d-muted" x="20" y="20">The screen (height = 1)</text>
+      <rect class="d-box" x="20" y="30" width="280" height="175"/>
+      <g clip-path="url(#vig-screen)">
+        <circle class="d-accent" cx="160" cy="117.5" r="61.25" fill="none"/>
+        <circle class="d-accent d-dash" cx="160" cy="117.5" r="131.25" fill="none"/>
+      </g>
+      <path class="d-stroke" d="M160 117.5 L250 60"/>
+      <circle class="d-accent-fill" cx="160" cy="117.5" r="4"/>
+      <circle class="d-accent-fill" cx="250" cy="60" r="5"/>
+      <text class="d-text" x="146" y="137">C</text>
+      <text class="d-text" x="260" y="56">P</text>
+      <text class="d-label" x="226" y="102">r = 0.61</text>
+      <path class="d-accent" d="M20 232 H48"/>
+      <text class="d-label" x="54" y="236">radius 0.35</text>
+      <path class="d-accent d-dash" d="M150 232 H178"/>
+      <text class="d-label" x="184" y="236">radius + softness 0.75</text>
+
+      <text class="d-muted" x="360" y="20">Colour multiplier (strength 0.7)</text>
+      <path class="d-stroke" d="M360 40 V190 H620"/>
+      <path class="d-thin d-dash" d="M451 50 V190 M555 50 V190"/>
+      <path class="d-accent" fill="none" d="M360 50 L451 50 L457.5 51.1 L464 54.2 L470.5 59 L477 65.3 L483.5 72.7 L490 81 L496.5 89.9 L503 99 L509.5 108.1 L516 117 L522.5 125.3 L529 132.7 L535.5 139 L542 143.8 L548.5 146.9 L555 148 L620 148"/>
+      <circle class="d-accent-fill" cx="518.7" cy="120.5" r="5"/>
+      <path class="d-thin" d="M512 124 L466 140"/>
+      <text class="d-label" x="380" y="152">P: × 0.50</text>
+      <text class="d-label" x="352" y="54" text-anchor="end">1</text>
+      <text class="d-label" x="352" y="152" text-anchor="end">0.3</text>
+      <text class="d-label" x="352" y="194" text-anchor="end">0</text>
+      <text class="d-label" x="451" y="210" text-anchor="middle">0.35</text>
+      <text class="d-label" x="555" y="210" text-anchor="middle">0.75</text>
+      <text class="d-label" x="610" y="210" text-anchor="middle">r</text>
+    </svg>
+    <figcaption>Every pixel inside the solid circle keeps its colour; every pixel outside the dashed circle is multiplied by 0.3; the band between them fades. Pixel P is 0.61 from the centre, so its mask is 0.72 and its colour is multiplied by 1 − 0.7 × 0.72 ≈ 0.50.</figcaption>
+  </figure>
+
+  <h3>Following one pixel</h3>
+  <p>Take pixel P in the diagram, 0.61 screen heights from the centre, with radius 0.35 and softness 0.4. It is 0.26 into the fade band, which is 0.65 of the way across. Smoothstep eases that to 0.72, so the mask is 0.72. The multiplier is 1 − 0.7 × 0.72 ≈ 0.50, so P comes out at half its brightness.</p>
+
+  <h3>Round, or the shape of the screen?</h3>
+  <p>In 0 to 1 UVs, the screen is one unit wide and one unit tall, even though it is really wider than it is tall. Measure distance in those units and the "circles" are stretched into ovals that follow the screen's shape: the darkening reaches all four edges by the same amount. Multiply <code>p.x</code> by the aspect ratio (width divided by height) first and both axes are in screen heights, so the vignette is a true circle and the left and right edges stay brighter than the top and bottom. Both are valid looks.</p>
+
+  <div class="callout">
+    <p class="callout-title">Darkening is the same as a black overlay</p>
+    <p><code>colour × (1 − a)</code> is exactly what normal alpha blending produces when you draw black with alpha <code>a</code> on top. So a vignette does not have to read the frame at all: it can be a full-screen rectangle whose shader returns <code>vec4(0.0, 0.0, 0.0, strength * v)</code>. The Godot tab below uses that version.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Step through <em>Stage</em> first: the centred coordinates (the white cross is (0, 0)), the distance (grey bands every 0.1), the mask, then the final frame. In stages 2 and 3, the orange ring is the radius and the blue ring is radius + softness. Drag <em>Softness</em> down to see the soft fade turn into a hard-edged circle, then switch off <em>Round</em> and watch the rings stretch to the screen's shape. Drag on the picture, or use the arrow keys, to move the centre.</p>
+
+  <figure class="demo wide" data-demo="vignette">
+    <canvas id="vignette-shader"></canvas>
+    <figcaption>One shader draws all of this; the scene function stands in for the frame texture. The three health pips in the top-left corner get darkened too: that is why the HUD is usually drawn after the vignette.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>In LÖVE, draw the scene into a Canvas, then draw the Canvas through the vignette shader. Press the up and down arrows to change the strength and <code>r</code> to switch between round and screen-shaped. LÖVE's <code>texture_coords</code> run from 0 to 1 across the Canvas with (0, 0) at the top-left; for a centred vignette the corner does not matter, because subtracting 0.5 puts (0, 0) in the middle either way.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local radius = 0.35     <span class="c">-- darkening starts this far from the centre (screen heights)</span>
+local softness = 0.40   <span class="c">-- and reaches full strength this much further out</span>
+local strength = 0.70   <span class="c">-- 0 = no darkening, 1 = black edges</span>
+local round = 1         <span class="c">-- 1 = round, 0 = stretched to the screen's shape</span>
+local time = 0
+local frame             <span class="c">-- the render target</span>
+local vignette
+
+local vignettecode = [[
+uniform float u_radius;
+uniform float u_soft;
+uniform float u_strength;
+uniform float u_round;
+uniform vec2 u_size;    // size of the frame texture
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec2 p = texture_coords - 0.5;                         // 1. (0, 0) at the centre
+  if (u_round &gt; 0.5) p.x *= u_size.x / u_size.y;         //    round: x in screen heights
+  float r = length(p);                                   // 2. distance from the centre
+  float v = smoothstep(u_radius, u_radius + u_soft, r);  // 3. mask: 0 inside, 1 outside
+  vec4 src = Texel(tex, texture_coords);
+  return vec4(src.rgb * (1.0 - u_strength * v), src.a) * color;  // 4. darken
+}
+]]
+
+function love.load()
+  frame = love.graphics.newCanvas()
+  vignette = love.graphics.newShader(vignettecode)
+end
+
+function love.keypressed(key)
+  if key == "up" then strength = math.min(strength + 0.1, 1) end
+  if key == "down" then strength = math.max(strength - 0.1, 0) end
+  if key == "r" then round = 1 - round end
+end
+
+function love.update(dt)
+  time = time + dt
+end
+
+local function drawScene(w, h)
+  love.graphics.clear(0.45, 0.70, 0.95)                            <span class="c">-- sky</span>
+  love.graphics.setColor(0.45, 0.65, 0.55)
+  for x = 0, w, 2 do                                               <span class="c">-- far hills, in 2 px strips</span>
+    local top = 0.38 + 0.05 * math.sin(x / h * 5)
+    love.graphics.rectangle("fill", x, (1 - top) * h, 2, top * h)
+  end
+  for x = 0.16 * h, w, 0.32 * h do                                 <span class="c">-- trees</span>
+    love.graphics.setColor(0.45, 0.30, 0.20)
+    love.graphics.rectangle("fill", x - 0.015 * h, 0.64 * h, 0.03 * h, 0.12 * h)
+    love.graphics.setColor(0.20, 0.50, 0.25)
+    love.graphics.circle("fill", x, 0.62 * h, 0.08 * h)
+  end
+  love.graphics.setColor(0.40, 0.62, 0.30)
+  love.graphics.rectangle("fill", 0, 0.76 * h, w, 0.24 * h)        <span class="c">-- ground</span>
+  local hx = (0.5 + 0.3 * math.sin(time * 0.6)) * w
+  local hy = (1 - (0.30 + 0.08 * math.abs(math.sin(time * 3)))) * h
+  love.graphics.setColor(0.90, 0.25, 0.25)
+  love.graphics.circle("fill", hx, hy, 0.06 * h)                   <span class="c">-- hero</span>
+  love.graphics.setColor(0.95, 0.20, 0.30)
+  for i = 0, 2 do                                                  <span class="c">-- health pips</span>
+    love.graphics.circle("fill", (0.07 + 0.07 * i) * h, 0.08 * h, 0.025 * h)
+  end
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  love.graphics.setCanvas(frame)            <span class="c">-- pass 1: the game, into the texture</span>
+  drawScene(w, h)
+  love.graphics.setCanvas()
+  love.graphics.setColor(1, 1, 1)
+  vignette:send("u_radius", radius)
+  vignette:send("u_soft", softness)
+  vignette:send("u_strength", strength)
+  vignette:send("u_round", round)
+  vignette:send("u_size", { frame:getDimensions() })
+<span class="k">  love.graphics.setShader(vignette)</span>         <span class="c">-- pass 2: darken by distance from the centre</span>
+  love.graphics.draw(frame, 0, 0)
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform vec2 u_hero;      // hero centre, in screen heights, y up
+uniform vec2 u_centre;    // vignette centre, 0 to 1 on each axis, (0, 0) bottom-left
+uniform float u_radius;   // darkening starts at this distance
+uniform float u_soft;     // and reaches full strength this much further out
+uniform float u_strength; // 0 = no darkening, 1 = black edges
+uniform float u_round;    // 1 = round, 0 = stretched to the screen's shape
+uniform float u_stage;    // 0 centred coords, 1 distance, 2 mask, 3 final
+
+// ---- stand-in for the frame texture. p is in screen heights, y up. ----
+vec3 scene(vec2 p) {
+  vec3 col = vec3(0.45, 0.70, 0.95);                                       // sky
+  if (p.y &lt; 0.38 + 0.05 * sin(p.x * 5.0)) col = vec3(0.45, 0.65, 0.55);    // far hills
+  float cx = (floor(p.x / 0.32) + 0.5) * 0.32;                             // nearest tree
+  if (abs(p.x - cx) &lt; 0.015 &amp;&amp; p.y &lt; 0.36) col = vec3(0.45, 0.30, 0.20);   // trunk
+  if (length(p - vec2(cx, 0.38)) &lt; 0.08) col = vec3(0.20, 0.50, 0.25);      // leaves
+  if (p.y &lt; 0.24) col = vec3(0.40, 0.62, 0.30);                             // ground
+  float hero = length(p - u_hero) - 0.06;
+  col = mix(col, vec3(0.90, 0.25, 0.25), 1.0 - smoothstep(0.0, 0.004, hero)); // hero
+  for (int i = 0; i &lt; 3; i++) {                                            // health pips
+    vec2 c = vec2(0.07 + 0.07 * float(i), 0.92);
+    col = mix(col, vec3(0.95, 0.20, 0.30), 1.0 - smoothstep(0.0, 0.004, length(p - c) - 0.025));
+  }
+  return col;
+}
+
+vec3 frame(vec2 uv) {   // in a real pass: texture2D(u_frame, uv).rgb
+  float aspect = u_resolution.x / u_resolution.y;
+  return scene(vec2(uv.x * aspect, uv.y));
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left
+  float aspect = u_resolution.x / u_resolution.y;
+
+  vec2 p = uv - u_centre;                            // 1. (0, 0) at the centre
+  if (u_round &gt; 0.5) p.x *= aspect;                  //    round: x in screen heights
+  float r = length(p);                               // 2. distance from the centre
+  float v = smoothstep(u_radius, u_radius + u_soft, r);  // 3. mask: 0 inside, 1 outside
+  vec3 src = frame(uv);                              // what the game drew here
+  vec3 result = src * (1.0 - u_strength * v);        // 4. darken
+
+  // the stage selector: show an intermediate value instead of the final colour
+  float w = 1.5 / u_resolution.y;
+  float ringA = 1.0 - smoothstep(w, 2.0 * w, abs(r - u_radius));
+  float ringB = 1.0 - smoothstep(w, 2.0 * w, abs(r - u_radius - u_soft));
+  vec3 coords = vec3(clamp(p + 0.5, 0.0, 1.0), 0.0);
+  if (min(abs(p.x), abs(p.y)) &lt; w) coords = vec3(1.0);
+  vec3 dist = vec3(min(r, 1.0)) * (0.8 + 0.2 * step(0.5, fract(r * 10.0)));
+  vec3 mask = vec3(v);
+
+  vec3 shown = result;
+  if (u_stage &lt; 2.5) shown = mask;
+  if (u_stage &lt; 1.5) shown = dist;
+  if (u_stage &gt; 0.5 &amp;&amp; u_stage &lt; 2.5) {
+    shown = mix(shown, vec3(1.0, 0.55, 0.10), ringA);   // radius
+    shown = mix(shown, vec3(0.10, 0.75, 0.95), ringB);  // radius + softness
+  }
+  if (u_stage &lt; 0.5) shown = coords;
+  gl_FragColor = vec4(shown, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4. Put this on a ShaderMaterial on a full-screen ColorRect
+// (anchors Full Rect, Mouse Filter Ignore) inside a CanvasLayer. It never
+// reads the screen: it draws black with alpha = strength * mask, and normal
+// alpha blending turns that into frame * (1 - strength * mask).
+shader_type canvas_item;
+
+uniform float radius : hint_range(0.0, 1.0) = 0.35;
+uniform float softness : hint_range(0.01, 1.0) = 0.4;
+uniform float strength : hint_range(0.0, 1.0) = 0.7;
+uniform bool round_shape = true;
+
+void fragment() {
+    vec2 p = SCREEN_UV - 0.5;                                 // (0, 0) at the centre
+    if (round_shape) {
+        p.x *= SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;     // width / height
+    }
+    float v = smoothstep(radius, radius + softness, length(p));
+<span class="k">    COLOR = vec4(0.0, 0.0, 0.0, strength * v);</span>
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline. Use with the same camera script as the
+// full-screen pass lesson: Graphics.Blit(source, destination, material)
+// inside OnRenderImage.
+Shader "GameDevDaily/Vignette"
+{
+    Properties
+    {
+        _MainTex ("Frame", 2D) = "white" {}
+        _Radius ("Radius", Range(0, 1)) = 0.35
+        _Softness ("Softness", Range(0.01, 1)) = 0.4
+        _Strength ("Strength", Range(0, 1)) = 0.7
+        _Round ("Round (1) or screen-shaped (0)", Range(0, 1)) = 1
+    }
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            float4 _MainTex_TexelSize;   // z = width, w = height
+            float _Radius, _Softness, _Strength, _Round;
+
+            float4 frag (v2f_img i) : SV_Target
+            {
+                float2 p = i.uv - 0.5;
+                if (_Round &gt; 0.5) p.x *= _MainTex_TexelSize.z / _MainTex_TexelSize.w;
+                float v = smoothstep(_Radius, _Radius + _Softness, length(p));
+                float4 src = tex2D(_MainTex, i.uv);
+<span class="k">                src.rgb *= 1.0 - _Strength * v;</span>
+                return src;
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>The Unity tab is for the Built-in render pipeline. In URP you usually do not need a custom shader: add a Volume, add the built-in <em>Vignette</em> override to its profile, and set its intensity and smoothness. To build your own in a Fullscreen Shader Graph, chain <em>Screen Position</em>, Subtract 0.5, <em>Length</em>, <em>Smoothstep</em>, then multiply the <em>URP Sample Buffer</em> colour by one minus strength times the mask.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Oval when you wanted round (or the other way).</strong> Distance measured in 0 to 1 UVs follows the screen's shape. Multiply <code>p.x</code> by width over height first for a true circle. Choose on purpose.</li>
+    <li><strong>Softness of zero.</strong> <code>smoothstep(a, b, x)</code> is undefined in GLSL when <code>a</code> is not less than <code>b</code>, and some GPUs return garbage. Keep a small minimum softness, such as 0.01, as the sliders here do.</li>
+    <li><strong>A darkened HUD.</strong> HUDs live in the corners, where the vignette is darkest. Draw the HUD after the pass, on a later layer.</li>
+    <li><strong>Moving the centre flips.</strong> To centre the vignette on the player, convert their screen position to the shader's UVs. WebGL's <code>gl_FragCoord</code> and Unity's Blit UVs start at the bottom-left; LÖVE's <code>texture_coords</code> and Godot's <code>SCREEN_UV</code> start at the top-left, so the y value must be flipped between them.</li>
+    <li><strong>The same strength looks different in another engine.</strong> This demo and LÖVE (by default) multiply colours as they are stored, in sRGB encoding. A Unity project set to the Linear colour space hands the pass linear values, and halving a linear value shows on screen as about 73% of the original encoded value, not 50%. Tune strength in the engine you ship with.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>The maths is a subtraction, a <code>length</code>, a <code>smoothstep</code> and a multiply per pixel: almost nothing. The cost is the pass itself, which reads and writes the whole screen again, and on a phone that memory traffic is what matters. So do not give the vignette its own pass: fold the four lines into a pass you already run, such as the one that applies colour effects. If there is no such pass, use the overlay version from the Godot tab, which draws one blended rectangle and never needs a copy of the screen.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>The name comes from photography, where many lenses naturally darken the corners of the picture. Game engines ship it as a standard post-processing effect: Unity's URP and HDRP have a <em>Vignette</em> override in the Volume system, and Unreal Engine's post-process settings have a vignette intensity. Virtual reality games often offer a comfort vignette that narrows the view while the player moves, which can reduce motion sickness for some people. And a red vignette that pulses when the player is hurt is a common damage signal in action games.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Turn the LÖVE program into a damage vignette.</p>
+  <ol>
+    <li>Add a <code>uniform vec3 u_tint;</code> to the shader and replace the darkening line with <code>mix(src.rgb, u_tint, u_strength * v)</code>. Send <code>{ 0.8, 0.0, 0.0 }</code> as the tint.</li>
+    <li>Set <code>strength</code> to 0 at the start. When the player presses <code>h</code>, set it to 0.8.</li>
+    <li>In <code>love.update</code>, lower <code>strength</code> by <code>dt * 1.6</code> each frame and stop at 0, so the red fades out over half a second.</li>
+  </ol>
+  <p>You are done when pressing <code>h</code> flashes red into the edges of the screen, the middle stays clear, and it fades away on its own.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A vignette multiplies each pixel's colour by a number that falls with distance from the centre.</li>
+    <li>Centre the UV, take <code>length</code>, shape it with <code>smoothstep(radius, radius + softness, r)</code>, then multiply by <code>1 - strength * mask</code>.</li>
+    <li>Correct for the aspect ratio for a round vignette; leave it out for one that follows the screen's shape.</li>
+    <li>Darkening equals drawing black with alpha on top, so a vignette can be a cheap overlay instead of a pass.</li>
+    <li>Draw the HUD after it, and tune its strength in the colour space your engine uses.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, the pass reads the frame three times, once per colour channel, each at a slightly different offset from the centre: chromatic aberration.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>LÖVE wiki, <cite>love.graphics.newShader</cite> and <cite>Shader:send</cite>.</li>
+    <li>Godot documentation, <cite>CanvasItem shaders</cite> (for <code>SCREEN_UV</code> and <code>SCREEN_PIXEL_SIZE</code>).</li>
+    <li>Unity documentation, <cite>Vignette</cite> (the URP Volume override) and <cite>Graphics.Blit</cite>.</li>
+    <li>The Khronos Group, <cite>The OpenGL ES Shading Language, version 1.00</cite>, section 8.3 on <code>smoothstep</code>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform vec2 u_hero;      // hero centre, in screen heights, y up",
+    "uniform vec2 u_centre;    // vignette centre, 0 to 1 on each axis, (0, 0) bottom-left",
+    "uniform float u_radius;   // darkening starts at this distance",
+    "uniform float u_soft;     // and reaches full strength this much further out",
+    "uniform float u_strength; // 0 = no darkening, 1 = black edges",
+    "uniform float u_round;    // 1 = round, 0 = stretched to the screen's shape",
+    "uniform float u_stage;    // 0 centred coords, 1 distance, 2 mask, 3 final",
+    "",
+    "// ---- stand-in for the frame texture. p is in screen heights, y up. ----",
+    "vec3 scene(vec2 p) {",
+    "  vec3 col = vec3(0.45, 0.70, 0.95);                                       // sky",
+    "  if (p.y < 0.38 + 0.05 * sin(p.x * 5.0)) col = vec3(0.45, 0.65, 0.55);    // far hills",
+    "  float cx = (floor(p.x / 0.32) + 0.5) * 0.32;                             // nearest tree",
+    "  if (abs(p.x - cx) < 0.015 && p.y < 0.36) col = vec3(0.45, 0.30, 0.20);   // trunk",
+    "  if (length(p - vec2(cx, 0.38)) < 0.08) col = vec3(0.20, 0.50, 0.25);      // leaves",
+    "  if (p.y < 0.24) col = vec3(0.40, 0.62, 0.30);                             // ground",
+    "  float hero = length(p - u_hero) - 0.06;",
+    "  col = mix(col, vec3(0.90, 0.25, 0.25), 1.0 - smoothstep(0.0, 0.004, hero)); // hero",
+    "  for (int i = 0; i < 3; i++) {                                            // health pips",
+    "    vec2 c = vec2(0.07 + 0.07 * float(i), 0.92);",
+    "    col = mix(col, vec3(0.95, 0.20, 0.30), 1.0 - smoothstep(0.0, 0.004, length(p - c) - 0.025));",
+    "  }",
+    "  return col;",
+    "}",
+    "",
+    "vec3 frame(vec2 uv) {   // in a real pass: texture2D(u_frame, uv).rgb",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "  return scene(vec2(uv.x * aspect, uv.y));",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "",
+    "  vec2 p = uv - u_centre;                            // 1. (0, 0) at the centre",
+    "  if (u_round > 0.5) p.x *= aspect;                  //    round: x in screen heights",
+    "  float r = length(p);                               // 2. distance from the centre",
+    "  float v = smoothstep(u_radius, u_radius + u_soft, r);  // 3. mask: 0 inside, 1 outside",
+    "  vec3 src = frame(uv);                              // what the game drew here",
+    "  vec3 result = src * (1.0 - u_strength * v);        // 4. darken",
+    "",
+    "  // the stage selector: show an intermediate value instead of the final colour",
+    "  float w = 1.5 / u_resolution.y;",
+    "  float ringA = 1.0 - smoothstep(w, 2.0 * w, abs(r - u_radius));",
+    "  float ringB = 1.0 - smoothstep(w, 2.0 * w, abs(r - u_radius - u_soft));",
+    "  vec3 coords = vec3(clamp(p + 0.5, 0.0, 1.0), 0.0);",
+    "  if (min(abs(p.x), abs(p.y)) < w) coords = vec3(1.0);",
+    "  vec3 dist = vec3(min(r, 1.0)) * (0.8 + 0.2 * step(0.5, fract(r * 10.0)));",
+    "  vec3 mask = vec3(v);",
+    "",
+    "  vec3 shown = result;",
+    "  if (u_stage < 2.5) shown = mask;",
+    "  if (u_stage < 1.5) shown = dist;",
+    "  if (u_stage > 0.5 && u_stage < 2.5) {",
+    "    shown = mix(shown, vec3(1.0, 0.55, 0.10), ringA);   // radius",
+    "    shown = mix(shown, vec3(0.10, 0.75, 0.95), ringB);  // radius + softness",
+    "  }",
+    "  if (u_stage < 0.5) shown = coords;",
+    "  gl_FragColor = vec4(shown, 1.0);",
+    "}"
+  ].join("\n");
+
+  var handle = null;
+  var time = 0;
+  var centre = [0.5, 0.5];   // 0 to 1, y up, like gl_FragCoord
+
+  var ui = DemoKit.controls('[data-demo="vignette"]');
+  var corner = null;
+  function showCorner(s) {
+    if (!corner || !s || !s.width || !s.height) return;
+    // brightness left at the corner farthest from the centre, same maths as the shader
+    var aspect = s.width / s.height;
+    var dx = Math.max(centre[0], 1 - centre[0]);
+    var dy = Math.max(centre[1], 1 - centre[1]);
+    if (round.value) dx = dx * aspect;
+    var r = Math.sqrt(dx * dx + dy * dy);
+    var t = DemoKit.clamp((r - radius.value) / soft.value, 0, 1);
+    var v = t * t * (3 - 2 * t);
+    corner.set(Math.round((1 - strength.value * v) * 100) + '%');
+  }
+  function changed() {
+    if (handle) {
+      showCorner(handle.state);
+      handle.redraw();
+    }
+  }
+  var radius = ui.slider({ label: 'Radius', min: 0, max: 1, step: 0.01, value: 0.35, onInput: changed });
+  var soft = ui.slider({ label: 'Softness', min: 0.01, max: 1, step: 0.01, value: 0.40, onInput: changed });
+  var strength = ui.slider({ label: 'Strength', min: 0, max: 1, step: 0.01, value: 0.70, onInput: changed });
+  var round = ui.toggle({ label: 'Round (correct for the aspect ratio)', value: true, onChange: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Centred coordinates p' },
+      { value: '1', label: '2. Distance r = length(p)' },
+      { value: '2', label: '3. Mask (smoothstep)' },
+      { value: '3', label: '4. Final: darkened frame' }
+    ],
+    value: '3',
+    onChange: changed
+  });
+  ui.button({ label: 'Recentre', onClick: function () { centre = [0.5, 0.5]; changed(); } });
+  corner = ui.readout({ label: 'Brightness left in the darkest corner' });
+
+  function moveCentre(p, s) {
+    if (!s.width || !s.height) return;
+    centre = [DemoKit.clamp(p.x / s.width, 0, 1), DemoKit.clamp(1 - p.y / s.height, 0, 1)];
+    showCorner(s);
+  }
+
+  handle = DemoKit.shader('#vignette-shader', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 280,
+    maxHeight: 420,
+    drag: true,
+    keys: true,
+    label: 'A live fragment shader showing a small scene: blue sky, green hills, a row of trees, a hopping red hero and three health pips in the top-left corner, with the edges darkened by a vignette. Controls set the radius, softness and strength, whether the vignette is round or follows the screen shape, and a stage that shows the centred coordinates, the distance, the mask or the final image. Drag on the picture or use the arrow keys to move the centre.',
+    update: function (dt, s) {
+      time = (time + dt) % 3600;
+      var step = 0.6 * dt;
+      if (s.keys.has('arrowleft')) centre[0] = Math.max(0, centre[0] - step);
+      if (s.keys.has('arrowright')) centre[0] = Math.min(1, centre[0] + step);
+      if (s.keys.has('arrowup')) centre[1] = Math.min(1, centre[1] + step);
+      if (s.keys.has('arrowdown')) centre[1] = Math.max(0, centre[1] - step);
+      if (s.keys.size > 0 || s.frame % 15 === 0) showCorner(s);
+    },
+    onDown: moveCentre,
+    onMove: function (p, s) { if (p.down) moveCentre(p, s); },
+    onKey: function (key, isDown, s) {
+      if (!isDown) return;
+      // one step per key press, so the keys work even when the animation is paused
+      if (key === 'arrowleft') centre[0] = Math.max(0, centre[0] - 0.05);
+      if (key === 'arrowright') centre[0] = Math.min(1, centre[0] + 0.05);
+      if (key === 'arrowup') centre[1] = Math.min(1, centre[1] + 0.05);
+      if (key === 'arrowdown') centre[1] = Math.max(0, centre[1] - 0.05);
+      showCorner(s);
+    },
+    onResize: function (s) { showCorner(s); },
+    uniforms: {
+      u_hero: function (s) {
+        var aspect = s.height ? s.width / s.height : 1.6;
+        return [(0.5 + 0.3 * Math.sin(time * 0.6)) * aspect, 0.30 + 0.08 * Math.abs(Math.sin(time * 3.0))];
+      },
+      u_centre: function () { return centre; },
+      u_radius: function () { return radius.value; },
+      u_soft: function () { return soft.value; },
+      u_strength: function () { return strength.value; },
+      u_round: function () { return round.value ? 1 : 0; },
+      u_stage: function () { return Number(stage.value); }
+    }
+  });
+  showCorner(handle.state);
+})();
+</script>
+</body>
+</html>
