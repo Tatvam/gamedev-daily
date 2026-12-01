@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chromatic aberration: reading red, green and blue apart · Game Dev Daily</title>
+<meta name="description" content="Read red a little one way, blue a little the other, keep green in place, and every edge in the frame grows the coloured fringes of a cheap lens.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-01">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Chromatic aberration: reading red, green and blue apart</h1>
+  <p class="lede">Read red a little one way, blue a little the other, keep green in place, and every edge in the frame grows the coloured fringes of a cheap lens.</p>
+</header>
+
+<section data-section="hook">
+  <p>A player takes a heavy hit and for a moment the screen looks like a broken camera: every edge splits into a red copy and a blue copy. Or a found-footage horror game keeps a faint red and blue rim around the edges of the frame the whole time. Both are <dfn>chromatic aberration</dfn>, a lens flaw that games add on purpose with three texture reads.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Three reads instead of one</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. In a full-screen pass, what goes in is the pixel's UV and the frame the game has already drawn. Normally the pass reads the frame once at that UV and changes the colour it gets back. Chromatic aberration changes <em>where</em> it reads instead, and it does that separately for each colour channel:</p>
+<pre><code>float r = texture2D(frame, uv + offset).r;   // red: read a little ahead
+float g = texture2D(frame, uv).g;            // green: read where the pixel is
+float b = texture2D(frame, uv - offset).b;   // blue: read a little behind
+gl_FragColor = vec4(r, g, b, 1.0);</code></pre>
+  <p><code>offset</code> is a small vector in UV units, something like 0.01, which is about 1% of the screen. On a flat area of colour, all three reads land on the same colour, so nothing changes. The effect only appears where the colour changes within the offset distance: at edges.</p>
+
+  <h3>Why the copies move the opposite way</h3>
+  <p>This is the part that surprises people. If every pixel reads red from a little to its right, then the red image appears moved to the <em>left</em>. The pixel just left of a white block reads its red from inside the block, so it turns red even though it is outside. Blue reads from the left, so the blue image moves right. Green stays put.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 245" role="img" aria-label="Left: a dark strip with a white block. Pixel P, just left of the block, reads blue 16 units to its left, green at itself, and red 16 units to its right, inside the block. Below, the result strip shows the block with bands from left to right: red, yellow, white, cyan, blue. Right: a screen rectangle with arrows that start at dots and point away from the centre. Arrows near the centre are short and arrows near the edges are long; the centre dot has no arrow.">
+      <text class="d-text" x="20" y="20">Straight split: one pixel, three reads</text>
+      <text class="d-muted" x="20" y="42">the frame</text>
+      <rect x="20" y="50" width="280" height="34" fill="#1b1b1f"/>
+      <rect x="130" y="50" width="80" height="34" fill="#ffffff"/>
+      <rect class="d-thin" x="20" y="50" width="280" height="34"/>
+      <path class="d-thin" d="M106 67 H138"/>
+      <circle cx="106" cy="67" r="5" fill="#3b7bff" stroke="#ffffff" stroke-width="1.5"/>
+      <circle cx="122" cy="67" r="5" fill="#2fbf4a" stroke="#ffffff" stroke-width="1.5"/>
+      <circle cx="138" cy="67" r="5" fill="#e53935" stroke="#1b1b1f" stroke-width="1.5"/>
+      <text class="d-label" x="106" y="102" text-anchor="middle">B</text>
+      <text class="d-label" x="122" y="102" text-anchor="middle">G</text>
+      <text class="d-label" x="138" y="102" text-anchor="middle">R</text>
+      <text class="d-muted" x="160" y="102">P reads R 16 right, B 16 left</text>
+      <text class="d-muted" x="20" y="136">the result</text>
+      <rect x="20" y="144" width="280" height="34" fill="#1b1b1f"/>
+      <rect x="114" y="144" width="16" height="34" fill="#ff2a2a"/>
+      <rect x="130" y="144" width="16" height="34" fill="#ffee33"/>
+      <rect x="146" y="144" width="48" height="34" fill="#ffffff"/>
+      <rect x="194" y="144" width="16" height="34" fill="#33f0ff"/>
+      <rect x="210" y="144" width="16" height="34" fill="#3355ff"/>
+      <rect class="d-thin" x="20" y="144" width="280" height="34"/>
+      <text class="d-label" x="122" y="198" text-anchor="middle">red</text>
+      <text class="d-label" x="218" y="198" text-anchor="middle">blue</text>
+      <text class="d-muted" x="138" y="216" text-anchor="middle">yellow</text>
+      <text class="d-muted" x="202" y="216" text-anchor="middle">cyan</text>
+
+      <text class="d-text" x="340" y="20">Radial split: grows from the centre</text>
+      <rect class="d-box" x="340" y="40" width="280" height="175"/>
+      <g>
+        <path class="d-accent" d="M390 70 L363 52.75 M480 70 L480 52.75 M570 70 L597 52.75 M390 127.5 L363 127.5 M570 127.5 L597 127.5 M390 185 L363 202.25 M480 185 L480 202.25 M570 185 L597 202.25 M435 98.75 L421.5 90.1 M525 98.75 L538.5 90.1 M435 156.25 L421.5 164.9 M525 156.25 L538.5 164.9"/>
+        <circle class="d-accent-fill" cx="363" cy="52.75" r="3"/>
+        <circle class="d-accent-fill" cx="480" cy="52.75" r="3"/>
+        <circle class="d-accent-fill" cx="597" cy="52.75" r="3"/>
+        <circle class="d-accent-fill" cx="363" cy="127.5" r="3"/>
+        <circle class="d-accent-fill" cx="597" cy="127.5" r="3"/>
+        <circle class="d-accent-fill" cx="363" cy="202.25" r="3"/>
+        <circle class="d-accent-fill" cx="480" cy="202.25" r="3"/>
+        <circle class="d-accent-fill" cx="597" cy="202.25" r="3"/>
+        <circle class="d-accent-fill" cx="421.5" cy="90.1" r="3"/>
+        <circle class="d-accent-fill" cx="538.5" cy="90.1" r="3"/>
+        <circle class="d-accent-fill" cx="421.5" cy="164.9" r="3"/>
+        <circle class="d-accent-fill" cx="538.5" cy="164.9" r="3"/>
+      </g>
+      <g class="d-stroke">
+        <circle cx="390" cy="70" r="3"/><circle cx="480" cy="70" r="3"/><circle cx="570" cy="70" r="3"/>
+        <circle cx="390" cy="127.5" r="3"/><circle cx="570" cy="127.5" r="3"/>
+        <circle cx="390" cy="185" r="3"/><circle cx="480" cy="185" r="3"/><circle cx="570" cy="185" r="3"/>
+        <circle cx="435" cy="98.75" r="3"/><circle cx="525" cy="98.75" r="3"/>
+        <circle cx="435" cy="156.25" r="3"/><circle cx="525" cy="156.25" r="3"/>
+      </g>
+      <circle class="d-accent-fill" cx="480" cy="127.5" r="5"/>
+      <text class="d-text" x="490" y="123">centre</text>
+      <text class="d-muted" x="340" y="235">Arrow: where red reads. Blue reads the opposite way.</text>
+    </svg>
+    <figcaption>Left: pixel P, outside the white block, gets its red from inside the block and turns red. Right: in the radial version the offset grows with distance from the centre, so the centre stays sharp and the edges split the most.</figcaption>
+  </figure>
+
+  <p>Follow the left strip pixel by pixel. Just outside the left edge, only red lands inside the block: a red fringe. Just inside it, red and green are inside but blue is not, and red plus green is yellow. In the middle all three are inside: white. The right side mirrors into cyan and blue. Each band is as wide as the offset.</p>
+
+  <h3>Straight or radial</h3>
+  <p>The simplest offset is the same vector for every pixel: a <dfn>straight split</dfn>, set by a strength and an angle. It looks like a misaligned print or a glitching video signal. Divide its x part by the aspect ratio (width over height) so the shift is the same size in every direction.</p>
+  <p>Real lenses behave differently. Glass bends short wavelengths (blue) a little more than long ones (red), so each colour forms an image of a slightly different size: the centre lines up and the mismatch grows towards the edges. That is <dfn>lateral chromatic aberration</dfn>, and the <dfn>radial split</dfn> imitates it by making the offset point away from the centre and grow with distance:</p>
+<pre><code>offset = (uv - centre) * 2.0 * strength;   // zero at the centre, strength at mid-edge</code></pre>
+  <p>The factor 2.0 means that halfway up the top edge, 0.5 from the centre, the offset is exactly <code>strength</code>. Red reads further out, so the red image shrinks a little towards the centre; blue reads further in, so the blue image grows. The outer edges of bright objects pick up blue rims and their inner edges pick up red ones.</p>
+
+  <div class="callout">
+    <p class="callout-title">Green is the anchor</p>
+    <p>Keeping green where it is matters more than it looks. Our eyes take most of their sense of brightness and sharpness from the green part of the light, so the image still reads as sharp while red and blue drift around it.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Look at the dark tree trunks and the white cloud: the fringes are strongest at the sides and absent in the middle. Then step through <em>Stage</em>. <em>Offset</em> shows how far the channels are pushed at each pixel (contour lines every 0.005 screen heights). <em>Fringes</em> shows only what changed, four times brighter: it is never green, and flat areas stay black. Switch <em>Radial</em> off and turn <em>Angle</em> to see the straight split. With radial on, drag on the picture or use the arrow keys to move the lens centre.</p>
+
+  <figure class="demo wide" data-demo="chromatic">
+    <canvas id="chromatic-shader"></canvas>
+    <figcaption>A scene function stands in for the frame texture and is read three times per pixel. Above about 10 pixels of shift, the split stops looking like a lens and starts looking like double vision.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>In LÖVE, draw the scene into a Canvas, then draw the Canvas through the split shader. Up and down change the strength, left and right turn the angle of the straight split, and <code>r</code> switches between radial and straight. LÖVE's <code>texture_coords</code> have (0, 0) at the top-left with y pointing down, so the straight split uses <code>-sin</code> to make a positive angle point up, as it does in the demo.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local strength = 0.012  <span class="c">-- shift at mid-edge, as a fraction of the screen</span>
+local angle = 0         <span class="c">-- direction of a straight split, in degrees</span>
+local radial = 1        <span class="c">-- 1 = grows from the centre, 0 = the same everywhere</span>
+local time = 0
+local frame             <span class="c">-- the render target</span>
+local split
+
+local splitcode = [[
+uniform float u_strength;
+uniform float u_angle;    // radians
+uniform float u_radial;
+uniform vec2 u_size;      // size of the frame texture
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec2 uv = texture_coords;                 // 0 to 1, (0, 0) top-left
+  float aspect = u_size.x / u_size.y;
+  vec2 offset = vec2(cos(u_angle) / aspect, -sin(u_angle)) * u_strength;  // y points down
+  if (u_radial &gt; 0.5) offset = (uv - 0.5) * 2.0 * u_strength;
+  vec4 src = Texel(tex, uv);                // green and alpha: where the pixel is
+  float r = Texel(tex, uv + offset).r;      // red: a little ahead
+  float b = Texel(tex, uv - offset).b;      // blue: a little behind
+  return vec4(r, src.g, b, src.a) * color;
+}
+]]
+
+function love.load()
+  frame = love.graphics.newCanvas()         <span class="c">-- textures clamp at the edges by default</span>
+  split = love.graphics.newShader(splitcode)
+end
+
+function love.keypressed(key)
+  if key == "up" then strength = math.min(strength + 0.002, 0.04) end
+  if key == "down" then strength = math.max(strength - 0.002, 0) end
+  if key == "left" then angle = angle + 15 end
+  if key == "right" then angle = angle - 15 end
+  if key == "r" then radial = 1 - radial end
+end
+
+function love.update(dt)
+  time = time + dt
+end
+
+local function drawScene(w, h)
+  love.graphics.clear(0.45, 0.70, 0.95)                            <span class="c">-- sky</span>
+  love.graphics.setColor(0.97, 0.97, 1.0)                          <span class="c">-- cloud</span>
+  love.graphics.circle("fill", 0.72 * w - 0.10 * h, 0.22 * h, 0.07 * h)
+  love.graphics.circle("fill", 0.72 * w, 0.19 * h, 0.09 * h)
+  love.graphics.circle("fill", 0.72 * w + 0.10 * h, 0.23 * h, 0.065 * h)
+  love.graphics.setColor(0.45, 0.65, 0.55)
+  for x = 0, w, 2 do                                               <span class="c">-- far hills, in 2 px strips</span>
+    local top = 0.38 + 0.05 * math.sin(x / h * 5)
+    love.graphics.rectangle("fill", x, (1 - top) * h, 2, top * h)
+  end
+  for x = 0.16 * h, w, 0.32 * h do                                 <span class="c">-- trees</span>
+    love.graphics.setColor(0.30, 0.20, 0.14)
+    love.graphics.rectangle("fill", x - 0.015 * h, 0.64 * h, 0.03 * h, 0.12 * h)
+    love.graphics.setColor(0.20, 0.50, 0.25)
+    love.graphics.circle("fill", x, 0.62 * h, 0.08 * h)
+  end
+  love.graphics.setColor(0.40, 0.62, 0.30)
+  love.graphics.rectangle("fill", 0, 0.76 * h, w, 0.24 * h)        <span class="c">-- ground</span>
+  local hx = (0.5 + 0.3 * math.sin(time * 0.6)) * w
+  local hy = (1 - (0.30 + 0.08 * math.abs(math.sin(time * 3)))) * h
+  love.graphics.setColor(0.90, 0.25, 0.25)
+  love.graphics.circle("fill", hx, hy, 0.06 * h)                   <span class="c">-- hero</span>
+  love.graphics.setColor(0.95, 0.20, 0.30)
+  for i = 0, 2 do                                                  <span class="c">-- health pips</span>
+    love.graphics.circle("fill", (0.07 + 0.07 * i) * h, 0.08 * h, 0.025 * h)
+  end
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  love.graphics.setCanvas(frame)            <span class="c">-- pass 1: the game, into the texture</span>
+  drawScene(w, h)
+  love.graphics.setCanvas()
+  love.graphics.setColor(1, 1, 1)
+  split:send("u_strength", strength)
+  split:send("u_angle", math.rad(angle))
+  split:send("u_radial", radial)
+  split:send("u_size", { frame:getDimensions() })
+<span class="k">  love.graphics.setShader(split)</span>            <span class="c">-- pass 2: read red, green and blue apart</span>
+  love.graphics.draw(frame, 0, 0)
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform vec2 u_hero;      // hero centre, in screen heights, y up
+uniform vec2 u_centre;    // lens centre, 0 to 1 on each axis, (0, 0) bottom-left
+uniform float u_strength; // shift at mid-edge (radial) or everywhere (straight)
+uniform float u_angle;    // direction of the straight split, radians
+uniform float u_radial;   // 1 = radial, 0 = straight
+uniform float u_stage;    // 0 original, 1 offset, 2 fringes, 3 final
+
+// ---- stand-in for the frame texture. p is in screen heights, y up. ----
+vec3 scene(vec2 p) {
+  float aspect = u_resolution.x / u_resolution.y;
+  vec3 col = vec3(0.45, 0.70, 0.95);                                       // sky
+  float cl = 0.72 * aspect;                                                // cloud
+  if (length(p - vec2(cl - 0.10, 0.78)) &lt; 0.07 ||
+      length(p - vec2(cl, 0.81)) &lt; 0.09 ||
+      length(p - vec2(cl + 0.10, 0.77)) &lt; 0.065) col = vec3(0.97, 0.97, 1.0);
+  if (p.y &lt; 0.38 + 0.05 * sin(p.x * 5.0)) col = vec3(0.45, 0.65, 0.55);    // far hills
+  float cx = (floor(p.x / 0.32) + 0.5) * 0.32;                             // nearest tree
+  if (abs(p.x - cx) &lt; 0.015 &amp;&amp; p.y &lt; 0.36) col = vec3(0.30, 0.20, 0.14);   // trunk
+  if (length(p - vec2(cx, 0.38)) &lt; 0.08) col = vec3(0.20, 0.50, 0.25);      // leaves
+  if (p.y &lt; 0.24) col = vec3(0.40, 0.62, 0.30);                             // ground
+  float hero = length(p - u_hero) - 0.06;
+  col = mix(col, vec3(0.90, 0.25, 0.25), 1.0 - smoothstep(0.0, 0.004, hero)); // hero
+  for (int i = 0; i &lt; 3; i++) {                                            // health pips
+    vec2 c = vec2(0.07 + 0.07 * float(i), 0.92);
+    col = mix(col, vec3(0.95, 0.20, 0.30), 1.0 - smoothstep(0.0, 0.004, length(p - c) - 0.025));
+  }
+  return col;
+}
+
+vec3 frame(vec2 uv) {   // in a real pass: texture2D(u_frame, uv).rgb
+  float aspect = u_resolution.x / u_resolution.y;
+  return scene(vec2(uv.x * aspect, uv.y));
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left
+  float aspect = u_resolution.x / u_resolution.y;
+
+  // straight: the same shift everywhere, x divided by aspect so it is round
+  vec2 offset = vec2(cos(u_angle) / aspect, sin(u_angle)) * u_strength;
+  // radial: points away from the centre and grows with distance
+  if (u_radial &gt; 0.5) offset = (uv - u_centre) * 2.0 * u_strength;
+
+  vec3 orig = frame(uv);                             // green: where the pixel is
+  float r = frame(uv + offset).r;                    // red: a little ahead
+  float b = frame(uv - offset).b;                    // blue: a little behind
+  vec3 result = vec3(r, orig.g, b);
+
+  // the stage selector: show an intermediate value instead of the final colour
+  vec2 offH = vec2(offset.x * aspect, offset.y);     // offset in screen heights
+  float len = length(offH);
+  vec3 offView = vec3(clamp(len / 0.03, 0.0, 1.0));
+  offView = offView * (0.8 + 0.2 * step(0.5, fract(len / 0.005)));
+  vec2 q = uv - u_centre;
+  q.x = q.x * aspect;
+  float w = 1.5 / u_resolution.y;
+  if (u_radial &gt; 0.5 &amp;&amp; min(abs(q.x), abs(q.y)) &lt; w &amp;&amp; length(q) &lt; 0.06) {
+    offView = vec3(1.0, 0.55, 0.10);                 // lens centre
+  }
+  vec3 fringes = clamp(abs(result - orig) * 4.0, 0.0, 1.0);
+
+  vec3 shown = result;
+  if (u_stage &lt; 2.5) shown = fringes;
+  if (u_stage &lt; 1.5) shown = offView;
+  if (u_stage &lt; 0.5) shown = orig;
+  gl_FragColor = vec4(shown, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4. Put this on a ShaderMaterial on a full-screen ColorRect
+// (anchors Full Rect, Mouse Filter Ignore) inside a CanvasLayer above the game.
+shader_type canvas_item;
+
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear;
+uniform float strength : hint_range(0.0, 0.04) = 0.012;
+uniform float angle_degrees : hint_range(0.0, 360.0) = 0.0;
+uniform bool radial = true;
+
+void fragment() {
+    vec2 uv = SCREEN_UV;                                      // (0, 0) top-left
+    float aspect = SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x; // width / height
+    float a = radians(angle_degrees);
+    vec2 offset = vec2(cos(a) / aspect, -sin(a)) * strength;  // y points down
+    if (radial) {
+        offset = (uv - 0.5) * 2.0 * strength;
+    }
+    float r = texture(screen_texture, uv + offset).r;
+    float g = texture(screen_texture, uv).g;
+    float b = texture(screen_texture, uv - offset).b;
+<span class="k">    COLOR = vec4(r, g, b, 1.0);</span>
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline. Use with the same camera script as the
+// full-screen pass lesson: Graphics.Blit(source, destination, material)
+// inside OnRenderImage.
+Shader "GameDevDaily/ChromaticAberration"
+{
+    Properties
+    {
+        _MainTex ("Frame", 2D) = "white" {}
+        _Strength ("Strength", Range(0, 0.04)) = 0.012
+        _Angle ("Angle (degrees)", Range(0, 360)) = 0
+        _Radial ("Radial (1) or straight (0)", Range(0, 1)) = 1
+    }
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            float4 _MainTex_TexelSize;   // z = width, w = height
+            float _Strength, _Angle, _Radial;
+
+            float4 frag (v2f_img i) : SV_Target
+            {
+                float aspect = _MainTex_TexelSize.z / _MainTex_TexelSize.w;
+                float a = radians(_Angle);
+                float2 offset = float2(cos(a) / aspect, sin(a)) * _Strength;
+                if (_Radial &gt; 0.5) offset = (i.uv - 0.5) * 2.0 * _Strength;
+                float4 src = tex2D(_MainTex, i.uv);
+<span class="k">                src.r = tex2D(_MainTex, i.uv + offset).r;</span>
+<span class="k">                src.b = tex2D(_MainTex, i.uv - offset).b;</span>
+                return src;
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>The Unity tab is for the Built-in render pipeline, where Blit UVs start at the bottom-left with y up, as in WebGL. In URP you usually do not need a custom shader: add a Volume, add the built-in <em>Chromatic Aberration</em> override to its profile and set its intensity. To build your own in a Fullscreen Shader Graph, sample the <em>URP Sample Buffer</em> node three times at UVs of <em>Screen Position</em> plus, zero and minus an offset, then combine the red, green and blue outputs with a <em>Combine</em> node.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Repeating edges.</strong> Near the border, <code>uv + offset</code> leaves the 0 to 1 range. With the repeat wrap mode the left edge reads the right edge, and a stripe of the wrong picture appears. Use clamp. LÖVE Canvases and Godot's <code>repeat_disable</code> both clamp.</li>
+    <li><strong>A stretched split.</strong> On a wide screen one UV unit across is more pixels than one UV unit down. Divide the x part of a straight offset by the aspect ratio.</li>
+    <li><strong>Upside-down angles.</strong> WebGL's <code>gl_FragCoord</code> and Unity's Blit UVs have y up; LÖVE's <code>texture_coords</code> and Godot's <code>SCREEN_UV</code> have y down. A straight split at 90 degrees points up in one and down in the other unless you flip the sine. The radial version is symmetric and does not care.</li>
+    <li><strong>Blurry text.</strong> Small text and thin HUD lines become unreadable when split. Draw the HUD after the pass and let players turn the effect off.</li>
+    <li><strong>Offsets in pixels.</strong> 4 pixels looks strong at 720p and invisible at 4K. A fraction of the screen, as here, looks the same at every resolution.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>Three texture reads instead of one, close together, so they mostly hit the same part of the texture cache: cheap. On a phone the real cost is the full-screen pass itself, which reads and writes every pixel again. So add the three reads to a pass you already run, such as yesterday's vignette, rather than giving the split its own.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Engines ship it as a standard post-processing effect: Unity's URP and HDRP have a <em>Chromatic Aberration</em> Volume override, and Unreal Engine's post-process settings include a chromatic aberration intensity among the lens settings. It is divisive enough that many PC games list it as its own graphics option so players can switch it off. A short, strong spike of the split is also a popular way to sell an impact or a glitch, alongside screen shake.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Turn the LÖVE program into an impact effect with a sharp centre.</p>
+  <ol>
+    <li>Change the radial line in the shader to <code>offset = (uv - 0.5) * length(uv - 0.5) * 4.0 * u_strength;</code>. The offset now grows with the square of the distance, so the middle stays sharper.</li>
+    <li>Set <code>strength</code> to 0.002 at the start. When the player presses <code>space</code>, set it to 0.03.</li>
+    <li>In <code>love.update</code>, move <code>strength</code> back towards 0.002 with <code>strength = strength + (0.002 - strength) * math.min(dt * 8, 1)</code>.</li>
+  </ol>
+  <p>You are done when <code>space</code> splits the edges hard, the hero in the middle stays readable, and the split settles to a faint rim in about half a second.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Chromatic aberration reads red at <code>uv + offset</code>, green at <code>uv</code> and blue at <code>uv - offset</code>.</li>
+    <li>Reading ahead moves a channel's image backwards, which is why the fringes are red on one side and blue on the other.</li>
+    <li>A straight split uses one offset for the whole screen; a radial split uses <code>(uv - centre) * 2.0 * strength</code> and imitates a real lens.</li>
+    <li>Only edges change. Flat areas look the same, and green never moves.</li>
+    <li>Clamp the frame texture, correct for the aspect ratio, and fold the reads into a pass you already have.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, scanlines, a curved screen and a pixel mask stack up into the look of an old CRT television.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>LÖVE wiki, <cite>love.graphics.newShader</cite>, <cite>Shader:send</cite> and <cite>Texture:setWrap</cite>.</li>
+    <li>Godot documentation, <cite>Screen-reading shaders</cite> (for <code>hint_screen_texture</code> and <code>SCREEN_UV</code>).</li>
+    <li>Unity documentation, <cite>Chromatic Aberration</cite> (the URP Volume override) and <cite>Graphics.Blit</cite>.</li>
+    <li>Eugene Hecht, <cite>Optics</cite>, the sections on aberrations, for dispersion and lateral chromatic aberration in real lenses.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform vec2 u_hero;      // hero centre, in screen heights, y up",
+    "uniform vec2 u_centre;    // lens centre, 0 to 1 on each axis, (0, 0) bottom-left",
+    "uniform float u_strength; // shift at mid-edge (radial) or everywhere (straight)",
+    "uniform float u_angle;    // direction of the straight split, radians",
+    "uniform float u_radial;   // 1 = radial, 0 = straight",
+    "uniform float u_stage;    // 0 original, 1 offset, 2 fringes, 3 final",
+    "",
+    "// ---- stand-in for the frame texture. p is in screen heights, y up. ----",
+    "vec3 scene(vec2 p) {",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "  vec3 col = vec3(0.45, 0.70, 0.95);                                       // sky",
+    "  float cl = 0.72 * aspect;                                                // cloud",
+    "  if (length(p - vec2(cl - 0.10, 0.78)) < 0.07 ||",
+    "      length(p - vec2(cl, 0.81)) < 0.09 ||",
+    "      length(p - vec2(cl + 0.10, 0.77)) < 0.065) col = vec3(0.97, 0.97, 1.0);",
+    "  if (p.y < 0.38 + 0.05 * sin(p.x * 5.0)) col = vec3(0.45, 0.65, 0.55);    // far hills",
+    "  float cx = (floor(p.x / 0.32) + 0.5) * 0.32;                             // nearest tree",
+    "  if (abs(p.x - cx) < 0.015 && p.y < 0.36) col = vec3(0.30, 0.20, 0.14);   // trunk",
+    "  if (length(p - vec2(cx, 0.38)) < 0.08) col = vec3(0.20, 0.50, 0.25);      // leaves",
+    "  if (p.y < 0.24) col = vec3(0.40, 0.62, 0.30);                             // ground",
+    "  float hero = length(p - u_hero) - 0.06;",
+    "  col = mix(col, vec3(0.90, 0.25, 0.25), 1.0 - smoothstep(0.0, 0.004, hero)); // hero",
+    "  for (int i = 0; i < 3; i++) {                                            // health pips",
+    "    vec2 c = vec2(0.07 + 0.07 * float(i), 0.92);",
+    "    col = mix(col, vec3(0.95, 0.20, 0.30), 1.0 - smoothstep(0.0, 0.004, length(p - c) - 0.025));",
+    "  }",
+    "  return col;",
+    "}",
+    "",
+    "vec3 frame(vec2 uv) {   // in a real pass: texture2D(u_frame, uv).rgb",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "  return scene(vec2(uv.x * aspect, uv.y));",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "",
+    "  // straight: the same shift everywhere, x divided by aspect so it is round",
+    "  vec2 offset = vec2(cos(u_angle) / aspect, sin(u_angle)) * u_strength;",
+    "  // radial: points away from the centre and grows with distance",
+    "  if (u_radial > 0.5) offset = (uv - u_centre) * 2.0 * u_strength;",
+    "",
+    "  vec3 orig = frame(uv);                             // green: where the pixel is",
+    "  float r = frame(uv + offset).r;                    // red: a little ahead",
+    "  float b = frame(uv - offset).b;                    // blue: a little behind",
+    "  vec3 result = vec3(r, orig.g, b);",
+    "",
+    "  // the stage selector: show an intermediate value instead of the final colour",
+    "  vec2 offH = vec2(offset.x * aspect, offset.y);     // offset in screen heights",
+    "  float len = length(offH);",
+    "  vec3 offView = vec3(clamp(len / 0.03, 0.0, 1.0));",
+    "  offView = offView * (0.8 + 0.2 * step(0.5, fract(len / 0.005)));",
+    "  vec2 q = uv - u_centre;",
+    "  q.x = q.x * aspect;",
+    "  float w = 1.5 / u_resolution.y;",
+    "  if (u_radial > 0.5 && min(abs(q.x), abs(q.y)) < w && length(q) < 0.06) {",
+    "    offView = vec3(1.0, 0.55, 0.10);                 // lens centre",
+    "  }",
+    "  vec3 fringes = clamp(abs(result - orig) * 4.0, 0.0, 1.0);",
+    "",
+    "  vec3 shown = result;",
+    "  if (u_stage < 2.5) shown = fringes;",
+    "  if (u_stage < 1.5) shown = offView;",
+    "  if (u_stage < 0.5) shown = orig;",
+    "  gl_FragColor = vec4(shown, 1.0);",
+    "}"
+  ].join("\n");
+
+  var handle = null;
+  var time = 0;
+  var centre = [0.5, 0.5];   // 0 to 1, y up, like gl_FragCoord
+
+  var ui = DemoKit.controls('[data-demo="chromatic"]');
+  var shift = null;
+  function showShift(s) {
+    if (!shift || !s || !s.width || !s.height) return;
+    // largest shift on the canvas in CSS pixels, same maths as the shader
+    var px;
+    if (radial.value) {
+      var dx = Math.max(centre[0], 1 - centre[0]) * s.width;
+      var dy = Math.max(centre[1], 1 - centre[1]) * s.height;
+      px = Math.sqrt(dx * dx + dy * dy) * 2 * strength.value;
+    } else {
+      px = strength.value * s.height;
+    }
+    shift.set(px.toFixed(1) + ' px');
+  }
+  function changed() {
+    if (handle) {
+      showShift(handle.state);
+      handle.redraw();
+    }
+  }
+  var strength = ui.slider({ label: 'Strength', min: 0, max: 0.04, step: 0.001, value: 0.012, onInput: changed });
+  var angle = ui.slider({ label: 'Angle (straight split)', min: 0, max: 360, step: 5, value: 0, unit: '°', onInput: changed });
+  var radial = ui.toggle({ label: 'Radial (grows from the centre)', value: true, onChange: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Original frame' },
+      { value: '1', label: '2. Offset per pixel' },
+      { value: '2', label: '3. Fringes only (x4)' },
+      { value: '3', label: '4. Final: channels split' }
+    ],
+    value: '3',
+    onChange: changed
+  });
+  ui.button({ label: 'Recentre', onClick: function () { centre = [0.5, 0.5]; changed(); } });
+  shift = ui.readout({ label: 'Largest shift' });
+
+  function moveCentre(p, s) {
+    if (!s.width || !s.height) return;
+    centre = [DemoKit.clamp(p.x / s.width, 0, 1), DemoKit.clamp(1 - p.y / s.height, 0, 1)];
+    showShift(s);
+  }
+
+  handle = DemoKit.shader('#chromatic-shader', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 280,
+    maxHeight: 420,
+    drag: true,
+    keys: true,
+    label: 'A live fragment shader showing a small scene: blue sky, a white cloud, green hills, a row of trees with dark trunks, a hopping red hero and three health pips, with its red and blue channels read at offsets so that edges show red and blue fringes. Controls set the strength, the angle of a straight split, whether the split is radial, and a stage that shows the original frame, the offset per pixel, the fringes alone or the final image. Drag on the picture or use the arrow keys to move the lens centre.',
+    update: function (dt, s) {
+      time = (time + dt) % 3600;
+      var step = 0.6 * dt;
+      if (s.keys.has('arrowleft')) centre[0] = Math.max(0, centre[0] - step);
+      if (s.keys.has('arrowright')) centre[0] = Math.min(1, centre[0] + step);
+      if (s.keys.has('arrowup')) centre[1] = Math.min(1, centre[1] + step);
+      if (s.keys.has('arrowdown')) centre[1] = Math.max(0, centre[1] - step);
+      if (s.keys.size > 0 || s.frame % 15 === 0) showShift(s);
+    },
+    onDown: moveCentre,
+    onMove: function (p, s) { if (p.down) moveCentre(p, s); },
+    onKey: function (key, isDown, s) {
+      if (!isDown) return;
+      // one step per key press, so the keys work even when the animation is paused
+      if (key === 'arrowleft') centre[0] = Math.max(0, centre[0] - 0.05);
+      if (key === 'arrowright') centre[0] = Math.min(1, centre[0] + 0.05);
+      if (key === 'arrowup') centre[1] = Math.min(1, centre[1] + 0.05);
+      if (key === 'arrowdown') centre[1] = Math.max(0, centre[1] - 0.05);
+      showShift(s);
+      if (handle) handle.redraw();
+    },
+    onResize: function (s) { showShift(s); },
+    uniforms: {
+      u_hero: function (s) {
+        var aspect = s.height ? s.width / s.height : 1.6;
+        return [(0.5 + 0.3 * Math.sin(time * 0.6)) * aspect, 0.30 + 0.08 * Math.abs(Math.sin(time * 3.0))];
+      },
+      u_centre: function () { return centre; },
+      u_strength: function () { return strength.value; },
+      u_angle: function () { return angle.value * Math.PI / 180; },
+      u_radial: function () { return radial.value ? 1 : 0; },
+      u_stage: function () { return Number(stage.value); }
+    }
+  });
+  showShift(handle.state);
+})();
+</script>
+</body>
+</html>

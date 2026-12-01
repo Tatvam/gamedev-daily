@@ -58,7 +58,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 
 - [x] **Value noise** — How interpolating random values on a grid makes smooth randomness. Demo: sliders for grid size and interpolation type redraw a noise image. (published 2026-11-29, value-noise)
 - [x] **Perlin noise** — How gradient noise gives more natural results than value noise. Demo: an A/B view shows value and gradient noise with a toggle that draws the gradient arrows. (published 2026-11-30, perlin-gradient-noise)
-- [ ] **Simplex noise** — How a triangle grid makes noise with fewer directional artefacts and less work. Demo: an A/B comparison with Perlin noise has scale and scroll sliders.
+- [x] **Simplex noise** — How a triangle grid makes noise with fewer directional artefacts and less work. Demo: an A/B comparison with Perlin noise has scale and scroll sliders. (published 2026-12-01, simplex-noise-triangles)
 - [ ] **Fractal noise** — How stacking octaves of noise adds detail at several scales. Demo: sliders for octaves, lacunarity and gain shape a terrain height map coloured by height.
 - [ ] **Domain warping** — How feeding noise into the coordinates of other noise creates swirling organic shapes. Demo: a warp strength slider and an animation toggle distort a noise field.
 - [ ] **Closest point on a segment** — How projection and clamping find the nearest point on a line segment. Demo: drag a point near a segment to see the closest point and the distance.

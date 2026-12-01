@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simplex noise: why does my noise look streaky? · Game Dev Daily</title>
+<meta name="description" content="How swapping the square grid of Perlin noise for triangles gives gradient noise with no favourite directions that reads fewer corners per sample.">
+<meta name="gdd:topic" content="game-math">
+<meta name="gdd:date" content="2026-12-01">
+<meta name="gdd:level" content="beginner">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+<style>
+  .v-grad { color: var(--warn); font-weight: 650; }
+  .v-val { color: var(--topic); font-weight: 650; }
+  .d-warn { stroke: var(--warn); fill: none; stroke-width: 2.5; }
+  .d-warn-fill { fill: var(--warn); }
+  .d-warn-soft { fill: var(--warn); fill-opacity: 0.16; stroke: var(--warn); stroke-width: 2; }
+  .d-warn-text { fill: var(--warn); font-family: var(--font-body); font-size: 13px; font-weight: 650; }
+</style>
+</head>
+<body class="lesson" data-topic="game-math">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Simplex noise: why does my noise look streaky?</h1>
+  <p class="lede">How swapping the square grid of Perlin noise for triangles gives gradient noise with no favourite directions that reads fewer corners per sample.</p>
+</header>
+
+<section data-section="hook">
+  <p>Yesterday's Perlin noise hid the grid points, but stare at a big Perlin map and you start to see ridges running left to right and top to bottom, lined up with the grid underneath. Simplex noise keeps the idea and changes the grid.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Why squares leave streaks</h2>
+  <p>Perlin noise blends its four corners in two passes: first along x, then along y. Both passes follow the edges of a square, so features tend to stretch along those two directions. The fix is a grid and a blend that favour no direction.</p>
+  <p>A <dfn>simplex</dfn> is the simplest shape that fills space in a given number of dimensions: a line segment in 1D, a triangle in 2D, a tetrahedron in 3D. <dfn>Simplex noise</dfn>, also by Ken Perlin, is gradient noise on a grid of simplices. In 2D that is a grid of equal-sided triangles.</p>
+  <p><span class="v-grad">Orange</span> means a lattice corner and its random direction; <span class="v-val">green</span> means the finished noise value. <strong>In this lesson y grows downwards</strong>, as on screens and in LÖVE.</p>
+
+  <h3>Step 1: find the triangle by skewing</h3>
+  <p>The trick is to <dfn>skew</dfn> space: stretch it along the diagonal so the triangle grid turns into a square grid with every square cut along its diagonal. There, <code>floor</code> finds the square as before.</p>
+  <p>Two constants do the stretching. <code>F2 = (√3 − 1) ÷ 2 ≈ 0.366</code> skews a point, and <code>G2 = (3 − √3) ÷ 6 ≈ 0.211</code> unskews a corner back:</p>
+<pre><code>s = (x + y) * F2          -- skew: add s to both coordinates
+i, j = floor(x + s), floor(y + s)
+u = (i + j) * G2          -- unskew: subtract u from the corner
+corner in real space = (i - u, j - u)</code></pre>
+  <p>Worked example: the point (0.6, 0.2). Then s = 0.8 × 0.366 = 0.293, and the skewed point is (0.893, 0.493), so i = 0 and j = 0. The corner (0, 0) unskews to itself because u = 0. Inside the square, x is bigger than y, so the point is in the top-right triangle, with corners (0, 0), (1, 0) and (1, 1). Had y been bigger, the middle corner would be (0, 1).</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 290" role="img" aria-label="Left: a unit square in skewed space, cut by its diagonal from corner (0, 0) to corner (1, 1). The top-right triangle is shaded and holds the skewed point (0.89, 0.49). Right: the same four corners unskewed into real space, where the square becomes a rhombus of two equal-sided triangles, and the point is (0.6, 0.2) inside the shaded triangle.">
+      <rect class="d-fill" x="60" y="40" width="160" height="160"/>
+      <path class="d-warn-soft" d="M60 40 L220 40 L220 200 Z"/>
+      <path class="d-stroke" d="M60 40 H220 V200 H60 Z M60 40 L220 200"/>
+      <circle class="d-warn-fill" cx="60" cy="40" r="5"/>
+      <circle class="d-warn-fill" cx="220" cy="40" r="5"/>
+      <circle class="d-warn-fill" cx="220" cy="200" r="5"/>
+      <circle class="d-warn-fill" cx="60" cy="200" r="5"/>
+      <text class="d-warn-text" x="60" y="26" text-anchor="middle">(0, 0)</text>
+      <text class="d-warn-text" x="220" y="26" text-anchor="middle">(1, 0)</text>
+      <text class="d-warn-text" x="220" y="222" text-anchor="middle">(1, 1)</text>
+      <text class="d-warn-text" x="60" y="222" text-anchor="middle">(0, 1)</text>
+      <circle class="d-accent-fill" cx="203" cy="119" r="6"/>
+      <text class="d-label" x="214" y="98" text-anchor="end">(0.89, 0.49)</text>
+      <text class="d-text" x="140" y="252" text-anchor="middle">skewed space:</text>
+      <text class="d-text" x="140" y="270" text-anchor="middle">a square cut by its diagonal</text>
+
+      <path class="d-stroke" d="M262 130 H322"/>
+      <path class="d-stroke" d="M314 124 L322 130 L314 136"/>
+      <text class="d-muted" x="292" y="116" text-anchor="middle">unskew</text>
+
+      <path class="d-warn-soft" d="M420 80 L569.8 39.8 L529.7 189.7 Z"/>
+      <path class="d-stroke" d="M420 80 L569.8 39.8 L529.7 189.7 L379.8 229.8 Z M420 80 L529.7 189.7"/>
+      <circle class="d-warn-fill" cx="420" cy="80" r="5"/>
+      <circle class="d-warn-fill" cx="569.8" cy="39.8" r="5"/>
+      <circle class="d-warn-fill" cx="529.7" cy="189.7" r="5"/>
+      <circle class="d-warn-fill" cx="379.8" cy="229.8" r="5"/>
+      <text class="d-warn-text" x="408" y="72" text-anchor="end">(0, 0)</text>
+      <text class="d-warn-text" x="569.8" y="24" text-anchor="middle">(1, 0)</text>
+      <text class="d-warn-text" x="544" y="208">(1, 1)</text>
+      <text class="d-warn-text" x="366" y="246" text-anchor="end">(0, 1)</text>
+      <circle class="d-accent-fill" cx="534" cy="118" r="6"/>
+      <text class="d-label" x="524" y="110" text-anchor="end">(0.6, 0.2)</text>
+      <text class="d-text" x="470" y="252" text-anchor="middle">real space:</text>
+      <text class="d-text" x="470" y="270" text-anchor="middle">two equal-sided triangles</text>
+    </svg>
+    <figcaption>The same corners in both spaces, labelled by their whole-number (i, j). Skewing turns the triangle grid into squares, so floor finds the cell, and one comparison (is x bigger than y?) picks the triangle.</figcaption>
+  </figure>
+
+  <h3>Step 2: each corner adds a fading bump</h3>
+  <p>Each of the three corners has a random direction of length 1, its <dfn>gradient</dfn>, made from a hash exactly as in the <a href="2026-11-30-perlin-gradient-noise.html">Perlin lesson</a>. As before, the corner's first guess is the <a href="2026-10-19-dot-product.html">dot product</a> of its gradient with the <dfn>offset</dfn>, the vector from the corner to the point.</p>
+  <p>Instead of blending with lerp, each guess is multiplied by a <dfn>falloff</dfn> that depends only on the distance, the same in every direction. With <code>d²</code> the squared length of the offset:</p>
+<pre><code>t = 0.5 - d²                 -- below 0 means "out of reach": add nothing
+contribution = t⁴ * dot(gradient, offset)</code></pre>
+  <p>Worked example: offset (0.3, 0.4) and gradient (1, 0). Then d² = 0.09 + 0.16 = 0.25, t = 0.25, t⁴ = 0.0039, and the dot product is 0.3. The contribution is 0.0039 × 0.3 = 0.0012.</p>
+  <p>Add the three contributions. The raw sum can never pass about ±0.0101 with length-1 gradients, so multiply by 99 to get a value from −1 to 1.</p>
+
+  <figure class="diagram compact">
+    <svg viewBox="0 0 360 214" role="img" aria-label="A graph of the falloff weight against distance from a corner. It is 1 at distance 0, drops smoothly, and reaches 0 with a flat end at distance 0.707, staying 0 beyond that.">
+      <path class="d-thin" d="M50 170 H340"/>
+      <path class="d-thin" d="M50 170 V22"/>
+      <text class="d-muted" x="42" y="34" text-anchor="end">1</text>
+      <text class="d-muted" x="42" y="174" text-anchor="end">0</text>
+      <path class="d-accent" d="M50.0 30.0 L56.2 30.3 L62.4 31.4 L68.6 33.1 L74.7 35.5 L80.9 38.5 L87.1 42.2 L93.3 46.4 L99.5 51.1 L105.7 56.3 L111.9 61.9 L118.1 67.8 L124.2 74.0 L130.4 80.4 L136.6 87.0 L142.8 93.6 L149.0 100.3 L155.2 106.9 L161.4 113.4 L167.6 119.7 L173.7 125.7 L179.9 131.5 L186.1 136.9 L192.3 141.9 L198.5 146.5 L204.7 150.7 L210.9 154.4 L217.1 157.7 L223.2 160.5 L229.4 162.9 L235.6 164.9 L241.8 166.4 L248.0 167.6 L254.2 168.5 L260.4 169.2 L266.5 169.6 L272.7 169.8 L278.9 169.9 L285.1 170.0 L291.3 170.0 L297.5 170.0 H340"/>
+      <path class="d-dash" d="M297.5 170 V60"/>
+      <text class="d-label" x="292" y="52" text-anchor="middle">reach 0.707</text>
+      <text class="d-muted" x="50" y="190" text-anchor="middle">0</text>
+      <text class="d-muted" x="225" y="190" text-anchor="middle">0.5</text>
+      <text class="d-muted" x="195" y="208" text-anchor="middle">distance from the corner</text>
+    </svg>
+    <figcaption>The falloff t⁴, scaled so that it starts at 1. It ends flat at distance √0.5 ≈ 0.707, exactly the distance from a corner to the far side of its triangles, so a corner fades to nothing before the point leaves its triangles.</figcaption>
+  </figure>
+
+  <h3>Less work, especially in 3D</h3>
+  <p>Perlin noise reads every corner of a square or cube: 2 to the power of the number of dimensions. Simplex noise reads one more corner than the number of dimensions.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Dimensions</th><th class="num">Perlin corners</th><th class="num">Simplex corners</th></tr></thead>
+    <tbody>
+      <tr><td>2D</td><td class="num">4</td><td class="num">3</td></tr>
+      <tr><td>3D</td><td class="num">8</td><td class="num">4</td></tr>
+      <tr><td>4D</td><td class="num">16</td><td class="num">5</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>In 2D the saving is small and depends on the implementation; in 3D and 4D it is large.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Same ingredients as Perlin noise (hash, gradient, dot product), different grid and blend: triangles instead of squares, a round falloff instead of lerps along x and y.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Perlin noise on the left, simplex on the right, same seed and scale. Drag the green probe on either map, or focus one and use the arrow keys. The simplex side shows the probe's triangle, its corner gradients, and dashed circles for each corner's reach.</p>
+  <p>Turn off Show grid, set Scale low, and look for ridges running straight across or down on the Perlin side. Then drag Scroll or switch on Auto-scroll.</p>
+
+  <figure class="demo wide" data-demo="simplexnoise">
+    <div class="demo-split">
+      <div class="demo-stage"><canvas id="perlinside"></canvas><span class="demo-label">Perlin noise</span></div>
+      <div class="demo-stage"><canvas id="simplexside"></canvas><span class="demo-label">Simplex noise</span></div>
+    </div>
+    <figcaption>y grows downwards. Both maps are stretched to −1 to 1 (Perlin times 1.41, simplex times 99) and drawn as grey = 0.5 + 0.5n. Seed 2, scale 72, scroll 0 match the Lua. The probe starts at (2.5, 3), where <code>simplex(2.5, 3)</code> is −0.398; <code>simplex(0.6, 0.2)</code>, the worked example's point, is 0.146.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>First the hash and gradient from the last two lessons, unchanged.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local bit = require("bit")
+local M = 4294967296          <span class="c">-- 2^32</span>
+
+local function mul32(a, k)    <span class="c">-- (a * k) mod 2^32, exact in Lua numbers</span>
+  local hi, lo = math.floor(a / 65536), a % 65536
+  return ((hi * k) % 65536 * 65536 + lo * k) % M
+end
+
+local function fold(h, n)
+  return bit.bxor(h, bit.rshift(h, n)) % M
+end
+
+local function scramble(h)
+  h = mul32(fold(h, 16), 0x7feb352d)
+  h = mul32(fold(h, 15), 0x846ca68b)
+  return fold(h, 16)
+end
+
+local function hash(seed, x, y)
+  local h = scramble((seed + 0x9e3779b9) % M)
+  h = scramble((h + x) % M)
+  return scramble((h + y) % M)
+end
+
+local SEED, CELL = 2, 72
+
+local function gradient(i, j)       <span class="c">-- a random direction of length 1</span>
+  local angle = hash(SEED, i, j) / M * 2 * math.pi
+  return math.cos(angle), math.sin(angle)
+end</code></pre>
+  </div>
+
+  <p>Then simplex noise, pasted below. It draws the right-hand map of the demo in grey.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local F2 = (math.sqrt(3) - 1) / 2   <span class="c">-- about 0.366, skews</span>
+local G2 = (3 - math.sqrt(3)) / 6   <span class="c">-- about 0.211, unskews</span>
+
+local function corner(i, j, ox, oy) <span class="c">-- ox, oy: offset from the corner</span>
+  local t = 0.5 - ox * ox - oy * oy
+  if t &lt;= 0 then return 0 end        <span class="c">-- out of reach</span>
+  local gx, gy = gradient(i, j)
+  t = t * t
+<span class="k">  return t * t * (gx * ox + gy * oy)</span>
+end
+
+local function simplex(x, y)        <span class="c">-- -1 to 1</span>
+  local s = (x + y) * F2
+  local i, j = math.floor(x + s), math.floor(y + s)
+  local u = (i + j) * G2
+  local x0, y0 = x - (i - u), y - (j - u)
+  local i1, j1 = 0, 1                <span class="c">-- middle corner (0, 1) ...</span>
+  if x0 &gt; y0 then i1, j1 = 1, 0 end  <span class="c">-- ... or (1, 0)</span>
+  local n = corner(i, j, x0, y0)
+          + corner(i + i1, j + j1, x0 - i1 + G2, y0 - j1 + G2)
+          + corner(i + 1, j + 1, x0 - 1 + 2 * G2, y0 - 1 + 2 * G2)
+  return 99 * n
+end
+
+local image
+
+function love.load()
+  local w, h = love.graphics.getDimensions()
+  local data = love.image.newImageData(w, h)
+  for py = 0, h - 1 do
+    for px = 0, w - 1 do
+      local g = 0.5 + 0.5 * simplex(px / CELL, py / CELL)
+      data:setPixel(px, py, g, g, g, 1)    <span class="c">-- LÖVE 11 colours are 0 to 1</span>
+    end
+  end
+  image = love.graphics.newImage(data)
+end
+
+function love.draw()
+  love.graphics.draw(image, 0, 0)
+end</code></pre>
+  </div>
+  <p>The second and third offsets are the first minus those corners' unskewed positions. Godot has this built in as <code>FastNoiseLite</code> with <code>noise_type = FastNoiseLite.TYPE_SIMPLEX</code>. In Unity, <code>Mathf.PerlinNoise</code> is Perlin only; the Unity.Mathematics package has <code>noise.snoise</code>. As noted yesterday, this lesson has not checked whether LÖVE's <code>love.math.noise</code> uses simplex or Perlin noise in 2D.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Changing the 0.5.</strong> Some code uses 0.6 for a softer look. That reaches about 0.775, past the far edge at 0.707, so a corner still adds something when the point crosses into the next triangle and drops it: faint seams along triangle edges.</li>
+    <li><strong>Copying a scale factor.</strong> Many implementations multiply by 70, because they use gradients such as (1, 1) that are longer than 1. With length-1 gradients the right factor is about 99. Mix one with the other and your range is off, so clamp after shifting.</li>
+    <li><strong>Swapping noise without retuning.</strong> Even with both stretched to −1 to 1, simplex spends more time near the ends: in a test the spread (standard deviation) was 0.54 for simplex and 0.31 for Perlin. Thresholds like "water below −0.3" must be tuned again.</li>
+    <li><strong>Skipping the unskew.</strong> Using <code>x - i</code> as the offset, as in Perlin noise, measures distances in stretched space, so seams appear. A point exactly on the diagonal is fine: either triangle gives the same value.</li>
+    <li><strong>Negative positions.</strong> Use <code>math.floor</code>, never an integer cast, or the cell is wrong left of and above (0, 0).</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Ken Perlin presented simplex noise in SIGGRAPH 2001 course notes on noise hardware. Stefan Gustavson's 2005 paper <cite>Simplex noise demystified</cite> made it widely understood. Perlin also patented uses of it in 3D and above, and alternatives such as OpenSimplex were written partly to avoid that patent.</p>
+  <p>Today it is a menu choice in Godot's <code>FastNoiseLite</code>, and it is common in shaders, where 3D or 4D noise (position plus time) is sampled for every pixel and four or five corners instead of eight or sixteen is a real saving.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Make a tile island. Paste both code blocks without the image part. Draw a 40 by 30 grid of 16 pixel squares with <code>love.graphics.rectangle("fill", tx * 16, ty * 16, 16, 16)</code>, choosing each colour from <code>n = simplex(tx * 0.15 + offset, ty * 0.15)</code>: water below −0.2, sand below 0, grass below 0.5, rock above. In <code>love.keypressed</code>, add 0.5 to <code>offset</code> when the space key is pressed.</p>
+  <p>You are done when the coast curves in every direction and each press of space slides the land to the left.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Simplex noise is gradient noise on a grid of triangles (tetrahedra in 3D) instead of squares (cubes).</li>
+    <li>Skewing by F2 ≈ 0.366 turns the triangle grid into squares; floor and one comparison find the triangle, and G2 ≈ 0.211 unskews the corners.</li>
+    <li>Each corner adds (0.5 − d²)⁴ times gradient dot offset, a bump that fades out at distance 0.707.</li>
+    <li>No lerps along x and y, so no favourite directions, and fewer corners: 3 in 2D, 4 in 3D.</li>
+    <li>With length-1 gradients, multiply by about 99 for −1 to 1, and retune thresholds when you swap noise types.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next comes fractal noise, which stacks several layers of noise at different scales to add coastlines and pebbles on top of the big hills.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Stefan Gustavson, <cite>Simplex noise demystified</cite>, 2005. The step-by-step explanation this lesson follows, including the skew constants and the 0.5 falloff.</li>
+    <li>Ken Perlin, <cite>Noise hardware</cite>, in the SIGGRAPH 2001 course notes <cite>Real-Time Shading</cite>. The first description of simplex noise.</li>
+    <li>Ken Perlin, <cite>Improving Noise</cite>, SIGGRAPH 2002. Background for the Perlin side of the demo.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---- the hash from the hashing lesson (same numbers as the Lua) ----
+  var M = 4294967296, GOLD = 0x9e3779b9;
+  function mod(a) { return ((a % M) + M) % M; }
+  function scramble(h) {
+    h = (h ^ (h >>> 16)) >>> 0;
+    h = Math.imul(h, 0x7feb352d) >>> 0;
+    h = (h ^ (h >>> 15)) >>> 0;
+    h = Math.imul(h, 0x846ca68b) >>> 0;
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+  function hash(seed, x, y) {
+    var h = scramble(mod(seed + GOLD));
+    h = scramble(mod(h + x));
+    return scramble(mod(h + y));
+  }
+
+  var F2 = (Math.sqrt(3) - 1) / 2, G2 = (3 - Math.sqrt(3)) / 6;
+  var REACH = Math.sqrt(0.5);
+  var PERLIN_SCALE = Math.SQRT2, SIMPLEX_SCALE = 99;
+  var SCROLL_MAX = 40;
+
+  function fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+
+  // ---- controls ----
+  var ui = DemoKit.controls('[data-demo="simplexnoise"]');
+  var scaleSlider = ui.slider({ label: 'Scale', min: 16, max: 120, step: 4, value: 72, unit: ' px per unit', onInput: redraw });
+  var scrollSlider = ui.slider({ label: 'Scroll', min: 0, max: SCROLL_MAX, step: 0.05, value: 0, unit: ' units', onInput: redraw });
+  var autoToggle = ui.toggle({ label: 'Auto-scroll', value: false, onChange: redraw });
+  var seedSlider = ui.slider({ label: 'Seed', min: 1, max: 50, step: 1, value: 2, onInput: redraw });
+  var gridToggle = ui.toggle({ label: 'Show grid', value: true, onChange: redraw });
+  var palette = ui.select({
+    label: 'Colours',
+    options: [{ value: 'grey', label: 'Greyscale' }, { value: 'terrain', label: 'Terrain map' }],
+    value: 'grey',
+    onChange: redraw
+  });
+  var outPos = ui.readout({ label: 'Probe position (x, y)' });
+  var outSkew = ui.readout({ label: 'Skewed position and cell' });
+  var outTri = ui.readout({ label: 'Triangle corners a, b, c' });
+  var outParts = ui.readout({ label: 'Simplex contributions a, b, c (times 99)' });
+  var outN = ui.readout({ label: 'Simplex n / Perlin n (times 1.41)' });
+  var outCount = ui.readout({ label: 'Corners read for this sample' });
+
+  // ---- gradients ----
+  function gradient(seed, i, j) {
+    var angle = hash(seed, i, j) / M * 2 * Math.PI;
+    return [Math.cos(angle), Math.sin(angle)];
+  }
+
+  // Simplex noise with all its parts, for the probe and the readouts.
+  function simplexParts(seed, x, y) {
+    var s = (x + y) * F2;
+    var i = Math.floor(x + s), j = Math.floor(y + s);
+    var u = (i + j) * G2;
+    var x0 = x - (i - u), y0 = y - (j - u);
+    var i1 = x0 > y0 ? 1 : 0, j1 = 1 - i1;
+    var list = [
+      [i, j, x0, y0],
+      [i + i1, j + j1, x0 - i1 + G2, y0 - j1 + G2],
+      [i + 1, j + 1, x0 - 1 + 2 * G2, y0 - 1 + 2 * G2]
+    ];
+    var n = 0, reached = 0;
+    var corners = list.map(function (c) {
+      var t = 0.5 - c[2] * c[2] - c[3] * c[3];
+      var g = gradient(seed, c[0], c[1]);
+      var part = 0;
+      if (t > 0) {
+        reached++;
+        t = t * t;
+        part = t * t * (g[0] * c[2] + g[1] * c[3]);
+      }
+      n += part;
+      return { i: c[0], j: c[1], g: g, part: part };
+    });
+    return { sx: x + s, sy: y + s, i: i, j: j, corners: corners, reached: reached, n: SIMPLEX_SCALE * n };
+  }
+
+  function perlin(seed, x, y) {
+    var i = Math.floor(x), j = Math.floor(y);
+    var u = fade(x - i), v = fade(y - j);
+    function c(ci, cj) { var g = gradient(seed, ci, cj); return g[0] * (x - ci) + g[1] * (y - cj); }
+    return PERLIN_SCALE * lerp(lerp(c(i, j), c(i + 1, j), u), lerp(c(i, j + 1), c(i + 1, j + 1), u), v);
+  }
+
+  // ---- a flat table of the visible lattice, so building an image does no hashing per pixel ----
+  var T = { i0: 0, j0: 0, cols: 0, gx: null, gy: null };
+  function fillTable(seed, x0, x1, y1) {
+    // x from x0 to x1, y from 0 to y1. Skewed coordinates are never smaller than real ones here.
+    var iMax = Math.floor(x1 + (x1 + y1) * F2) + 2, jMax = Math.floor(y1 + (x1 + y1) * F2) + 2;
+    T.i0 = Math.floor(x0) - 1;
+    T.j0 = -1;
+    T.cols = iMax - T.i0 + 1;
+    var rows = jMax - T.j0 + 1;
+    T.gx = new Float64Array(T.cols * rows);
+    T.gy = new Float64Array(T.cols * rows);
+    for (var j = 0; j < rows; j++) {
+      for (var i = 0; i < T.cols; i++) {
+        var g = gradient(seed, i + T.i0, j + T.j0);
+        T.gx[j * T.cols + i] = g[0];
+        T.gy[j * T.cols + i] = g[1];
+      }
+    }
+  }
+  function tk(i, j) { return (j - T.j0) * T.cols + (i - T.i0); }
+
+  // Same maths as simplexParts and perlin above, using the table.
+  function fastSimplex(x, y) {
+    var s = (x + y) * F2;
+    var i = Math.floor(x + s), j = Math.floor(y + s);
+    var u = (i + j) * G2;
+    var x0 = x - (i - u), y0 = y - (j - u);
+    var i1 = x0 > y0 ? 1 : 0, j1 = 1 - i1;
+    var x1 = x0 - i1 + G2, y1 = y0 - j1 + G2;
+    var x2 = x0 - 1 + 2 * G2, y2 = y0 - 1 + 2 * G2;
+    var n = 0, t, k;
+    t = 0.5 - x0 * x0 - y0 * y0;
+    if (t > 0) { k = tk(i, j); t *= t; n += t * t * (T.gx[k] * x0 + T.gy[k] * y0); }
+    t = 0.5 - x1 * x1 - y1 * y1;
+    if (t > 0) { k = tk(i + i1, j + j1); t *= t; n += t * t * (T.gx[k] * x1 + T.gy[k] * y1); }
+    t = 0.5 - x2 * x2 - y2 * y2;
+    if (t > 0) { k = tk(i + 1, j + 1); t *= t; n += t * t * (T.gx[k] * x2 + T.gy[k] * y2); }
+    return SIMPLEX_SCALE * n;
+  }
+  function fastPerlin(x, y) {
+    var i = Math.floor(x), j = Math.floor(y), k = tk(i, j), c = T.cols;
+    var fx = x - i, fy = y - j, u = fade(fx), v = fade(fy);
+    var a = T.gx[k] * fx + T.gy[k] * fy;
+    var b = T.gx[k + 1] * (fx - 1) + T.gy[k + 1] * fy;
+    var cc = T.gx[k + c] * fx + T.gy[k + c] * (fy - 1);
+    var d = T.gx[k + c + 1] * (fx - 1) + T.gy[k + c + 1] * (fy - 1);
+    return PERLIN_SCALE * lerp(lerp(a, b, u), lerp(cc, d, u), v);
+  }
+
+  function terrain(v) {
+    if (v < 0.36) return [38, 92, 170];
+    if (v < 0.44) return [70, 140, 210];
+    if (v < 0.48) return [222, 204, 140];
+    if (v < 0.62) return [96, 166, 72];
+    if (v < 0.74) return [52, 116, 56];
+    if (v < 0.84) return [130, 120, 108];
+    return [236, 236, 240];
+  }
+
+  // ---- one off-screen image per side, rebuilt only when something changes ----
+  function makeImage() {
+    var c = document.createElement('canvas');
+    return { canvas: c, ctx: c.getContext('2d'), key: '', w: 1, h: 1 };
+  }
+  var images = { perlin: makeImage(), simplex: makeImage() };
+  var scroll = 0;
+  var moving = false;   // true while auto-scroll runs: build at half resolution
+
+  function buildImage(kind, W, H) {
+    var im = images[kind], scale = scaleSlider.value, seed = seedSlider.value, pal = palette.value;
+    var step = moving ? 2 : 1;
+    var key = [W, H, scale, seed, pal, scroll, step].join(',');
+    if (key === im.key) return im;
+    var w = Math.ceil(W / step), h = Math.ceil(H / step);
+    fillTable(seed, scroll, scroll + W / scale, H / scale);
+    im.canvas.width = w;
+    im.canvas.height = h;
+    var img = im.ctx.createImageData(w, h);
+    var data = img.data;
+    for (var py = 0; py < h; py++) {
+      var y = (py * step + 0.5 * (step - 1)) / scale;
+      for (var px = 0; px < w; px++) {
+        var x = scroll + (px * step + 0.5 * (step - 1)) / scale;
+        var n = kind === 'simplex' ? fastSimplex(x, y) : fastPerlin(x, y);
+        var v = DemoKit.clamp(0.5 + 0.5 * n, 0, 1);
+        var k = (py * w + px) * 4;
+        if (pal === 'terrain') {
+          var rgb = terrain(v);
+          data[k] = rgb[0]; data[k + 1] = rgb[1]; data[k + 2] = rgb[2];
+        } else {
+          var g = Math.round(v * 255);
+          data[k] = g; data[k + 1] = g; data[k + 2] = g;
+        }
+        data[k + 3] = 255;
+      }
+    }
+    im.ctx.putImageData(img, 0, 0);
+    im.key = key;
+    im.w = w * step;
+    im.h = h * step;
+    return im;
+  }
+
+  // ---- drawing helpers ----
+  function pill(ctx, text, x, y, align, s, color) {
+    ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    var w = ctx.measureText(text).width + 8;
+    var left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+    left = DemoKit.clamp(left, 0, Math.max(0, s.width - w));
+    var top = DemoKit.clamp(y, 10, s.height - 10);
+    ctx.globalAlpha = 0.88;
+    ctx.fillStyle = s.colors.surface;
+    ctx.fillRect(left, top - 9, w, 18);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = color || s.colors.ink;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, left + 4, top + 1);
+  }
+
+  function arrow(ctx, x, y, gx, gy, len, s, width) {
+    var ex = x + gx * len, ey = y + gy * len;
+    var head = Math.min(7, len * 0.4), ang = Math.atan2(gy, gx);
+    function path() {
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(ex, ey);
+      ctx.moveTo(ex - head * Math.cos(ang - 0.5), ey - head * Math.sin(ang - 0.5));
+      ctx.lineTo(ex, ey);
+      ctx.lineTo(ex - head * Math.cos(ang + 0.5), ey - head * Math.sin(ang + 0.5));
+    }
+    ctx.strokeStyle = s.colors.surface;
+    ctx.lineWidth = width + 2.5;
+    path();
+    ctx.stroke();
+    ctx.strokeStyle = s.colors.warn;
+    ctx.lineWidth = width;
+    path();
+    ctx.stroke();
+  }
+
+  function dot(ctx, x, y, r, fill, s) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.strokeStyle = s.colors.surface;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  function sign(v) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2); }
+
+  // Simplex lattice corner (i, j) to canvas pixels.
+  function latticeToScreen(i, j, scale) {
+    var u = (i + j) * G2;
+    return [(i - u - scroll) * scale, (j - u) * scale];
+  }
+
+  // ---- shared probe, in units from the left edge of the view (x = scroll + probe.x) ----
+  // It starts at x = 2.5, y = 3, the point quoted in the caption.
+  var probe = { x: 2.5, y: 3 };
+
+  function makeDraw(kind) {
+    return function (ctx, s) {
+      var W = s.width, H = s.height, scale = scaleSlider.value, seed = seedSlider.value, col = s.colors;
+      var im = buildImage(kind, W, H);
+      ctx.imageSmoothingEnabled = moving;
+      ctx.drawImage(im.canvas, 0, 0, im.w, im.h);
+
+      var xMax = scroll + W / scale, yMax = H / scale;
+      var i, j;
+
+      if (gridToggle.value) {
+        ctx.strokeStyle = col.ink;
+        ctx.globalAlpha = 0.3;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        if (kind === 'perlin') {
+          for (i = Math.ceil(scroll); i <= xMax; i++) {
+            var gx = Math.round((i - scroll) * scale) + 0.5;
+            ctx.moveTo(gx, 0); ctx.lineTo(gx, H);
+          }
+          for (j = 1; j <= yMax; j++) { ctx.moveTo(0, j * scale + 0.5); ctx.lineTo(W, j * scale + 0.5); }
+        } else {
+          var iA = Math.floor(scroll) - 1, iB = Math.floor(xMax + (xMax + yMax) * F2) + 1;
+          var jB = Math.floor(yMax + (xMax + yMax) * F2) + 1;
+          for (j = -1; j <= jB; j++) {
+            for (i = iA; i <= iB; i++) {
+              var p = latticeToScreen(i, j, scale);
+              if (p[0] < -2 * scale || p[0] > W + 2 * scale || p[1] < -2 * scale || p[1] > H + 2 * scale) continue;
+              var q1 = latticeToScreen(i + 1, j, scale), q2 = latticeToScreen(i, j + 1, scale), q3 = latticeToScreen(i + 1, j + 1, scale);
+              ctx.moveTo(p[0], p[1]); ctx.lineTo(q1[0], q1[1]);
+              ctx.moveTo(p[0], p[1]); ctx.lineTo(q2[0], q2[1]);
+              ctx.moveTo(p[0], p[1]); ctx.lineTo(q3[0], q3[1]);
+            }
+          }
+        }
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      var px = DemoKit.clamp(probe.x * scale, 0, W - 1), py = DemoKit.clamp(probe.y * scale, 0, H - 1);
+      var x = scroll + px / scale, y = py / scale;
+      var sp = simplexParts(seed, x, y);
+      var pn = perlin(seed, x, y);
+      var len = 0.4 * scale;
+
+      if (kind === 'perlin') {
+        var ci = Math.floor(x), cj = Math.floor(y);
+        var sqx = (ci - scroll) * scale, sqy = cj * scale;
+        ctx.strokeStyle = col.warn;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sqx, sqy, scale, scale);
+        [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(function (o) {
+          var g = gradient(seed, ci + o[0], cj + o[1]);
+          var cx = sqx + o[0] * scale, cy = sqy + o[1] * scale;
+          arrow(ctx, cx, cy, g[0], g[1], len, s, 2.5);
+          dot(ctx, cx, cy, 4.5, col.warn, s);
+        });
+      } else {
+        var pts = sp.corners.map(function (c) { return latticeToScreen(c.i, c.j, scale); });
+        // reach circles
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = col.ink;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1.25;
+        pts.forEach(function (p) {
+          ctx.beginPath();
+          ctx.arc(p[0], p[1], REACH * scale, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+        ctx.globalAlpha = 1;
+        ctx.setLineDash([]);
+        // the triangle
+        ctx.strokeStyle = col.warn;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        ctx.lineTo(pts[1][0], pts[1][1]);
+        ctx.lineTo(pts[2][0], pts[2][1]);
+        ctx.closePath();
+        ctx.stroke();
+        // offsets
+        ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = col.ink;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        pts.forEach(function (p) { ctx.moveTo(p[0], p[1]); ctx.lineTo(px, py); });
+        ctx.stroke();
+        ctx.setLineDash([]);
+        sp.corners.forEach(function (c, n) {
+          arrow(ctx, pts[n][0], pts[n][1], c.g[0], c.g[1], len, s, 2.5);
+          dot(ctx, pts[n][0], pts[n][1], 4.5, col.warn, s);
+        });
+        if (scale >= 40) {
+          sp.corners.forEach(function (c, n) {
+            var ly = pts[n][1] + (pts[n][1] <= py ? -16 : 16);
+            pill(ctx, 'abc'.charAt(n) + ' ' + sign(SIMPLEX_SCALE * c.part), pts[n][0], ly, 'center', s, col.warn);
+          });
+        }
+      }
+
+      pill(ctx, 'x →', W - 4, 12, 'right', s);
+      pill(ctx, 'y ↓', 2, H - 12, 'left', s);
+
+      dot(ctx, px, py, 8, col.topic, s);
+      var shown = kind === 'simplex' ? sp.n : pn;
+      var lx = px + 14 > W - 60 ? px - 14 : px + 14;
+      pill(ctx, 'n ' + sign(shown), lx, py, lx < px ? 'right' : 'left', s, col.topic);
+
+      if (kind === 'simplex') {
+        outPos.set('x = ' + x.toFixed(2) + ', y = ' + y.toFixed(2));
+        outSkew.set('(' + sp.sx.toFixed(2) + ', ' + sp.sy.toFixed(2) + '), i = ' + sp.i + ', j = ' + sp.j);
+        outTri.set(sp.corners.map(function (c) { return '(' + c.i + ', ' + c.j + ')'; }).join(', '));
+        outParts.set(sp.corners.map(function (c) { return (SIMPLEX_SCALE * c.part).toFixed(3); }).join(', '));
+        outN.set(sp.n.toFixed(3) + ' / ' + pn.toFixed(3));
+        outCount.set('Perlin 4, simplex 3 (' + sp.reached + ' within reach)');
+      }
+    };
+  }
+
+  // ---- input, shared by both canvases ----
+  var handles = {};
+  var dragging = false;
+  function placeProbe(p, s) {
+    probe.x = DemoKit.clamp(p.x, 0, s.width - 1) / scaleSlider.value;
+    probe.y = DemoKit.clamp(p.y, 0, s.height - 1) / scaleSlider.value;
+  }
+  function other(kind) { return kind === 'perlin' ? handles.simplex : handles.perlin; }
+
+  function make(kind, id, label, animate) {
+    handles[kind] = DemoKit.canvas(id, {
+      height: 320,
+      animate: animate,
+      drag: true,
+      keys: true,
+      label: label,
+      update: animate ? function (dt) {
+        var on = autoToggle.value;
+        if (on) {
+          scroll = (scroll + 0.5 * dt) % SCROLL_MAX;
+          scrollSlider.set(Math.round(scroll * 100) / 100);
+        }
+        if (on || moving) {
+          moving = on;
+          handles.perlin.redraw();
+        }
+      } : undefined,
+      draw: makeDraw(kind),
+      onDown: function (p, s) { dragging = true; placeProbe(p, s); other(kind).redraw(); },
+      onMove: function (p, s) {
+        if (dragging && p.down) { placeProbe(p, s); other(kind).redraw(); }
+      },
+      onUp: function () { dragging = false; },
+      onKey: function (key, isDown, s) {
+        if (!isDown) return;
+        var sc = scaleSlider.value, st = 6 / sc;
+        var maxX = (s.width - 1) / sc, maxY = (s.height - 1) / sc;
+        probe.x = Math.min(probe.x, maxX);
+        probe.y = Math.min(probe.y, maxY);
+        if (key === 'arrowleft') probe.x = Math.max(0, probe.x - st);
+        else if (key === 'arrowright') probe.x = Math.min(maxX, probe.x + st);
+        else if (key === 'arrowup') probe.y = Math.max(0, probe.y - st);
+        else if (key === 'arrowdown') probe.y = Math.min(maxY, probe.y + st);
+        else return;
+        other(kind).redraw();
+      }
+    });
+  }
+
+  make('perlin', '#perlinside', 'A Perlin noise map on a square grid with a draggable probe and the gradients of its cell corners', false);
+  make('simplex', '#simplexside', 'A simplex noise map on a triangle grid with a draggable probe, its triangle, the three corner gradients and their circles of reach', true);
+
+  function redraw() {
+    scroll = scrollSlider.value;
+    if (!autoToggle.value) moving = false;
+    handles.perlin.redraw();
+    handles.simplex.redraw();
+  }
+})();
+</script>
+</body>
+</html>

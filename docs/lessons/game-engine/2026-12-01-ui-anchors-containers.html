@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UI anchors and containers: keeping a HUD in place on any screen · Game Dev Daily</title>
+<meta name="description" content="How anchors, offsets and containers decide where each UI element lands when the screen changes size, in Godot Control nodes and Unity RectTransforms.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-01">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>UI anchors and containers: keeping a HUD in place on any screen</h1>
+  <p class="lede">How anchors, offsets and containers decide where each UI element lands when the screen changes size, in Godot Control nodes and Unity RectTransforms.</p>
+</header>
+
+<section data-section="hook">
+  <p>You lay out a HUD at 1280 by 720 and it looks right. Then someone plays in a wider window, and the minimap floats in the middle of the screen instead of hugging the right edge. On a smaller window the minimap is cut off by the edge of the screen.</p>
+  <p>Nothing is broken. Each element is doing exactly what you told it to do, which was "stay this many pixels from the top-left corner".</p>
+</section>
+
+<section data-section="concept">
+  <h2>Each edge hangs from a point in its parent</h2>
+  <p>Every UI element is a <dfn>rect</dfn>: a rectangle with four edges. It lives inside a parent rect, which for top-level HUD elements is the screen. The question layout answers is: when the parent changes size, where do my four edges go?</p>
+  <p>Both engines answer it with two numbers per edge:</p>
+  <ul>
+    <li>An <dfn>anchor</dfn> is a fraction of the parent's size, from 0 to 1. A left anchor of 0 means "the parent's left edge", 1 means "the parent's right edge", 0.5 means "the parent's middle".</li>
+    <li>An <dfn>offset</dfn> is a distance in pixels from that anchor point to the element's edge. It does not change when the parent resizes.</li>
+  </ul>
+  <p>So the left edge is always <code>anchor_left × parent width + offset_left</code>, and the same for the other three edges. When the parent grows, only the first part moves.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 270" role="img" aria-label="A screen with three elements. A health bar is anchored to the top-left corner. A minimap is anchored to the top-right corner, so it moves with the right edge. A hotbar has its left anchor at the left edge and its right anchor at the right edge, with a 70 pixel offset on each side, so it stretches as the screen widens. On the right, the four formulas: each edge equals its anchor times the parent size plus its offset.">
+      <rect class="d-box" x="20" y="28" width="360" height="200" rx="4"/>
+      <text class="d-muted" x="200" y="20" text-anchor="middle">screen (the parent rect)</text>
+
+      <rect class="d-fill" x="34" y="42" width="100" height="18" rx="2"/>
+      <text class="d-muted" x="84" y="55" text-anchor="middle">Health</text>
+      <circle class="d-accent-fill" cx="20" cy="28" r="5"/>
+      <path class="d-dash" d="M24 32 L34 42"/>
+
+      <rect class="d-fill" x="284" y="42" width="80" height="64" rx="2"/>
+      <text class="d-muted" x="324" y="79" text-anchor="middle">Minimap</text>
+      <circle class="d-accent-fill" cx="380" cy="28" r="5"/>
+      <path class="d-dash" d="M376 32 L364 42"/>
+
+      <rect class="d-accent-soft" x="90" y="186" width="220" height="24" rx="2"/>
+      <text class="d-text" x="200" y="203" text-anchor="middle">Hotbar (stretched)</text>
+      <circle class="d-accent-fill" cx="20" cy="228" r="5"/>
+      <circle class="d-accent-fill" cx="380" cy="228" r="5"/>
+      <path class="d-accent" d="M26 198 H88"/>
+      <path class="d-accent" d="M312 198 H374"/>
+      <text class="d-label" x="56" y="252" text-anchor="middle">offset_left 70</text>
+      <text class="d-label" x="344" y="252" text-anchor="middle">offset_right -70</text>
+
+      <text class="d-text" x="410" y="44">For each edge:</text>
+      <text class="d-mono" x="410" y="70">left   = aL × W + oL</text>
+      <text class="d-mono" x="410" y="90">right  = aR × W + oR</text>
+      <text class="d-mono" x="410" y="110">top    = aT × H + oT</text>
+      <text class="d-mono" x="410" y="130">bottom = aB × H + oB</text>
+      <text class="d-muted" x="410" y="160">a: anchor, 0 to 1 of the parent</text>
+      <text class="d-muted" x="410" y="178">o: offset in pixels, never scales</text>
+      <text class="d-muted" x="410" y="196">W, H: the parent's size</text>
+      <circle class="d-accent-fill" cx="416" cy="219" r="5"/>
+      <text class="d-muted" x="428" y="223">anchor point</text>
+    </svg>
+    <figcaption>The minimap's left and right anchors are both 1, so it is pinned to the right edge and keeps its width. The hotbar's anchors are 0 and 1, so its width grows with the screen.</figcaption>
+  </figure>
+
+  <p>That gives two kinds of element:</p>
+  <ul>
+    <li><strong>Pinned:</strong> left and right anchors are equal (both 1 for the minimap). The element keeps its width and follows that point.</li>
+    <li><strong>Stretched:</strong> left anchor smaller than right (0 and 1 for the hotbar). The element keeps a fixed margin from each side and its width changes.</li>
+  </ul>
+  <p>The anchor <dfn>presets</dfn> in both editors (Top Left, Top Right, Center, Bottom Wide, Full Rect and so on) are just common sets of these four fractions.</p>
+
+  <h3>The same numbers in each engine</h3>
+  <p><strong>Godot 4</strong> stores them on every <code>Control</code> as <code>anchor_left</code>, <code>anchor_top</code>, <code>anchor_right</code>, <code>anchor_bottom</code> and <code>offset_left</code> to <code>offset_bottom</code>. The y axis points down, so a top anchor of 0 is the top of the screen. (Godot 3 called the offsets <code>margin_*</code>.)</p>
+  <p><strong>Unity</strong> (uGUI, the GameObject-based UI) stores them on a <code>RectTransform</code> as two points: <code>anchorMin</code> is the left and bottom anchors, <code>anchorMax</code> the right and top. The offsets are <code>offsetMin</code> (left, bottom) and <code>offsetMax</code> (right, top). The y axis points <em>up</em>, so "16 pixels below the top" is a top offset of -16. The Inspector shows Pos X, Width and so on for pinned anchors, and Left, Right and so on for stretched ones: the same data either way.</p>
+
+  <h3>Containers: let the parent do the placing</h3>
+  <p>Anchors suit a few independent elements, not a menu with a changing number of buttons.</p>
+  <p>A <dfn>container</dfn> is a parent that places its children itself. A vertical box stacks them top to bottom with a fixed gap; a horizontal box puts them in a row. The child no longer decides its own rect. It only states what it needs, such as a minimum size and whether it wants to expand into spare space, and the container hands out the rects.</p>
+  <ul>
+    <li><strong>Godot:</strong> <code>VBoxContainer</code>, <code>HBoxContainer</code>, <code>GridContainer</code>, <code>MarginContainer</code>, <code>CenterContainer</code> and others. Children ask with <code>custom_minimum_size</code> and <code>size_flags_horizontal</code> or <code>size_flags_vertical</code>, where <code>SIZE_EXPAND_FILL</code> means "give me a share of the spare space". The class reference says plainly that you should not set the offsets of a container's direct child yourself.</li>
+    <li><strong>Unity:</strong> <code>VerticalLayoutGroup</code>, <code>HorizontalLayoutGroup</code> and <code>GridLayoutGroup</code> are components on the parent. Children ask with a <code>LayoutElement</code> (<code>minWidth</code>, <code>preferredWidth</code>, <code>flexibleWidth</code>). The group's <code>childControlWidth</code> and <code>childForceExpandWidth</code> decide whether it sizes the children and spreads them out.</li>
+  </ul>
+  <p>Containers are themselves anchored like any other element. The usual pattern is one anchored container per screen region, with everything inside it laid out by containers.</p>
+
+  <h3>Who owns what, and in what order</h3>
+  <p>The parent owns the space and the child owns its anchors and offsets, until the parent is a container: then the container owns the child's rect outright. When the screen changes size, the work happens top-down: the screen's rect changes, each anchored child's rect is recomputed from it, and every container whose size changed marks itself as needing a re-layout. That re-layout is not done straight away.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 170" role="img" aria-label="Timeline of one frame after a resize. Screen size changes, then anchored rects are recomputed parent first, then containers mark themselves for sorting, then the sort runs later in the frame, then the frame is drawn. Code that reads a container child's size between marking and sorting gets the old value.">
+      <rect class="d-box" x="4" y="20" width="112" height="64" rx="6"/>
+      <text class="d-text" x="60" y="47" text-anchor="middle">Screen size</text>
+      <text class="d-text" x="60" y="65" text-anchor="middle">changes</text>
+      <path class="d-stroke" d="M116 52 H130"/><path class="d-stroke" d="M126 48 L132 52 L126 56"/>
+      <rect class="d-box" x="132" y="20" width="112" height="64" rx="6"/>
+      <text class="d-text" x="188" y="40" text-anchor="middle">Anchored</text>
+      <text class="d-text" x="188" y="57" text-anchor="middle">rects updated,</text>
+      <text class="d-text" x="188" y="74" text-anchor="middle">parent first</text>
+      <path class="d-stroke" d="M244 52 H258"/><path class="d-stroke" d="M254 48 L260 52 L254 56"/>
+      <rect class="d-box" x="260" y="20" width="112" height="64" rx="6"/>
+      <text class="d-text" x="316" y="40" text-anchor="middle">Containers</text>
+      <text class="d-text" x="316" y="57" text-anchor="middle">mark themselves</text>
+      <text class="d-text" x="316" y="74" text-anchor="middle">for re-layout</text>
+      <path class="d-stroke" d="M372 52 H386"/><path class="d-stroke" d="M382 48 L388 52 L382 56"/>
+      <rect class="d-accent-soft" x="388" y="20" width="112" height="64" rx="6"/>
+      <text class="d-text" x="444" y="47" text-anchor="middle">Re-layout runs</text>
+      <text class="d-text" x="444" y="65" text-anchor="middle">later in frame</text>
+      <path class="d-stroke" d="M500 52 H514"/><path class="d-stroke" d="M510 48 L516 52 L510 56"/>
+      <rect class="d-box" x="516" y="20" width="112" height="64" rx="6"/>
+      <text class="d-text" x="572" y="47" text-anchor="middle">Frame is</text>
+      <text class="d-text" x="572" y="65" text-anchor="middle">drawn</text>
+      <path class="d-bad" d="M380 92 V112"/>
+      <text class="d-muted" x="380" y="130" text-anchor="middle">a child's size read here is still the old one</text>
+      <text class="d-muted" x="444" y="156" text-anchor="middle">Godot: a deferred call. Unity: just before canvases render.</text>
+    </svg>
+    <figcaption>Containers batch their work: many changes in one frame cause one re-layout, at the cost of stale sizes until it runs.</figcaption>
+  </figure>
+
+  <p>In Unity the rebuild happens after your <code>LateUpdate</code>. Batching means adding ten buttons costs one layout pass, not ten.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Anchor each region of the screen to the edge or corner it belongs to. Inside a region, use containers, and never set a container child's position yourself.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Every element starts anchored Top Left, as if placed by dragging at one resolution. Drag the screen's corner handle (or use the arrow keys or sliders) and watch the minimap and hotbar drift or fall off the screen.</p>
+  <p>Click an element and choose a better anchor preset; it stays put at the 640 by 360 design size and only behaves differently once you resize. Press Fix all, then make the screen narrow: the hotbar container will not shrink below what its five slots need, so it grows outwards. Tick Hotbar slots expand and widen the screen to see the container share out the spare width.</p>
+
+  <figure class="demo wide" data-demo="anchors">
+    <canvas id="anchors"></canvas>
+    <figcaption>Orange dots are the selected element's anchor points, and dashed lines are its offsets. The dashed outline is the 640 by 360 design size. Keys: arrows resize, 1 to 4 select an element. The model leaves out pivots, grow direction settings, scale and rotation, text measurement and nested containers.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua builds the HUD from the demo after Fix all: the same anchors, offsets, 8 pixel gap, 26 pixel buttons and 32 pixel slots. <code>place</code> is the anchor formula plus a container's minimum size, and <code>layoutBox</code> is the container. Run it and resize the window.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- UI anchors and box containers by hand. Run it, then resize the window.</span>
+local SEPARATION = 8   <span class="c">-- pixels between children in a box</span>
+
+<span class="c">-- anchors and offsets are { left, top, right, bottom }, as in Godot</span>
+local hud = {
+  { name = "Health", anchors = { 0, 0, 0, 0 }, offsets = { 16, 16, 216, 36 } },
+  { name = "Minimap", anchors = { 1, 0, 1, 0 }, offsets = { -136, 16, -16, 136 } },
+  { name = "Menu", anchors = { 0.5, 0.5, 0.5, 0.5 }, offsets = { -80, -55, 80, 55 },
+    box = "vertical", items = { "Resume", "Options", "Quit" }, itemSize = 26 },
+  { name = "Hotbar", anchors = { 0, 1, 1, 1 }, offsets = { 200, -56, -200, -16 },
+    box = "horizontal", items = { "1", "2", "3", "4", "5" }, itemSize = 32,
+    expand = false },   <span class="c">-- true: the slots share all the width</span>
+}
+
+<span class="c">-- Where an element ends up inside a parent of size pw by ph.</span>
+local function place(el, pw, ph)
+  local a, o = el.anchors, el.offsets
+<span class="k">  local x1, y1 = a[1] * pw + o[1], a[2] * ph + o[2]
+  local x2, y2 = a[3] * pw + o[3], a[4] * ph + o[4]</span>
+  local minW, minH = 0, 0
+  if el.box then   <span class="c">-- a box is never smaller than its children need</span>
+    local need = #el.items * el.itemSize + (#el.items - 1) * SEPARATION
+    if el.box == "vertical" then minH = need else minW = need end
+  end
+  local w, h = math.max(x2 - x1, minW), math.max(y2 - y1, minH)
+  return (x1 + x2 - w) / 2, (y1 + y2 - h) / 2, w, h   <span class="c">-- too small: grow both ways</span>
+end
+
+<span class="c">-- The box, not the child, decides where each child goes.</span>
+local function layoutBox(el, x, y, w, h)
+  local n = #el.items
+  local length = (el.box == "vertical") and h or w
+  local size = el.itemSize
+  if el.expand then size = (length - (n - 1) * SEPARATION) / n end
+  local pos = (length - (n * size + (n - 1) * SEPARATION)) / 2   <span class="c">-- centred</span>
+  local rects = {}
+  for i = 1, n do
+    if el.box == "vertical" then
+      rects[i] = { x, y + pos, w, size }
+    else
+      rects[i] = { x + pos, y, size, h }
+    end
+    pos = pos + size + SEPARATION
+  end
+  return rects
+end
+
+function love.load()
+  love.window.setMode(640, 360, { resizable = true })
+end
+
+function love.draw()
+  local pw, ph = love.graphics.getDimensions()   <span class="c">-- the parent is the window</span>
+  for _, el in ipairs(hud) do
+    local x, y, w, h = place(el, pw, ph)
+    love.graphics.rectangle("line", x, y, w, h)
+    if el.box then
+      for i, r in ipairs(layoutBox(el, x, y, w, h)) do
+        love.graphics.rectangle("line", r[1], r[2], r[3], r[4])
+        love.graphics.print(el.items[i], r[1] + 4, r[2] + 4)
+      end
+    else
+      love.graphics.print(el.name, x + 4, y + 2)
+    end
+  end
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. Make a new scene with a Control as its root, attach this script,</span>
+<span class="c"># run it and resize the window.</span>
+extends Control
+
+func _ready() -&gt; void:
+    set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)   <span class="c"># fill the window</span>
+
+    var health := ProgressBar.new()
+    health.value = 70
+    place(health, Control.PRESET_TOP_LEFT, 16, 16, 216, 36)
+
+    var minimap := ColorRect.new()
+    minimap.color = Color(0.2, 0.3, 0.25)
+<span class="k">    place(minimap, Control.PRESET_TOP_RIGHT, -136, 16, -16, 136)</span>
+
+    var menu := VBoxContainer.new()
+    menu.alignment = BoxContainer.ALIGNMENT_CENTER
+    menu.add_theme_constant_override("separation", 8)
+    for label in ["Resume", "Options", "Quit"]:
+        var button := Button.new()
+        button.text = label
+        button.custom_minimum_size = Vector2(0, 26)
+        menu.add_child(button)   <span class="c"># the box sets its position and size</span>
+    place(menu, Control.PRESET_CENTER, -80, -55, 80, 55)
+
+    var hotbar := HBoxContainer.new()
+    hotbar.alignment = BoxContainer.ALIGNMENT_CENTER
+    hotbar.add_theme_constant_override("separation", 8)
+    for _i in 5:
+        var slot := ColorRect.new()
+        slot.custom_minimum_size = Vector2(32, 0)
+        <span class="c"># slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL  # share the width</span>
+        hotbar.add_child(slot)
+<span class="k">    place(hotbar, Control.PRESET_BOTTOM_WIDE, 200, -56, -200, -16)</span>
+
+<span class="c"># Anchors first, then offsets: setting anchors recalculates the offsets.</span>
+func place(c: Control, preset: Control.LayoutPreset,
+        left: float, top: float, right: float, bottom: float) -&gt; void:
+    add_child(c)
+    c.set_anchors_preset(preset)
+    c.offset_left = left
+    c.offset_top = top
+    c.offset_right = right
+    c.offset_bottom = bottom</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 / 2022 LTS, uGUI. Add a Canvas (GameObject &gt; UI &gt; Canvas), put this</span>
+<span class="c">// script on it, press Play and change the Game view size.</span>
+<span class="c">// Unity's y axis points up: anchor y = 1 is the top, so "below the top" is negative.</span>
+using UnityEngine;
+using UnityEngine.UI;
+
+public class HudBuilder : MonoBehaviour
+{
+    void Start()
+    {
+        Box("Health", new Vector2(0, 1), new Vector2(0, 1), new Vector2(16, -36), new Vector2(216, -16));
+<span class="k">        Box("Minimap", new Vector2(1, 1), new Vector2(1, 1), new Vector2(-136, -136), new Vector2(-16, -16));</span>
+
+        RectTransform menu = Box("Menu", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                                 new Vector2(-80, -55), new Vector2(80, 55));
+        var column = menu.gameObject.AddComponent&lt;VerticalLayoutGroup&gt;();
+        column.spacing = 8;
+        column.childAlignment = TextAnchor.MiddleCenter;
+        column.childControlWidth = true;
+        column.childControlHeight = true;
+        column.childForceExpandWidth = true;
+        column.childForceExpandHeight = false;
+        for (int i = 0; i &lt; 3; i++)   <span class="c">// plain Images stand in for buttons</span>
+            Box("Button", Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, menu)
+                .gameObject.AddComponent&lt;LayoutElement&gt;().minHeight = 26;
+
+<span class="k">        RectTransform hotbar = Box("Hotbar", new Vector2(0, 0), new Vector2(1, 0),
+                                   new Vector2(200, 16), new Vector2(-200, 56));</span>
+        var row = hotbar.gameObject.AddComponent&lt;HorizontalLayoutGroup&gt;();
+        row.spacing = 8;
+        row.childAlignment = TextAnchor.MiddleCenter;
+        row.childControlWidth = true;
+        row.childControlHeight = true;
+        row.childForceExpandWidth = false;   <span class="c">// true: the slots share the width</span>
+        row.childForceExpandHeight = true;
+        for (int i = 0; i &lt; 5; i++)
+            Box("Slot", Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero, hotbar)
+                .gameObject.AddComponent&lt;LayoutElement&gt;().minWidth = 32;
+    }
+
+    RectTransform Box(string name, Vector2 anchorMin, Vector2 anchorMax,
+                      Vector2 offsetMin, Vector2 offsetMax, Transform parent = null)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        var rt = (RectTransform)go.transform;
+        rt.SetParent(parent != null ? parent : transform, false);
+        rt.anchorMin = anchorMin;   <span class="c">// (left, bottom)</span>
+        rt.anchorMax = anchorMax;   <span class="c">// (right, top)</span>
+        rt.offsetMin = offsetMin;
+        rt.offsetMax = offsetMax;
+        return rt;
+    }
+}</code></pre>
+  </div>
+  <p>Compare the minimap line across the tabs: Godot's top offsets 16 and 136 become Unity's -16 and -136 because the y axis is flipped, and Unity lists bottom-left before top-right.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Changing anchors in code seems to do nothing.</strong> In Godot, setting an anchor (the <code>anchor_*</code> properties or <code>set_anchors_preset</code> with its default arguments) recalculates the offsets so the element stays where it is right now. It only behaves differently on the next resize. Set the offsets after the anchors, or use <code>set_anchors_and_offsets_preset</code>. In Unity's Anchor Presets box, hold Alt to move the element to the preset position as well.</li>
+    <li><strong>Moving a container's child by hand.</strong> It snaps back at the next layout pass. Change what the child asks for instead.</li>
+    <li><strong>Reading a size straight after adding children.</strong> The container has not laid them out yet. In Godot, wait a frame with <code>await get_tree().process_frame</code>. In Unity, call <code>LayoutRebuilder.ForceRebuildLayoutImmediate(rectTransform)</code> when you really need the size now; it costs a full layout pass.</li>
+    <li><strong>Treating Unity's <code>sizeDelta</code> as the size.</strong> It is the size minus the distance between the anchors, so it only equals the size when the anchors are pinned. For a stretched element use <code>rect.width</code> and <code>rect.height</code>.</li>
+    <li><strong>Stretching past zero.</strong> A stretched element with large margins gets a negative width on a small screen. Godot grows a control back to its minimum size, in the direction set by <code>grow_horizontal</code> and <code>grow_vertical</code>. Set a minimum size on anything you stretch, and test the smallest window you support.</li>
+    <li><strong>Expecting anchors to scale things.</strong> Anchors move and stretch rects; they never make text or icons bigger. On a 4K screen your 20 pixel health bar is still 20 pixels tall. Scaling is the next lesson.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>The Godot editor is itself built from Godot's <code>Control</code> nodes and containers, so every panel and dock you resize there is this system at work. Unity's newer UI Toolkit takes a different route from uGUI: elements are laid out by a flexbox model, the same idea as CSS flexbox on the web, where almost everything is a container and explicit anchors are rare.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Open the main HUD scene in your project. For each top-level element, write down which edge or corner of the screen it belongs to, and check that its anchor preset matches. Then run the game and resize the window to the narrowest and widest shapes you can, for example 4:3 and 21:9.</p>
+  <p>You are done when nothing drifts away from its corner, nothing leaves the screen, and any group of two or more buttons sits inside a container instead of being placed by hand.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Each edge of a UI rect is <code>anchor × parent size + offset</code>. The anchor follows the parent, the offset is fixed pixels.</li>
+    <li>Equal anchors pin an element to a point. Different anchors stretch it between two points.</li>
+    <li>Godot stores this on <code>Control</code> with y down; Unity on <code>RectTransform</code> with y up and min and max pairs.</li>
+    <li>A container owns its children's rects. Children only state their minimum size and whether to expand.</li>
+    <li>Container layout is deferred to later in the frame, so sizes read immediately after a change are stale.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next: resolution scaling, where stretch modes in Godot and the Canvas Scaler in Unity decide how big the whole UI and game image should be on each screen.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine contributors, class reference for <cite><a href="https://github.com/godotengine/godot/blob/master/doc/classes/Control.xml">Control</a></cite>, <cite><a href="https://github.com/godotengine/godot/blob/master/doc/classes/Container.xml">Container</a></cite> and <cite><a href="https://github.com/godotengine/godot/blob/master/doc/classes/BoxContainer.xml">BoxContainer</a></cite>, as XML in the engine repository. The anchor, offset, preset and size flag names used above.</li>
+    <li>Godot Engine contributors, <cite><a href="https://github.com/godotengine/godot/blob/master/scene/gui/control.cpp">control.cpp</a></cite> and <cite><a href="https://github.com/godotengine/godot/blob/master/scene/gui/container.cpp">container.cpp</a></cite>. How setting an anchor recalculates offsets, and how <code>queue_sort</code> defers the layout.</li>
+    <li>Unity Technologies, <cite><a href="https://github.com/Unity-Technologies/uGUI/tree/2018.4">uGUI source, 2018.4 branch</a></cite>: <code>LayoutGroup.cs</code>, <code>HorizontalOrVerticalLayoutGroup.cs</code>, <code>LayoutRebuilder.cs</code> and <code>CanvasUpdateRegistry.cs</code>. An older version of the package, but the layout API and the rebuild-before-render order shown here are the same idea in current versions.</li>
+    <li>Unity Technologies, <cite>Unity Manual: Basic Layout</cite> and <cite>Auto Layout</cite>, in the Unity UI package documentation. Not checked in this session.</li>
+    <li>Godot Engine documentation, <cite>Size and anchors</cite> and <cite>Using Containers</cite>, in the UI section of the manual. Not checked in this session.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var DW = 640, DH = 360;                 // design size
+  var MIN_W = 240, MAX_W = 800, MIN_H = 160, MAX_H = 450;
+  var SEPARATION = 8;
+  var screen = { w: 640, h: 360 };
+  var selected = 'minimap';
+  var resizing = false;
+  var handle = null;
+  var G = { ox: 12, oy: 26, k: 0.5 };      // canvas origin and scale of the simulated screen
+
+  var PRESETS = [
+    { value: 'top-left', label: 'Top left', a: [0, 0, 0, 0] },
+    { value: 'top-right', label: 'Top right', a: [1, 0, 1, 0] },
+    { value: 'bottom-left', label: 'Bottom left', a: [0, 1, 0, 1] },
+    { value: 'bottom-right', label: 'Bottom right', a: [1, 1, 1, 1] },
+    { value: 'center-top', label: 'Centre top', a: [0.5, 0, 0.5, 0] },
+    { value: 'center-bottom', label: 'Centre bottom', a: [0.5, 1, 0.5, 1] },
+    { value: 'center', label: 'Centre', a: [0.5, 0.5, 0.5, 0.5] },
+    { value: 'top-wide', label: 'Top wide', a: [0, 0, 1, 0] },
+    { value: 'bottom-wide', label: 'Bottom wide', a: [0, 1, 1, 1] },
+    { value: 'full-rect', label: 'Full rect', a: [0, 0, 1, 1] }
+  ];
+  function presetOf(v) {
+    for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i].value === v) return PRESETS[i];
+    return PRESETS[0];
+  }
+
+  // design: x, y, width, height at 640 x 360
+  var elements = [
+    { id: 'health', name: 'Health bar', design: [16, 16, 200, 20], fix: 'top-left' },
+    { id: 'minimap', name: 'Minimap', design: [504, 16, 120, 120], fix: 'top-right' },
+    { id: 'menu', name: 'Menu', design: [240, 125, 160, 110], fix: 'center',
+      box: 'vertical', items: ['Resume', 'Options', 'Quit'], itemSize: 26 },
+    { id: 'hotbar', name: 'Hotbar', design: [200, 304, 240, 40], fix: 'bottom-wide',
+      box: 'horizontal', items: ['1', '2', '3', '4', '5'], itemSize: 32 }
+  ];
+  function byId(id) {
+    for (var i = 0; i < elements.length; i++) if (elements[i].id === id) return elements[i];
+    return elements[0];
+  }
+
+  // Changing anchors keeps the element where it is at the design size (like both editors).
+  function applyPreset(el, value) {
+    var a = presetOf(value).a, d = el.design;
+    el.preset = value;
+    el.anchors = a.slice();
+    el.offsets = [d[0] - a[0] * DW, d[1] - a[1] * DH, d[0] + d[2] - a[2] * DW, d[1] + d[3] - a[3] * DH];
+  }
+  elements.forEach(function (el) { applyPreset(el, 'top-left'); });
+
+  // ---- The layout model: the same as the Lua ----
+  function place(el, pw, ph) {
+    var a = el.anchors, o = el.offsets;
+    var x1 = a[0] * pw + o[0], y1 = a[1] * ph + o[1];
+    var x2 = a[2] * pw + o[2], y2 = a[3] * ph + o[3];
+    var minW = 0, minH = 0;
+    if (el.box) {
+      var need = el.items.length * el.itemSize + (el.items.length - 1) * SEPARATION;
+      if (el.box === 'vertical') minH = need; else minW = need;
+    }
+    var w = Math.max(x2 - x1, minW), h = Math.max(y2 - y1, minH);
+    return { x: (x1 + x2 - w) / 2, y: (y1 + y2 - h) / 2, w: w, h: h };
+  }
+
+  function layoutBox(el, r) {
+    var n = el.items.length;
+    var length = el.box === 'vertical' ? r.h : r.w;
+    var size = el.itemSize;
+    if (el.box === 'horizontal' && expand.value) size = (length - (n - 1) * SEPARATION) / n;
+    var pos = (length - (n * size + (n - 1) * SEPARATION)) / 2;
+    var rects = [];
+    for (var i = 0; i < n; i++) {
+      if (el.box === 'vertical') rects.push({ x: r.x, y: r.y + pos, w: r.w, h: size });
+      else rects.push({ x: r.x + pos, y: r.y, w: size, h: r.h });
+      pos += size + SEPARATION;
+    }
+    return rects;
+  }
+
+  // ---- Controls ----
+  var ui = DemoKit.controls('[data-demo="anchors"]');
+  var elSel = ui.select({
+    label: 'Element',
+    options: elements.map(function (e) { return { value: e.id, label: e.name }; }),
+    value: selected,
+    onChange: function (v) { select(v); }
+  });
+  var presetSel = ui.select({
+    label: 'Anchor preset',
+    options: PRESETS.map(function (p) { return { value: p.value, label: p.label }; }),
+    value: 'top-left',
+    onChange: function (v) { applyPreset(byId(selected), v); refresh(); }
+  });
+  var wSlider = ui.slider({ label: 'Screen width', min: MIN_W, max: MAX_W, step: 10, value: 640, unit: ' px',
+    onInput: function (v) { screen.w = v; refresh(); } });
+  var hSlider = ui.slider({ label: 'Screen height', min: MIN_H, max: MAX_H, step: 10, value: 360, unit: ' px',
+    onInput: function (v) { screen.h = v; refresh(); } });
+  var showAnchors = ui.toggle({ label: 'Show anchors', value: true, onChange: function () { refresh(); } });
+  var expand = ui.toggle({ label: 'Hotbar slots expand', value: false, onChange: function () { refresh(); } });
+  ui.button({ label: 'Fix all', onClick: function () {
+    elements.forEach(function (el) { applyPreset(el, el.fix); });
+    presetSel.set(byId(selected).preset);
+    refresh();
+  } });
+  ui.button({ label: 'All top left', onClick: function () {
+    elements.forEach(function (el) { applyPreset(el, 'top-left'); });
+    presetSel.set('top-left');
+    refresh();
+  } });
+  var outGodot = ui.readout({ label: 'Godot anchors / offsets (L, T, R, B)' });
+  var outUnity = ui.readout({ label: 'Unity anchorMin, anchorMax / offsetMin, offsetMax' });
+  var outRect = ui.readout({ label: 'Final rect' });
+
+  function select(id) {
+    selected = id;
+    elSel.set(id);
+    presetSel.set(byId(id).preset);
+    refresh();
+  }
+
+  function num(v) {
+    var r = Math.round(v * 100) / 100;
+    if (r === 0) r = 0;   // no "-0"
+    return String(r);
+  }
+  function list(arr) { return arr.map(num).join(', '); }
+
+  function updateOutputs() {
+    var el = byId(selected), a = el.anchors, o = el.offsets;
+    outGodot.set('(' + list(a) + ') / (' + list(o) + ')');
+    outUnity.set('(' + list([a[0], 1 - a[3]]) + '), (' + list([a[2], 1 - a[1]]) + ') / (' +
+      list([o[0], -o[3]]) + '), (' + list([o[2], -o[1]]) + ')');
+    var r = place(el, screen.w, screen.h);
+    var off = r.x + r.w <= 0 || r.y + r.h <= 0 || r.x >= screen.w || r.y >= screen.h;
+    outRect.set('x ' + num(r.x) + ', y ' + num(r.y) + ', ' + num(r.w) + ' × ' + num(r.h) +
+      ' on ' + screen.w + ' × ' + screen.h + (off ? ' (off screen)' : ''));
+  }
+
+  function refresh() {
+    updateOutputs();
+    if (handle) handle.redraw();
+  }
+
+  // ---- Geometry of the simulated screen on the canvas ----
+  function geom(s) {
+    G.ox = 12;
+    G.oy = 26;
+    G.k = Math.max(0.1, Math.min((s.width - 24) / MAX_W, (s.height - G.oy - 10) / MAX_H));
+  }
+  function toCanvas(r) {
+    return { x: G.ox + r.x * G.k, y: G.oy + r.y * G.k, w: r.w * G.k, h: r.h * G.k };
+  }
+  function cornerPos() {
+    return { x: G.ox + screen.w * G.k, y: G.oy + screen.h * G.k };
+  }
+
+  // ---- Drawing ----
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  function label(ctx, text, r, color) {
+    if (r.w < ctx.measureText(text).width + 4 || r.h < 13) return;
+    ctx.fillStyle = color;
+    ctx.fillText(text, r.x + r.w / 2, r.y + r.h / 2);
+  }
+
+  function drawElement(ctx, c, el, ghost) {
+    var r = place(el, screen.w, screen.h);
+    var p = toCanvas(r);
+    ctx.lineWidth = 1;
+    if (ghost) {
+      ctx.strokeStyle = c.ink3;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeRect(p.x + 0.5, p.y + 0.5, Math.max(p.w - 1, 0), Math.max(p.h - 1, 0));
+      ctx.setLineDash([]);
+      return;
+    }
+    if (el.box) {
+      ctx.strokeStyle = c.ink3;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(p.x + 0.5, p.y + 0.5, Math.max(p.w - 1, 0), Math.max(p.h - 1, 0));
+      ctx.setLineDash([]);
+      var kids = layoutBox(el, r);
+      for (var i = 0; i < kids.length; i++) {
+        var q = toCanvas(kids[i]);
+        ctx.fillStyle = c.surface2;
+        ctx.fillRect(q.x, q.y, q.w, q.h);
+        ctx.strokeStyle = c.ink2;
+        ctx.strokeRect(q.x + 0.5, q.y + 0.5, Math.max(q.w - 1, 0), Math.max(q.h - 1, 0));
+        label(ctx, el.items[i], q, c.ink);
+      }
+    } else if (el.id === 'health') {
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = c.good;
+      ctx.fillRect(p.x, p.y, p.w * 0.7, p.h);
+      ctx.strokeStyle = c.ink2;
+      ctx.strokeRect(p.x + 0.5, p.y + 0.5, Math.max(p.w - 1, 0), Math.max(p.h - 1, 0));
+    } else {
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.strokeStyle = c.ink2;
+      ctx.strokeRect(p.x + 0.5, p.y + 0.5, Math.max(p.w - 1, 0), Math.max(p.h - 1, 0));
+      ctx.fillStyle = c.topic;
+      ctx.beginPath();
+      ctx.arc(p.x + p.w * 0.55, p.y + p.h * 0.6, Math.max(2, 4 * G.k * 2), 0, Math.PI * 2);
+      ctx.fill();
+      label(ctx, 'Minimap', { x: p.x, y: p.y, w: p.w, h: Math.min(p.h, 24) }, c.ink2);
+    }
+  }
+
+  function drawAnchors(ctx, c, el) {
+    var a = el.anchors;
+    var r = toCanvas(place(el, screen.w, screen.h));
+    var ax1 = G.ox + a[0] * screen.w * G.k, ay1 = G.oy + a[1] * screen.h * G.k;
+    var ax2 = G.ox + a[2] * screen.w * G.k, ay2 = G.oy + a[3] * screen.h * G.k;
+    ctx.strokeStyle = c.warn;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(ax1, ay1); ctx.lineTo(r.x, r.y);
+    ctx.moveTo(ax2, ay2); ctx.lineTo(r.x + r.w, r.y + r.h);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (ax1 !== ax2 || ay1 !== ay2) {
+      ctx.lineWidth = 1;
+      ctx.strokeRect(ax1, ay1, ax2 - ax1, ay2 - ay1);
+    }
+    ctx.fillStyle = c.warn;
+    var pts = [[ax1, ay1], [ax2, ay1], [ax1, ay2], [ax2, ay2]];
+    for (var i = 0; i < pts.length; i++) {
+      ctx.beginPath();
+      ctx.arc(pts[i][0], pts[i][1], 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function draw(ctx, s) {
+    geom(s);
+    var c = s.colors;
+    ctx.font = FONT;
+    ctx.textBaseline = 'alphabetic';
+
+    // Header.
+    ctx.textAlign = 'left';
+    ctx.fillStyle = c.ink;
+    ctx.fillText('Screen ' + screen.w + ' × ' + screen.h, G.ox, 16);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = c.ink2;
+    ctx.fillText('Drag the corner handle', G.ox + MAX_W * G.k, 16);
+
+    // Largest possible screen, faint.
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(G.ox + 0.5, G.oy + 0.5, MAX_W * G.k, MAX_H * G.k);
+
+    // Parts of elements that are off screen, as dashed ghosts.
+    elements.forEach(function (el) { drawElement(ctx, c, el, true); });
+
+    // The screen.
+    var sw = screen.w * G.k, sh = screen.h * G.k;
+    ctx.fillStyle = c.surface;
+    ctx.fillRect(G.ox, G.oy, sw, sh);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(G.ox, G.oy, sw, sh);
+    ctx.clip();
+    // Design size outline.
+    ctx.strokeStyle = c.ink3;
+    ctx.setLineDash([2, 4]);
+    ctx.strokeRect(G.ox + 0.5, G.oy + 0.5, DW * G.k, DH * G.k);
+    ctx.setLineDash([]);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    elements.forEach(function (el) { drawElement(ctx, c, el, false); });
+    ctx.restore();
+
+    ctx.strokeStyle = c.ink2;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(G.ox, G.oy, sw, sh);
+
+    // Selection and anchors.
+    var sel = byId(selected);
+    var sr = toCanvas(place(sel, screen.w, screen.h));
+    ctx.strokeStyle = c.topic;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(sr.x - 2, sr.y - 2, sr.w + 4, sr.h + 4);
+    if (showAnchors.value) drawAnchors(ctx, c, sel);
+
+    // Resize handle.
+    var cp = cornerPos();
+    ctx.fillStyle = c.topic;
+    ctx.fillRect(cp.x - 8, cp.y - 8, 16, 16);
+    ctx.strokeStyle = c.surface;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cp.x - 4, cp.y + 4); ctx.lineTo(cp.x + 4, cp.y - 4);
+    ctx.moveTo(cp.x, cp.y + 4); ctx.lineTo(cp.x + 4, cp.y);
+    ctx.stroke();
+    if (resizing) {
+      ctx.strokeStyle = c.topic;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cp.x - 11, cp.y - 11, 22, 22);
+    }
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  function setScreen(w, h) {
+    screen.w = Math.round(DemoKit.clamp(w, MIN_W, MAX_W));
+    screen.h = Math.round(DemoKit.clamp(h, MIN_H, MAX_H));
+    wSlider.set(screen.w);
+    hSlider.set(screen.h);
+    refresh();
+  }
+
+  function hitElement(p) {
+    for (var i = elements.length - 1; i >= 0; i--) {
+      var r = toCanvas(place(elements[i], screen.w, screen.h));
+      if (p.x >= r.x - 3 && p.x <= r.x + r.w + 3 && p.y >= r.y - 3 && p.y <= r.y + r.h + 3) return elements[i];
+    }
+    return null;
+  }
+
+  handle = DemoKit.canvas('#anchors', {
+    aspect: 1.6,
+    minHeight: 200,
+    maxHeight: 540,
+    animate: false,
+    drag: true,
+    keys: true,
+    label: 'A simulated game screen with a health bar, minimap, menu and hotbar. Drag the corner handle to resize the screen and click an element to select it and see its anchors.',
+    onResize: function (s) { geom(s); },
+    onDown: function (p) {
+      var cp = cornerPos();
+      if (Math.abs(p.x - cp.x) <= 22 && Math.abs(p.y - cp.y) <= 22) {
+        resizing = true;
+        refresh();
+        return;
+      }
+      var el = hitElement(p);
+      if (el) select(el.id);
+    },
+    onMove: function (p) {
+      if (!resizing || !p.down) return;
+      setScreen((p.x - G.ox) / G.k, (p.y - G.oy) / G.k);
+    },
+    onUp: function () {
+      if (resizing) { resizing = false; refresh(); }
+    },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'arrowleft') setScreen(screen.w - 20, screen.h);
+      else if (key === 'arrowright') setScreen(screen.w + 20, screen.h);
+      else if (key === 'arrowup') setScreen(screen.w, screen.h - 20);
+      else if (key === 'arrowdown') setScreen(screen.w, screen.h + 20);
+      else if (key >= '1' && key <= '4' && key.length === 1) select(elements[Number(key) - 1].id);
+    },
+    draw: draw
+  });
+  refresh();
+})();
+</script>
+</body>
+</html>
