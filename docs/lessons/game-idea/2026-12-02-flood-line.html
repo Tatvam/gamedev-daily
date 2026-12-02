@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flood Line: a tower defence game where the enemy is water · Game Dev Daily</title>
+<meta name="description" content="A tower defence game where the enemy is a rising river: stack sandbags that cost more the taller they get, and place one pump to save a town.">
+<meta name="gdd:topic" content="game-idea">
+<meta name="gdd:date" content="2026-12-02">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="10">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-idea">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Flood Line: a tower defence game where the enemy is water</h1>
+  <p class="lede">A tower defence game where the enemy is a rising river: stack sandbags that cost more the taller they get, and place one pump to save a town.</p>
+</header>
+
+<section data-section="hook">
+  <p>The river is coming up the bank, the rain will not stop, and you have twelve sandbags and one pump between it and five houses. Water never charges like an army. It finds the lowest gap in your wall, fills the fields behind it, and spills over the next ridge.</p>
+</section>
+
+<section data-section="concept">
+  <h2>The core loop: read the ground, raise it, watch the water find the gap</h2>
+  <p><dfn>Tower defence</dfn> is a genre where enemies follow a route towards something you protect, and you place defences along it between waves. Flood Line keeps the waves, the budget and the town, but the enemy is water. Water has no route; it flows from high to low, so the path is the shape of the land, and every bag you place changes it.</p>
+  <p>The world is a side view of a valley: river, bank, low fields, a small ridge, and a town on a slope with a dip at its foot. The ground is 32 columns, each with a height in metres and some water. Every small step, neighbouring columns compare their water surfaces and the higher one passes some water across. That is the whole flood model.</p>
+  <p>Every ten seconds you find the next weak spot. Every wave you see whether your wall held. Every session you try to bring five houses through five waves.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="A loop of three steps: read the ground to find the lowest gap, place sandbags or move the pump, then the wave rises and water finds the next gap, which leads back to reading the ground. Beside it, two longer loops: every wave a wave peaks and you earn four bags, and every session you try to save all five houses through five waves.">
+      <defs>
+        <marker id="fl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path class="d-accent-fill" d="M0 0 L10 5 L0 10 Z"/>
+        </marker>
+      </defs>
+      <rect class="d-accent-soft" x="110" y="16" width="190" height="54" rx="8"/>
+      <text class="d-text" x="205" y="39" text-anchor="middle">Read the ground</text>
+      <text class="d-muted" x="205" y="57" text-anchor="middle">where is the low gap?</text>
+
+      <rect class="d-accent-soft" x="236" y="160" width="180" height="54" rx="8"/>
+      <text class="d-text" x="326" y="183" text-anchor="middle">Water moves</text>
+      <text class="d-muted" x="326" y="201" text-anchor="middle">high to low, always</text>
+
+      <rect class="d-accent-soft" x="10" y="160" width="190" height="54" rx="8"/>
+      <text class="d-text" x="105" y="183" text-anchor="middle">Raise or pump</text>
+      <text class="d-muted" x="105" y="201" text-anchor="middle">a bag layer, the pump</text>
+
+      <path class="d-accent" d="M150 72 L112 156" marker-end="url(#fl-arrow)"/>
+      <path class="d-accent" d="M202 187 L232 187" marker-end="url(#fl-arrow)"/>
+      <path class="d-accent" d="M300 156 L262 76" marker-end="url(#fl-arrow)"/>
+      <text class="d-label" x="205" y="122" text-anchor="middle">every 10 seconds</text>
+
+      <path class="d-dash" d="M432 30 V230"/>
+
+      <rect class="d-box" x="450" y="20" width="180" height="84" rx="8"/>
+      <text class="d-label" x="540" y="44" text-anchor="middle">Every wave</text>
+      <text class="d-muted" x="540" y="66" text-anchor="middle">a wave peaks and falls,</text>
+      <text class="d-muted" x="540" y="84" text-anchor="middle">then four more bags</text>
+
+      <rect class="d-box" x="450" y="138" width="180" height="84" rx="8"/>
+      <text class="d-label" x="540" y="162" text-anchor="middle">Every session</text>
+      <text class="d-muted" x="540" y="184" text-anchor="middle">five waves, five houses,</text>
+      <text class="d-muted" x="540" y="202" text-anchor="middle">how many stay dry?</text>
+    </svg>
+    <figcaption>The short loop is a conversation with the water: you change the ground, it answers by finding the next lowest point.</figcaption>
+  </figure>
+
+  <h3>The rules of the game</h3>
+  <ul>
+    <li><strong>Waves.</strong> Five. The river rises for 8 seconds, holds for 4, and falls for 8, peaking at 4.2, 4.9, 5.6, 6.3 and 7.0 metres. Rain falls during each wave, a little harder each time.</li>
+    <li><strong>Sandbags.</strong> You start with 8 and get 4 more after every wave. One layer of bags raises a column by half a metre. Bags are permanent.</li>
+    <li><strong>The support rule.</strong> A column can be at most one layer taller than the lower of its two neighbours. Bags need a base.</li>
+    <li><strong>The pump.</strong> Just one. It lifts half a cubic metre a second out of its column into the river, and can be moved at any time.</li>
+    <li><strong>Houses.</strong> Five, at different heights on the slope. A house is lost when the water around it is over half a metre deep.</li>
+    <li><strong>Goal.</strong> Keep as many houses dry as you can through all five waves.</li>
+  </ul>
+
+  <h3>The support rule is the whole economy</h3>
+  <p>Without the support rule the best move is obvious: stack every bag on the highest point of the bank. With it, a wall two layers tall needs a layer on each side, and a wall three layers tall needs two on each side and one beyond those. A wall of height <em>h</em> costs <em>h</em> times <em>h</em> bags.</p>
+
+  <figure class="diagram compact">
+    <svg viewBox="0 0 360 180" role="img" aria-label="Three sandbag walls side by side. A wall one layer tall costs 1 bag. A wall two layers tall needs a layer on each side and costs 4 bags. A wall three layers tall is a stepped pyramid five columns wide and costs 9 bags.">
+      <rect class="d-accent-soft" x="24" y="118" width="20" height="16" rx="3"/>
+      <text class="d-label" x="34" y="160" text-anchor="middle">1 bag</text>
+
+      <rect class="d-accent-soft" x="80" y="118" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="102" y="118" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="124" y="118" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="102" y="100" width="20" height="16" rx="3"/>
+      <text class="d-label" x="112" y="160" text-anchor="middle">4 bags</text>
+
+      <rect class="d-accent-soft" x="180" y="118" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="202" y="118" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="224" y="118" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="246" y="118" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="268" y="118" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="202" y="100" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="224" y="100" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="246" y="100" width="20" height="16" rx="3"/>
+      <rect class="d-accent-soft" x="224" y="82" width="20" height="16" rx="3"/>
+      <text class="d-label" x="234" y="160" text-anchor="middle">9 bags</text>
+
+      <path class="d-stroke" d="M10 135 H350"/>
+      <text class="d-muted" x="180" y="40" text-anchor="middle">each extra half metre costs more</text>
+      <text class="d-muted" x="180" y="58" text-anchor="middle">than the one before</text>
+    </svg>
+    <figcaption>Height is cheap at first and dear at the top. The last half metre is the hardest to afford.</figcaption>
+  </figure>
+
+  <p>That rule creates the decisions. Building on high ground saves bags, so the player reads the terrain before spending. The budget grows by 4 a wave while each new layer costs 2 more than the last, so the river eventually outgrows any wall you can afford. By the last wave some water gets over, and the question becomes where it goes.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 230" role="img" aria-label="A cross-section of the valley from left to right: the river channel, a high natural bank, low fields that can hold water, a small ridge, a dip at the foot of the town, and five houses on a slope rising to a hill. Water that tops the bank fills the fields first and only reaches the town when the fields are full.">
+      <path class="d-fill" d="M20 200 V176 H110 L130 150 L150 120 H200 L215 112 L230 104 L250 130 H320 L340 96 L358 160 L380 146 L520 120 L545 90 L570 60 L620 40 V200 Z"/>
+      <path class="d-accent-soft" d="M20 176 H110 L130 150 L136 142 H20 Z"/>
+      <path class="d-accent-soft" d="M246 125 L330 125 L320 130 H250 Z"/>
+      <rect class="d-box" x="410" y="124" width="14" height="14"/>
+      <rect class="d-box" x="450" y="117" width="14" height="14"/>
+      <rect class="d-box" x="490" y="110" width="14" height="14"/>
+      <text class="d-label" x="66" y="128" text-anchor="middle">river</text>
+      <text class="d-label" x="222" y="88" text-anchor="middle">bank</text>
+      <text class="d-label" x="288" y="112" text-anchor="middle">fields</text>
+      <text class="d-label" x="340" y="80" text-anchor="middle">ridge</text>
+      <text class="d-label" x="358" y="218" text-anchor="middle">dip</text>
+      <text class="d-label" x="462" y="94" text-anchor="middle">town</text>
+      <text class="d-muted" x="200" y="24" text-anchor="middle">first line: the bank (high, so cheap to raise)</text>
+      <text class="d-muted" x="200" y="44" text-anchor="middle">buffer: the fields hold an overflow</text>
+      <text class="d-muted" x="505" y="24" text-anchor="middle">pump: the dip, or the fields?</text>
+    </svg>
+    <figcaption>Three places to defend, three different jobs. The fields are a free reservoir, until they fill.</figcaption>
+  </figure>
+
+  <h3>What makes it different</h3>
+  <p>The player fantasy is the volunteer on the levee at night, deciding where the water should go. The constraint is that the enemy has no will: every loss is a gap the player left, so defeats feel fair. The hardest part to build is the water. It must be stable and lively, yet slow enough that a buffer such as the fields buys time. Most of my tuning went into one number, the flow rate.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Before wave 1, build a two-layer wall on the highest column of the bank (a layer there and on each neighbour, then one on top: 4 bags) and put the pump in the dip below the town. Then restart without a pump and watch the rain alone reach the lowest house. On wave 5, watch where the water goes once it tops your wall.</p>
+
+  <figure class="demo wide" data-demo="flood">
+    <canvas id="flood"></canvas>
+    <figcaption>Controls: tap a column to place a sandbag layer, or the pump when the tool below is set to Pump, then tap Start wave. Keyboard, after clicking the canvas: <kbd>Left</kbd> and <kbd>Right</kbd> move the cursor, <kbd>Space</kbd> places a bag, <kbd>P</kbd> moves the pump, <kbd>Enter</kbd> starts a wave, <kbd>R</kbd> restarts. The ghost bag is green where a layer is allowed.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The support rule and one fixed step of the water. The river columns are pinned to the river level; the rest gain rain and lose a little to the soil. Then each pair of neighbours moves a fraction of the difference between their surfaces, never more water than the higher side holds.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local N, STEP, FLOW, BAG = 32, 1 / 120, 8, 0.5
+local PUMP, RIVER, SOAK = 0.5, 5, 0.01
+local ground = { 0.5, 0.5, 0.5, 0.5, 0.5, 1.5, 2.5, 3.5, 3.5, 3.5, 3.8, 4.0,
+  3.3, 3.2, 3.1, 3.0, 3.0, 3.6, 2.0, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9,
+  3.0, 3.1, 3.2, 3.8, 5.0, 6.5 }
+local bags, water = {}, {}
+for i = 1, N do bags[i] = 0; water[i] = 0 end
+local pump, riverLevel, rain = nil, 2.0, 0  <span class="c">-- set by the wave clock</span>
+
+local function top(i) return ground[i] + bags[i] * BAG end
+
+local function canPlace(i)                 <span class="c">-- the support rule</span>
+  if i &lt;= RIVER or i &gt;= N then return false end
+<span class="k">  return bags[i] &lt;= math.min(bags[i - 1], bags[i + 1])</span>
+end
+
+local function step()
+  for i = 1, RIVER do water[i] = math.max(0, riverLevel - top(i)) end
+  for i = RIVER + 1, N do
+    water[i] = math.max(0, water[i] + rain * STEP - SOAK * STEP)
+  end
+  if pump then water[pump] = water[pump] - math.min(water[pump], PUMP * STEP) end
+  local k = math.min(0.45, FLOW * STEP)
+  for i = 1, N - 1 do
+<span class="k">    local move = (top(i) + water[i] - top(i + 1) - water[i + 1]) * k</span>
+    if move &gt; 0 then move = math.min(move, water[i])
+    else move = -math.min(-move, water[i + 1]) end
+    water[i] = water[i] - move
+    water[i + 1] = water[i + 1] + move
+  end
+end
+
+local acc = 0
+function love.update(dt)
+  acc = acc + dt
+  while acc &gt;= STEP do acc = acc - STEP; step() end
+end</code></pre>
+  </div>
+  <p>The fraction <code>k</code> is tuned for 120 steps a second, so the flood behaves the same on every machine. The wave clock ramps <code>riverLevel</code> from 2 metres to the peak and back. Placing a bag is <code>if canPlace(i) and budget &gt; 0 then bags[i] = bags[i] + 1 end</code>.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>One wall wins everything.</strong> In my first tuning, one three-layer wall on the bank survived every wave. Script a few fixed strategies, run all five waves without drawing, and tune peaks and bag income until no single strategy wins easily.</li>
+    <li><strong>Water too fast or too slow.</strong> If water levels out at once, an overflow fills the fields in a second and the buffer is worthless. Too slow, and the flood looks like syrup. Watch one overflow into the fields: you want a few seconds of rising, not a jump.</li>
+    <li><strong>Unfair losses.</strong> A flood from a gap the player could not see feels like cheating. Show the coming peak before each wave. After each lost house, ask testers where the water came from; if they cannot say, fix the presentation.</li>
+    <li><strong>Waiting with nothing to do.</strong> A wave is twenty seconds of watching. Allowing bags and pump moves during a wave, as the prototype does, keeps hands busy. If testers are still bored, shorten the peak before adding tools.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Tower defence is a well-explored genre of fixed routes, waves and placed defences. Flood Line keeps its rhythm but lets the water pick its path from the terrain. <cite>From Dust</cite> (Ubisoft, 2011, designed by Eric Chahi) has the player move sand and water to protect villages from natural disasters. <cite>Timberborn</cite> is a city builder where beavers build dams and store water against droughts, with water that flows across the map.</p>
+  <p>Those games let you reshape a lot of land freely. Flood Line is narrower on purpose: one cross-section, one cost rule that makes height expensive, and one pump. It is the tense opposite of yesterday's calm <a href="2026-12-01-moss-idle.html">Moss Idle</a>. I do not know of a game built on exactly this support rule, but one may exist.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn: the first playtest</h2>
+  <p>In one sitting, build the Lua above with rectangles for ground and water, 8 bags, and one wave peaking at 5 metres. Leave out houses, rain and the pump.</p>
+  <p>Tell a friend only "keep the water on the left". The one question: <strong>before the wave starts, do they look for the highest ground to build on?</strong> If they read the land, the support rule works. If they build anywhere, show the cost of the next layer under the cursor before adding anything else.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li><strong>Weekend version:</strong> one valley, the support rule, one pump, five waves, five houses, and a final count of houses saved.</li>
+    <li><strong>One-month version:</strong> several valleys, some with two rivers, and a tool that digs a channel to steer overflow into a field you choose.</li>
+    <li><strong>Cut first:</strong> a full 2D water grid. A row of columns already gives pooling, spilling and buffers.</li>
+    <li><strong>Hardest part:</strong> the water. Use a fixed step, cap each transfer, and tune the flow rate on one overflow.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Twist to try: let bags be removed for half a bag back, so that after the peak passes you can open a gap on purpose and drain the fields back into a falling river.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Ian Schreiber and Brenda Romero, <cite>Game Balance</cite> (CRC Press, 2021). On cost curves, which is what the support rule is.</li>
+    <li>Ernest Adams and Joris Dormans, <cite>Game Mechanics: Advanced Game Design</cite> (New Riders, 2012). On internal economies and resources that flow.</li>
+    <li>Katie Salen and Eric Zimmerman, <cite>Rules of Play: Game Design Fundamentals</cite> (MIT Press, 2003). On emergence from short rules.</li>
+    <li>Jesse Schell, <cite>The Art of Game Design: A Book of Lenses</cite> (2008). Its lenses on fairness and meaningful choice.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  var N = 32, STEP = 1 / 120, FLOW = 8, BAG = 0.5, PUMP = 0.5, RIVER = 5, SOAK = 0.01;
+  var FLOOD = 0.5, BASE = 2.0, WAVES = 5, START_BAGS = 8, GAIN = 4, BREAK = 12;
+  var RISE = 8, HOLD = 4, FALL = 8, LEN = RISE + HOLD + FALL;
+  var GROUND = [0.5, 0.5, 0.5, 0.5, 0.5, 1.5, 2.5, 3.5, 3.5, 3.5, 3.8, 4.0,
+    3.3, 3.2, 3.1, 3.0, 3.0, 3.6, 2.0, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9,
+    3.0, 3.1, 3.2, 3.8, 5.0, 6.5];
+  var HOUSES = [20, 22, 24, 26, 28];
+  var MAXU = 7.6, TOP = 50, BOT = 58;
+  var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  function peak(n) { return 3.5 + 0.7 * n; }
+  function rainRate(n) { return 0.01 + 0.005 * n; }
+  function riverAt(n, t) {
+    var p = peak(n);
+    if (t < RISE) return BASE + (p - BASE) * t / RISE;
+    if (t < RISE + HOLD) return p;
+    if (t < LEN) return p - (p - BASE) * (t - RISE - HOLD) / FALL;
+    return BASE;
+  }
+
+  // Seeded rain streaks, for looks only.
+  var drops = [], r0 = DemoKit.rng(11);
+  for (var d = 0; d < 46; d++) drops.push({ x: r0(), y: r0(), v: 0.6 + 0.5 * r0() });
+
+  var bags, water, lost, budget, pump, wave, phase, t, acc, cursor, msg, msgKind, riverLevel, raining;
+  var handle = null;
+
+  function top(i) { return GROUND[i] + bags[i] * BAG; }
+  function setMsg(text, kind) { msg = text; msgKind = kind || ''; }
+  function housesLeft() { return HOUSES.length - Object.keys(lost).length; }
+
+  function restart() {
+    bags = []; water = [];
+    for (var i = 0; i < N; i++) { bags.push(0); water.push(0); }
+    lost = {}; budget = START_BAGS; pump = -1; wave = 0; phase = 'build'; t = 0; acc = 0;
+    cursor = 11; riverLevel = BASE; raining = false;
+    setMsg('Place bags and the pump, then press Start wave. Wave 1 peaks at ' + peak(1).toFixed(1) + ' m.', '');
+    if (handle) handle.redraw();
+  }
+
+  function canPlace(i) {
+    if (i < RIVER || i >= N - 1) return false;
+    return bags[i] <= Math.min(bags[i - 1], bags[i + 1]);
+  }
+
+  function placeBag(i) {
+    if (phase === 'done' || phase === 'over') return;
+    if (i < RIVER) { setMsg('That is the river itself. Build on the bank or beyond.', 'bad'); return; }
+    if (i >= N - 1) { setMsg('That is the edge of the valley.', 'bad'); return; }
+    if (budget <= 0) { setMsg('No bags left. You get ' + GAIN + ' more after each wave.', 'bad'); return; }
+    if (!canPlace(i)) {
+      setMsg('Not enough support. Raise both neighbours to ' + bags[i] + ' layer' + (bags[i] === 1 ? '' : 's') + ' first.', 'bad');
+      return;
+    }
+    bags[i]++; budget--;
+    setMsg('Layer placed. That column is now ' + top(i).toFixed(1) + ' m high. ' + budget + ' bag' + (budget === 1 ? '' : 's') + ' left.', 'good');
+  }
+
+  function placePump(i) {
+    if (phase === 'done' || phase === 'over') return;
+    if (i < RIVER) { setMsg('The pump empties into the river. Put it somewhere dry.', 'bad'); return; }
+    pump = i;
+    setMsg('Pump placed. It drains ' + PUMP + ' cubic metres a second from that column.', 'good');
+  }
+
+  function startWave() {
+    if (phase !== 'build') return;
+    wave++; phase = 'wave'; t = 0;
+    setMsg('Wave ' + wave + ': the river is rising towards ' + peak(wave).toFixed(1) + ' m.', '');
+  }
+
+  function step() {
+    for (var i = 0; i < RIVER; i++) water[i] = Math.max(0, riverLevel - top(i));
+    var rr = raining ? rainRate(wave) : 0;
+    for (i = RIVER; i < N; i++) water[i] = Math.max(0, water[i] + rr * STEP - SOAK * STEP);
+    if (pump >= 0) water[pump] -= Math.min(water[pump], PUMP * STEP);
+    var k = Math.min(0.45, FLOW * STEP);
+    for (i = 0; i < N - 1; i++) {
+      var move = (top(i) + water[i] - top(i + 1) - water[i + 1]) * k;
+      if (move > 0) move = Math.min(move, water[i]); else move = -Math.min(-move, water[i + 1]);
+      water[i] -= move; water[i + 1] += move;
+    }
+    HOUSES.forEach(function (h) {
+      if (!lost[h] && water[h] > FLOOD) {
+        lost[h] = true;
+        setMsg('A house is flooded. ' + housesLeft() + ' of ' + HOUSES.length + ' still dry.', 'bad');
+      }
+    });
+  }
+
+  function update(dt) {
+    if (phase === 'done' || phase === 'over') return;
+    if (phase === 'wave') {
+      t += dt;
+      riverLevel = riverAt(wave, t); raining = true;
+      if (t >= LEN) {
+        if (wave >= WAVES) {
+          phase = 'done'; raining = false; riverLevel = BASE;
+          setMsg('The river is back in its bed. You saved ' + housesLeft() + ' of ' + HOUSES.length + ' houses. Restart to try another plan.', 'good');
+        } else {
+          phase = 'build'; t = 0; budget += GAIN; raining = false; riverLevel = BASE;
+          setMsg('Wave ' + wave + ' is over. +' + GAIN + ' bags. Wave ' + (wave + 1) + ' peaks at ' + peak(wave + 1).toFixed(1) + ' m.', 'good');
+        }
+      }
+    } else if (phase === 'build' && wave > 0) {
+      t += dt;
+      if (t >= BREAK) startWave();
+    }
+    acc += dt;
+    while (acc >= STEP) { acc -= STEP; step(); }
+    if (housesLeft() === 0) {
+      phase = 'over';
+      setMsg('Every house is under water. Restart and look for the lowest gap first.', 'bad');
+    }
+  }
+
+  function layout(s) {
+    var cw = s.width / N, H = s.height - TOP - BOT;
+    return { cw: cw, H: H, y: function (u) { return TOP + H - u / MAXU * H; } };
+  }
+
+  function colAt(p, s) {
+    var c = Math.floor(p.x / (s.width / N));
+    return Math.max(0, Math.min(N - 1, c));
+  }
+
+  function draw(ctx, s) {
+    var c = s.colors, w = s.width, L = layout(s), cw = L.cw, Y = L.y, bottom = TOP + L.H;
+
+    // Cursor band.
+    ctx.fillStyle = c.ink; ctx.globalAlpha = 0.07;
+    ctx.fillRect(cursor * cw, TOP, cw, L.H); ctx.globalAlpha = 1;
+
+    // Ground.
+    for (var i = 0; i < N; i++) {
+      var gy = Y(GROUND[i]);
+      ctx.fillStyle = c.line; ctx.fillRect(i * cw, gy, cw + 0.5, bottom - gy);
+      ctx.fillStyle = c.ink3; ctx.fillRect(i * cw, gy, cw + 0.5, 2);
+    }
+
+    // Houses (drawn before the water so the water covers them).
+    var hh = Y(0) - Y(0.9), bw = Math.min(cw * 1.5, 26);
+    HOUSES.forEach(function (h) {
+      var cx = (h + 0.5) * cw, base = Y(GROUND[h]);
+      ctx.fillStyle = lost[h] ? c.bad : c.ink2;
+      ctx.fillRect(cx - bw / 2, base - hh, bw, hh);
+      ctx.beginPath();
+      ctx.moveTo(cx - bw / 2 - 2, base - hh); ctx.lineTo(cx, base - hh - bw * 0.5); ctx.lineTo(cx + bw / 2 + 2, base - hh);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = c.surface; ctx.fillRect(cx - bw * 0.12, base - hh * 0.55, bw * 0.24, hh * 0.55);
+    });
+
+    // Sandbag layers.
+    var lh = Y(0) - Y(BAG);
+    for (i = 0; i < N; i++) {
+      for (var k = 0; k < bags[i]; k++) {
+        var by = Y(GROUND[i] + (k + 1) * BAG);
+        ctx.fillStyle = c.warn;
+        ctx.fillRect(i * cw + 1, by + 1, cw - 2, lh - 2);
+      }
+    }
+
+    // Water.
+    ctx.fillStyle = c.topic; ctx.globalAlpha = 0.55;
+    for (i = 0; i < N; i++) {
+      if (water[i] > 0.003) {
+        var ty = Y(top(i) + water[i]);
+        ctx.fillRect(i * cw, ty, cw + 0.5, Y(top(i)) - ty);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Pump and its hose back to the river.
+    if (pump >= 0) {
+      var px = (pump + 0.5) * cw, py = Y(top(pump)), ps = Math.max(8, Math.min(cw * 0.8, 14));
+      ctx.strokeStyle = c.ink2; ctx.lineWidth = 2; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(px, py - ps); ctx.lineTo(px, Y(MAXU - 0.3)); ctx.lineTo(2.5 * cw, Y(MAXU - 0.3)); ctx.lineTo(2.5 * cw, Y(BASE + 0.3));
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = c.ink; ctx.fillRect(px - ps / 2, py - ps, ps, ps);
+      ctx.fillStyle = c.surface; ctx.font = '600 ' + Math.round(ps * 0.8) + 'px ' + FONT; ctx.textAlign = 'center';
+      ctx.fillText('P', px, py - ps * 0.2);
+    }
+
+    // Ghost of the next action at the cursor.
+    if (phase === 'build' || phase === 'wave') {
+      var gx = cursor * cw;
+      if (tool.value === 'pump') {
+        ctx.strokeStyle = cursor >= RIVER ? c.good : c.bad; ctx.lineWidth = 2;
+        ctx.strokeRect(gx + 1, Y(top(cursor)) - cw, cw - 2, cw - 2);
+      } else {
+        var ok = canPlace(cursor) && budget > 0;
+        ctx.strokeStyle = ok ? c.good : c.bad; ctx.lineWidth = 2;
+        var gy2 = Y(top(cursor) + BAG);
+        ctx.strokeRect(gx + 1.5, gy2 + 1.5, cw - 3, lh - 3);
+      }
+    }
+
+    // Rain.
+    if (raining && !reduce) {
+      ctx.strokeStyle = c.topic; ctx.lineWidth = 1; ctx.globalAlpha = 0.5;
+      drops.forEach(function (dr) {
+        var x = dr.x * w, yy = TOP + ((dr.y + s.time * dr.v) % 1) * L.H;
+        ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x - 2, yy + 8); ctx.stroke();
+      });
+      ctx.globalAlpha = 1;
+    }
+
+    // River gauge line at the coming peak.
+    var nextWave = phase === 'wave' ? wave : wave + 1;
+    if (nextWave <= WAVES && phase !== 'done' && phase !== 'over') {
+      var pyk = Y(peak(nextWave));
+      ctx.strokeStyle = c.bad; ctx.lineWidth = 1; ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(0, pyk); ctx.lineTo(13 * cw, pyk); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = c.bad; ctx.font = '12px ' + FONT; ctx.textAlign = 'left';
+      ctx.fillText('peak ' + peak(nextWave).toFixed(1) + ' m', 4, pyk - 4);
+    }
+
+    // Heads-up display.
+    ctx.textAlign = 'left'; ctx.fillStyle = c.ink; ctx.font = '600 15px ' + FONT;
+    var head = phase === 'wave' ? 'Wave ' + wave + ' of ' + WAVES :
+      phase === 'build' ? (wave === 0 ? 'Get ready' : 'Wave ' + (wave + 1) + ' in ' + Math.ceil(BREAK - t) + ' s') :
+      phase === 'done' ? 'All waves over' : 'Town lost';
+    ctx.fillText(head, 10, 22);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = housesLeft() === HOUSES.length ? c.ink : c.bad;
+    ctx.fillText('Houses ' + housesLeft() + '/' + HOUSES.length, w - 10, 22);
+    ctx.font = '12px ' + FONT; ctx.fillStyle = c.ink2;
+    ctx.fillText('River ' + riverLevel.toFixed(1) + ' m', w - 10, 40);
+    ctx.textAlign = 'left';
+    ctx.fillText('Bags ' + budget + '   Tool: ' + (tool.value === 'pump' ? 'pump' : 'sandbag'), 10, 40);
+
+    ctx.font = '600 12px ' + FONT;
+    ctx.fillStyle = msgKind === 'good' ? c.good : msgKind === 'bad' ? c.bad : c.ink;
+    wrap(ctx, msg, w - 100).slice(0, 3).forEach(function (ln, j) { ctx.fillText(ln, 10, bottom + 18 + j * 15); });
+  }
+
+  function wrap(ctx, text, maxW) {
+    var out = [''];
+    text.split(' ').forEach(function (wd) {
+      var cur = out[out.length - 1], test = cur ? cur + ' ' + wd : wd;
+      if (ctx.measureText(test).width > maxW && cur) out.push(wd); else out[out.length - 1] = test;
+    });
+    return out;
+  }
+
+  function act(i) {
+    cursor = i;
+    if (tool.value === 'pump') placePump(i); else placeBag(i);
+  }
+
+  var ui = DemoKit.controls('[data-demo="flood"]');
+  var tool = ui.select({
+    label: 'Tap places',
+    options: [{ value: 'bag', label: 'Sandbag layer' }, { value: 'pump', label: 'Pump' }],
+    value: 'bag',
+    onChange: function () { if (handle) handle.redraw(); }
+  });
+  ui.button({ label: 'Start wave (Enter)', onClick: function () {
+    if (phase === 'build') startWave();
+    else if (phase === 'wave') setMsg('A wave is already running.', '');
+    if (handle) handle.redraw();
+  } });
+  ui.button({ label: 'Restart (R)', onClick: restart });
+
+  restart();
+  handle = DemoKit.canvas('#flood', {
+    height: 420,
+    keys: true,
+    label: 'Flood Line prototype: a side view of a valley with a river on the left and five houses on the right. Place sandbag layers and a pump, then start waves of rising water.',
+    update: function (dt) { update(dt); },
+    draw: draw,
+    onDown: function (p, s) { act(colAt(p, s)); if (handle) handle.redraw(); },
+    onMove: function (p, s) { if (p.inside) cursor = colAt(p, s); },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'arrowleft') cursor = Math.max(0, cursor - 1);
+      else if (key === 'arrowright') cursor = Math.min(N - 1, cursor + 1);
+      else if (key === 'space' || key === ' ' || key === 'b') placeBag(cursor);
+      else if (key === 'p') placePump(cursor);
+      else if (key === 'enter' || key === 'n') startWave();
+      else if (key === 'r') restart();
+      if (handle) handle.redraw();
+    }
+  });
+})();
+</script>
+</body>
+</html>

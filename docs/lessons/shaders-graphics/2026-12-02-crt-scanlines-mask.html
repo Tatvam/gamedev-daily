@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRT and scanlines: curving, striping and masking the frame · Game Dev Daily</title>
+<meta name="description" content="Bend the lookup into a curved screen, darken the gaps between game lines, and split each screen column into red, green or blue: an old TV in one pass.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-02">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>CRT and scanlines: curving, striping and masking the frame</h1>
+  <p class="lede">Bend the lookup into a curved screen, darken the gaps between game lines, and split each screen column into red, green or blue: an old TV in one pass.</p>
+</header>
+
+<section data-section="hook">
+  <p>Pixel art drawn for a 1990s television looks harsh on a modern monitor: hard square pixels on perfectly flat glass. Many retro games and emulators offer a "CRT filter" to bring back the soft lines and the curve. It is one full-screen pass built from three small parts.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Three things a CRT does that a flat panel does not</h2>
+  <p>A <dfn>CRT</dfn> (cathode ray tube) draws with an electron beam that sweeps across the screen one line at a time, making a phosphor coating on the glass glow. Three side effects give it its look:</p>
+  <ol>
+    <li>The glass bulges outwards, so the picture is curved and its corners are rounded off.</li>
+    <li>Older consoles sent around 240 lines per frame, each brightest in its middle, with dark gaps between: <dfn>scanlines</dfn>.</li>
+    <li>The phosphor is laid down as tiny red, green and blue stripes or dots behind a metal <dfn>mask</dfn>, so up close every colour is a pattern of three primaries.</li>
+  </ol>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. Here, what goes in is the pixel's position and the finished game frame; what comes out is that frame seen through old glass.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 280" role="img" aria-label="Three panels. Left, curvature: a dashed flat rectangle with a barrel-shaped outline inside it whose edges bow outwards and whose corners are pulled in, leaving the corners of the rectangle empty. Middle, scanlines: three game lines, each with a bright band in its middle, and beside them a brightness curve that rises from 0 at the edge of each line to 1 at its middle. Right, pixel mask: repeating vertical stripes of red, green and blue. Below, the order of the pass: warp uv, read frame, multiply by scanline, multiply by mask, divide by the light kept, multiply by inside.">
+      <text class="d-text" x="20" y="24">1. Curve the lookup</text>
+      <rect class="d-dash" x="40" y="60" width="140" height="110"/>
+      <path class="d-accent" d="M50 70 Q110 50 170 70 Q190 115 170 160 Q110 180 50 160 Q30 115 50 70 Z"/>
+      <path class="d-thin" d="M110 60 V170 M40 115 H180 M80 65 Q70 115 80 165 M140 65 Q150 115 140 165 M45 92 Q110 80 175 92 M45 138 Q110 150 175 138"/>
+      <text class="d-muted" x="110" y="196" text-anchor="middle">the picture shrinks into a barrel;</text>
+      <text class="d-muted" x="110" y="212" text-anchor="middle">corners read outside: black</text>
+
+      <text class="d-text" x="232" y="24">2. Scanlines</text>
+      <rect class="d-fill" x="240" y="50" width="80" height="40"/>
+      <rect class="d-fill" x="240" y="90" width="80" height="40"/>
+      <rect class="d-fill" x="240" y="130" width="80" height="40"/>
+      <rect class="d-accent-soft" x="240" y="60" width="80" height="20"/>
+      <rect class="d-accent-soft" x="240" y="100" width="80" height="20"/>
+      <rect class="d-accent-soft" x="240" y="140" width="80" height="20"/>
+      <text class="d-muted" x="280" y="75" text-anchor="middle">line 1</text>
+      <text class="d-muted" x="280" y="115" text-anchor="middle">line 2</text>
+      <text class="d-muted" x="280" y="155" text-anchor="middle">line 3</text>
+      <path class="d-thin" d="M345 50 V170"/>
+      <path class="d-accent" d="M345 50 Q465 70 345 90 Q465 110 345 130 Q465 150 345 170"/>
+      <text class="d-muted" x="345" y="188" text-anchor="middle">0</text>
+      <text class="d-muted" x="405" y="188" text-anchor="middle">1</text>
+      <text class="d-mono" x="330" y="212" text-anchor="middle">sin(π · fract(y · lines))</text>
+
+      <text class="d-text" x="450" y="24">3. Pixel mask</text>
+      <g opacity="0.85">
+        <rect x="455" y="50" width="18" height="120" fill="#e53935"/>
+        <rect x="473" y="50" width="18" height="120" fill="#2fbf4a"/>
+        <rect x="491" y="50" width="18" height="120" fill="#3b7bff"/>
+        <rect x="509" y="50" width="18" height="120" fill="#e53935"/>
+        <rect x="527" y="50" width="18" height="120" fill="#2fbf4a"/>
+        <rect x="545" y="50" width="18" height="120" fill="#3b7bff"/>
+        <rect x="563" y="50" width="18" height="120" fill="#e53935"/>
+        <rect x="581" y="50" width="18" height="120" fill="#2fbf4a"/>
+        <rect x="599" y="50" width="18" height="120" fill="#3b7bff"/>
+      </g>
+      <text class="d-label" x="464" y="188" text-anchor="middle">R</text>
+      <text class="d-label" x="482" y="188" text-anchor="middle">G</text>
+      <text class="d-label" x="500" y="188" text-anchor="middle">B</text>
+      <text class="d-muted" x="536" y="212" text-anchor="middle">column mod 3 picks the colour</text>
+
+      <path class="d-thin" d="M20 236 H620"/>
+      <text class="d-mono" x="320" y="262" text-anchor="middle">warp uv → read frame → × scanline → × mask → ÷ light kept → × inside</text>
+    </svg>
+    <figcaption>The three parts and the order they run in. The curve changes where the frame is read; the scanlines and the mask only multiply the colour that comes back.</figcaption>
+  </figure>
+
+  <h3>1. Curvature: bend the lookup, not the picture</h3>
+  <p>As in the distortion lesson, you change where each pixel reads from. Centre the UV, push it outwards by an amount that grows with the squared distance from the centre, and map it back:</p>
+<pre><code>vec2 c = uv * 2.0 - 1.0;                   // -1 to 1, (0, 0) in the middle
+c = c * (1.0 + u_curve * dot(c, c));       // further out = pushed further
+vec2 cuv = c * 0.5 + 0.5;                  // back to 0 to 1</code></pre>
+  <p>At the centre <code>dot(c, c)</code> is 0, so nothing moves. Near the edges each pixel reads from further out, so the picture shrinks towards the middle, most at the corners: <dfn>barrel distortion</dfn>. Pixels that now read outside 0 to 1 are painted black. With <code>u_curve = 0.1</code>, the middle of the right edge reads at <code>c.x = 1.1</code>, so the picture's own right edge lands about 4% of the screen width in from the border.</p>
+
+  <h3>2. Scanlines: one per game line</h3>
+  <p>Scanlines belong to the game's resolution. With a game 120 lines tall, <code>fract(cuv.y * 120.0)</code> runs from 0 to 1 across each game line, and <code>sin</code> of that times π is 0 at the line's edges and 1 in its middle: the beam. A strength mixes between no change and the full curve:</p>
+<pre><code>float scanline = mix(1.0, sin(fract(cuv.y * u_lines) * 3.14159), u_scan);</code></pre>
+  <p>It uses the curved <code>cuv</code>, so the lines bend with the glass. At 120 game lines in a 600 pixel window each line gets 5 screen pixels, which is plenty.</p>
+
+  <h3>3. The pixel mask: three columns, three colours</h3>
+  <p>The mask is part of the display, so it uses the screen pixel position, <code>gl_FragCoord.x</code>, not the UV. The columns let through mostly red, green, blue, red, and so on. Vertical stripes imitate an <dfn>aperture grille</dfn>, the mask of Sony's Trinitron tubes; many other TVs used dots or slots.</p>
+<pre><code>float k = mod(floor(gl_FragCoord.x), 3.0);                      // 0, 1 or 2
+vec3 stripe = vec3(step(k, 0.5), step(0.5, k) * step(k, 1.5), step(1.5, k));
+vec3 phosphor = mix(vec3(1.0), stripe, u_mask);                 // 0 = no mask</code></pre>
+  <p>Check the <code>step</code> calls with k = 1: red is <code>step(1.0, 0.5)</code> = 0, green is 1 × 1 = 1, blue is <code>step(1.5, 1.0)</code> = 0. Only green passes.</p>
+
+  <h3>4. Paying back the light</h3>
+  <p>Both parts only darken. Averaged over a line, the sine keeps 2/π (about 64%) of the light, so scanlines at strength <code>s</code> keep <code>1 - 0.3634 * s</code>. A mask at strength <code>m</code> keeps <code>1 - 0.6667 * m</code>. At the defaults (0.6 and 0.4) that is 0.78 × 0.73: only 57%. Dividing by it brings the average back; bright line centres clip to white, much as a bright CRT line does.</p>
+
+  <div class="callout">
+    <p class="callout-title">Order matters</p>
+    <p>Curve first, because everything after it reads from <code>cuv</code>. Scanlines and mask only multiply, so their order does not matter. Black out the corners last.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Set the first three sliders to 0, then raise <em>Curvature</em>, <em>Scanlines</em> and <em>Pixel mask</em> one at a time. Turn <em>Make up brightness</em> off to see how dark it gets. Step through <em>Stage</em> to see each ingredient alone. Then raise <em>Game lines</em> and watch <em>Screen pixels per line</em>: below about 3, the scanlines form uneven bands.</p>
+
+  <figure class="demo wide" data-demo="crt">
+    <canvas id="crt-shader"></canvas>
+    <figcaption>A scene function, snapped to the game's resolution, stands in for the frame texture. Look closely at the white cloud: it is made of red, green and blue columns.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>In LÖVE, draw the game into a 192 × 120 Canvas with nearest filtering, then draw it scaled up through the CRT shader. Keys <code>1</code>, <code>2</code>, <code>3</code> and <code>b</code> switch curvature, scanlines, mask and brightness make-up. LÖVE's <code>texture_coords</code> have (0, 0) at the top-left with y down, but every part here is symmetric, so it matches WebGL.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local GAME_W, GAME_H = 192, 120  <span class="c">-- the game's own resolution: 120 lines</span>
+local curve = 0.1                <span class="c">-- 0 = flat glass</span>
+local scan = 0.6                 <span class="c">-- 0 = no scanlines, 1 = black gaps</span>
+local mask = 0.4                 <span class="c">-- 0 = no mask</span>
+local boost = 1                  <span class="c">-- 1 = make up the lost brightness</span>
+local time = 0
+local game, crt
+
+local crtcode = [[
+uniform float u_curve;
+uniform float u_scan;
+uniform float u_mask;
+uniform float u_boost;
+uniform float u_lines;
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  // 1. curvature: read further out the further the pixel is from the centre
+  vec2 c = texture_coords * 2.0 - 1.0;
+  c = c * (1.0 + u_curve * dot(c, c));
+  vec2 cuv = c * 0.5 + 0.5;
+  float inside = step(0.0, cuv.x) * step(cuv.x, 1.0) * step(0.0, cuv.y) * step(cuv.y, 1.0);
+  vec3 col = Texel(tex, cuv).rgb;
+  // 2. scanlines: bright in the middle of each game line
+  float scanline = mix(1.0, sin(fract(cuv.y * u_lines) * 3.14159), u_scan);
+  // 3. pixel mask: each screen column passes mostly red, green or blue
+  float k = mod(floor(screen_coords.x), 3.0);
+  vec3 stripe = vec3(step(k, 0.5), step(0.5, k) * step(k, 1.5), step(1.5, k));
+  vec3 phosphor = mix(vec3(1.0), stripe, u_mask);
+  // 4. divide by the average light the gaps kept
+  col = col * scanline * phosphor;
+  float kept = (1.0 - 0.3634 * u_scan) * (1.0 - 0.6667 * u_mask);
+  col = mix(col, min(col / kept, 1.0), u_boost);
+  return vec4(col * inside, 1.0) * color;
+}
+]]
+
+function love.load()
+  love.window.setMode(960, 600)             <span class="c">-- 5 screen pixels per game line</span>
+  game = love.graphics.newCanvas(GAME_W, GAME_H)
+  game:setFilter("nearest", "nearest")      <span class="c">-- keep the square game pixels</span>
+  crt = love.graphics.newShader(crtcode)
+end
+
+function love.keypressed(key)
+  if key == "1" then curve = (curve &gt; 0) and 0 or 0.1 end
+  if key == "2" then scan = (scan &gt; 0) and 0 or 0.6 end
+  if key == "3" then mask = (mask &gt; 0) and 0 or 0.4 end
+  if key == "b" then boost = 1 - boost end
+end
+
+function love.update(dt)
+  time = time + dt
+end
+
+local function drawScene(w, h)
+  love.graphics.clear(0.45, 0.70, 0.95)                            <span class="c">-- sky</span>
+  love.graphics.setColor(0.97, 0.97, 1.0)                          <span class="c">-- cloud</span>
+  love.graphics.circle("fill", 0.72 * w - 0.10 * h, 0.22 * h, 0.07 * h)
+  love.graphics.circle("fill", 0.72 * w, 0.19 * h, 0.09 * h)
+  love.graphics.circle("fill", 0.72 * w + 0.10 * h, 0.23 * h, 0.065 * h)
+  love.graphics.setColor(0.45, 0.65, 0.55)
+  for x = 0, w - 1 do                                              <span class="c">-- far hills, 1 px strips</span>
+    local top = 0.38 + 0.05 * math.sin(x / h * 5)
+    love.graphics.rectangle("fill", x, (1 - top) * h, 1, top * h)
+  end
+  for x = 0.16 * h, w, 0.32 * h do                                 <span class="c">-- trees</span>
+    love.graphics.setColor(0.30, 0.20, 0.14)
+    love.graphics.rectangle("fill", x - 0.015 * h, 0.64 * h, 0.03 * h, 0.12 * h)
+    love.graphics.setColor(0.20, 0.50, 0.25)
+    love.graphics.circle("fill", x, 0.62 * h, 0.08 * h)
+  end
+  love.graphics.setColor(0.40, 0.62, 0.30)
+  love.graphics.rectangle("fill", 0, 0.76 * h, w, 0.24 * h)        <span class="c">-- ground</span>
+  local hx = (0.5 + 0.3 * math.sin(time * 0.6)) * w
+  local hy = (1 - (0.30 + 0.08 * math.abs(math.sin(time * 3)))) * h
+  love.graphics.setColor(0.90, 0.25, 0.25)
+  love.graphics.circle("fill", hx, hy, 0.06 * h)                   <span class="c">-- hero</span>
+  love.graphics.setColor(0.95, 0.20, 0.30)
+  for i = 0, 2 do                                                  <span class="c">-- health pips</span>
+    love.graphics.circle("fill", (0.07 + 0.07 * i) * h, 0.08 * h, 0.025 * h)
+  end
+end
+
+function love.draw()
+  love.graphics.setCanvas(game)             <span class="c">-- pass 1: the game at 192 x 120</span>
+  drawScene(GAME_W, GAME_H)
+  love.graphics.setCanvas()
+  love.graphics.setColor(1, 1, 1)
+  crt:send("u_curve", curve)
+  crt:send("u_scan", scan)
+  crt:send("u_mask", mask)
+  crt:send("u_boost", boost)
+  crt:send("u_lines", GAME_H)
+  local w, h = love.graphics.getDimensions()
+<span class="k">  love.graphics.setShader(crt)</span>              <span class="c">-- pass 2: scaled up through the CRT</span>
+  love.graphics.draw(game, 0, 0, 0, w / GAME_W, h / GAME_H)
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform vec2 u_hero;      // hero centre, in screen heights, y up
+uniform float u_lines;    // the game's height in lines: one scanline per game line
+uniform float u_curve;    // 0 = flat glass
+uniform float u_scan;     // 0 = no scanlines, 1 = black gaps
+uniform float u_mask;     // 0 = no mask, 1 = pure red, green and blue columns
+uniform float u_boost;    // 1 = make up the lost brightness
+uniform float u_maskPx;   // screen pixels per mask column (1 per CSS pixel)
+uniform float u_stage;    // 0 frame, 1 warped uv, 2 scanlines, 3 mask, 4 final
+
+// ---- stand-in for the frame texture. p is in screen heights, y up. ----
+vec3 scene(vec2 p) {
+  float aspect = u_resolution.x / u_resolution.y;
+  vec3 col = vec3(0.45, 0.70, 0.95);                                       // sky
+  float cl = 0.72 * aspect;                                                // cloud
+  if (length(p - vec2(cl - 0.10, 0.78)) &lt; 0.07 ||
+      length(p - vec2(cl, 0.81)) &lt; 0.09 ||
+      length(p - vec2(cl + 0.10, 0.77)) &lt; 0.065) col = vec3(0.97, 0.97, 1.0);
+  if (p.y &lt; 0.38 + 0.05 * sin(p.x * 5.0)) col = vec3(0.45, 0.65, 0.55);    // far hills
+  float cx = (floor(p.x / 0.32) + 0.5) * 0.32;                             // nearest tree
+  if (abs(p.x - cx) &lt; 0.015 &amp;&amp; p.y &lt; 0.36) col = vec3(0.30, 0.20, 0.14);   // trunk
+  if (length(p - vec2(cx, 0.38)) &lt; 0.08) col = vec3(0.20, 0.50, 0.25);      // leaves
+  if (p.y &lt; 0.24) col = vec3(0.40, 0.62, 0.30);                             // ground
+  if (length(p - u_hero) &lt; 0.06) col = vec3(0.90, 0.25, 0.25);             // hero
+  for (int i = 0; i &lt; 3; i++) {                                            // health pips
+    vec2 c = vec2(0.07 + 0.07 * float(i), 0.92);
+    if (length(p - c) &lt; 0.025) col = vec3(0.95, 0.20, 0.30);
+  }
+  return col;
+}
+
+// in a real pass: texture2D(u_frame, uv).rgb from a low-resolution, nearest-filtered frame
+vec3 frame(vec2 uv) {
+  float aspect = u_resolution.x / u_resolution.y;
+  vec2 grid = vec2(u_lines * aspect, u_lines);       // game pixels across and down
+  vec2 cell = (floor(uv * grid) + 0.5) / grid;       // centre of this game pixel
+  return scene(vec2(cell.x * aspect, cell.y));
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left
+
+  // 1. curvature: read further out the further the pixel is from the centre
+  vec2 c = uv * 2.0 - 1.0;
+  c = c * (1.0 + u_curve * dot(c, c));
+  vec2 cuv = c * 0.5 + 0.5;
+  float inside = step(0.0, cuv.x) * step(cuv.x, 1.0) * step(0.0, cuv.y) * step(cuv.y, 1.0);
+  vec3 col = frame(cuv);
+
+  // 2. scanlines: bright in the middle of each game line
+  float scanline = mix(1.0, sin(fract(cuv.y * u_lines) * 3.14159), u_scan);
+
+  // 3. pixel mask: each screen column passes mostly red, green or blue
+  float k = mod(floor(gl_FragCoord.x / u_maskPx), 3.0);
+  vec3 stripe = vec3(step(k, 0.5), step(0.5, k) * step(k, 1.5), step(1.5, k));
+  vec3 phosphor = mix(vec3(1.0), stripe, u_mask);
+
+  // 4. divide by the average light the gaps kept
+  col = col * scanline * phosphor;
+  float kept = (1.0 - 0.3634 * u_scan) * (1.0 - 0.6667 * u_mask);
+  col = mix(col, min(col / kept, 1.0), u_boost);
+  vec3 result = col * inside;
+
+  // the stage selector: show an intermediate value instead of the final colour
+  vec3 raw = frame(uv);
+  vec2 g = step(0.9, fract(cuv * 8.0));
+  vec3 uvView = mix(vec3(cuv, 0.25), vec3(1.0), max(g.x, g.y)) * inside;
+
+  vec3 shown = result;
+  if (u_stage &lt; 3.5) shown = phosphor;
+  if (u_stage &lt; 2.5) shown = vec3(scanline) * inside;
+  if (u_stage &lt; 1.5) shown = uvView;
+  if (u_stage &lt; 0.5) shown = raw;
+  gl_FragColor = vec4(shown, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4. Render the game in a SubViewport of 192 x 120. Show it with a
+// TextureRect (texture = ViewportTexture of that SubViewport, stretched to fill
+// the window, Texture Filter = Nearest) and give the TextureRect a
+// ShaderMaterial with this shader.
+shader_type canvas_item;
+
+uniform float curve : hint_range(0.0, 0.3) = 0.1;
+uniform float scan : hint_range(0.0, 1.0) = 0.6;
+uniform float mask_strength : hint_range(0.0, 1.0) = 0.4;
+uniform float boost : hint_range(0.0, 1.0) = 1.0;
+uniform float lines = 120.0;
+
+void fragment() {
+    vec2 c = UV * 2.0 - 1.0;                      // UV: (0, 0) top-left
+    c *= 1.0 + curve * dot(c, c);
+    vec2 cuv = c * 0.5 + 0.5;
+    float inside = step(0.0, cuv.x) * step(cuv.x, 1.0) * step(0.0, cuv.y) * step(cuv.y, 1.0);
+    vec3 col = texture(TEXTURE, cuv).rgb;
+    float scanline = mix(1.0, sin(fract(cuv.y * lines) * PI), scan);
+    float k = mod(floor(FRAGCOORD.x), 3.0);       // screen pixel column
+    vec3 stripe = vec3(step(k, 0.5), step(0.5, k) * step(k, 1.5), step(1.5, k));
+    col *= scanline * mix(vec3(1.0), stripe, mask_strength);
+    float kept = (1.0 - 0.3634 * scan) * (1.0 - 0.6667 * mask_strength);
+    col = mix(col, min(col / kept, vec3(1.0)), boost);
+<span class="k">    COLOR = vec4(col * inside, 1.0);</span>
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline. Use with the same camera script as the
+// full-screen pass lesson: Graphics.Blit(source, destination, material)
+// inside OnRenderImage. Set _Lines to the height you want to imitate.
+Shader "GameDevDaily/CRT"
+{
+    Properties
+    {
+        _MainTex ("Frame", 2D) = "white" {}
+        _Curve ("Curvature", Range(0, 0.3)) = 0.1
+        _Scan ("Scanlines", Range(0, 1)) = 0.6
+        _Mask ("Pixel mask", Range(0, 1)) = 0.4
+        _Boost ("Make up brightness", Range(0, 1)) = 1
+        _Lines ("Game lines", Float) = 120
+    }
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            float _Curve, _Scan, _Mask, _Boost, _Lines;
+
+            float4 frag (v2f_img i) : SV_Target
+            {
+                float2 c = i.uv * 2.0 - 1.0;
+                c *= 1.0 + _Curve * dot(c, c);
+                float2 cuv = c * 0.5 + 0.5;
+                float inside = step(0.0, cuv.x) * step(cuv.x, 1.0) * step(0.0, cuv.y) * step(cuv.y, 1.0);
+                float3 col = tex2D(_MainTex, cuv).rgb;
+                float scanline = lerp(1.0, sin(frac(cuv.y * _Lines) * 3.14159), _Scan);
+                float k = fmod(floor(i.pos.x), 3.0);      // SV_POSITION: pixel column
+                float3 stripe = float3(step(k, 0.5), step(0.5, k) * step(k, 1.5), step(1.5, k));
+                col *= scanline * lerp(float3(1.0, 1.0, 1.0), stripe, _Mask);
+                float kept = (1.0 - 0.3634 * _Scan) * (1.0 - 0.6667 * _Mask);
+<span class="k">                col = lerp(col, saturate(col / kept), _Boost);</span>
+                return float4(col * inside, 1.0);
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>The Unity tab is for the Built-in render pipeline. For chunky pixels, render the camera into a low-resolution RenderTexture with Point filtering first. In URP, build the same maths in a Fullscreen Shader Graph: Multiply and Add nodes for the curve feeding a <em>URP Sample Buffer</em> node, then Fraction, Sine and Lerp for the scanlines.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Too few screen pixels per line.</strong> Below about 3 screen pixels per game line, the sine falls between pixels and the lines turn into uneven bands called <dfn>moiré</dfn>. Prefer whole-number scales.</li>
+    <li><strong>Scanlines tied to the window.</strong> <code>sin(gl_FragCoord.y)</code> gives lines that do not match the game's pixels. Count lines in game resolution.</li>
+    <li><strong>A mask that vanishes or shimmers.</strong> If the result is scaled again afterwards, the mask columns blur or beat against the pixel grid. Run the CRT pass last, at native resolution. The demo makes each column one CSS pixel wide so it stays visible on high-density screens.</li>
+    <li><strong>A dark, muddy picture.</strong> At full strength, scanlines and mask together keep about 21% of the light. Make up the brightness, and keep the strengths moderate.</li>
+    <li><strong>A curved-away HUD.</strong> The curve can push HUD corners off screen. Keep the HUD away from corners, or draw it after the pass.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>One texture read, one <code>sin</code> and a few multiplies: cheap per pixel, even on a phone. The real phone cost is the full-screen pass itself, which reads and writes every pixel again. The curved reads stay close together and the game texture is small, so the texture cache copes well.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Emulators are where CRT shaders grew up. RetroArch ships a large library of them, including CRT-Geom and CRT-Royale, and MAME includes its own CRT simulation. Many retro re-releases and pixel-art games offer a scanline or CRT option in their display settings. Full simulations go further: beams that widen on bright lines, glow, dot and slot masks, and interlacing.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Add a vignette and test the line count in the LÖVE program.</p>
+  <ol>
+    <li>In the shader, just before <code>return</code>, add <code>col = col * (1.0 - 0.25 * dot(c, c));</code>, a vignette that follows the curved glass.</li>
+    <li>Change <code>GAME_H</code> to 240 and <code>GAME_W</code> to 384. Run it and compare the scanlines with the 120-line version.</li>
+    <li>Change the window to 960 × 720 with <code>love.window.setMode</code> and look again.</li>
+  </ol>
+  <p>You are done when you can say how many screen pixels each line gets in all three runs (5, 2.5 and 3), and which of them show uneven bands.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Curvature changes where each pixel reads: <code>c * (1.0 + curve * dot(c, c))</code>, with everything outside 0 to 1 painted black.</li>
+    <li>Scanlines are <code>sin(π · fract(y · lines))</code>, counted in game lines and read from the curved UV.</li>
+    <li>The pixel mask uses screen pixel columns, not UVs: column mod 3 picks red, green or blue.</li>
+    <li>Scanlines and the mask only darken, so divide by the light they keep.</li>
+    <li>Give it room: several screen pixels per game line, run last at native resolution.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, blur: averaging neighbouring samples, and why a Gaussian blur is split into two passes.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>LÖVE wiki, <cite>love.graphics.newShader</cite>, <cite>Shader:send</cite> and <cite>Texture:setFilter</cite>.</li>
+    <li>Godot documentation, <cite>CanvasItem shaders</cite> (for <code>UV</code>, <code>TEXTURE</code> and <code>FRAGCOORD</code>) and <cite>Using Viewports</cite>.</li>
+    <li>Unity documentation, <cite>Graphics.Blit</cite> and <cite>MonoBehaviour.OnRenderImage</cite>.</li>
+    <li>The libretro shader collection used by RetroArch, in particular cgwg's <cite>CRT-Geom</cite> and TroggleMonkey's <cite>CRT-Royale</cite>, for complete CRT simulations to read after this one.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform vec2 u_hero;      // hero centre, in screen heights, y up",
+    "uniform float u_lines;    // the game's height in lines: one scanline per game line",
+    "uniform float u_curve;    // 0 = flat glass",
+    "uniform float u_scan;     // 0 = no scanlines, 1 = black gaps",
+    "uniform float u_mask;     // 0 = no mask, 1 = pure red, green and blue columns",
+    "uniform float u_boost;    // 1 = make up the lost brightness",
+    "uniform float u_maskPx;   // screen pixels per mask column (1 per CSS pixel)",
+    "uniform float u_stage;    // 0 frame, 1 warped uv, 2 scanlines, 3 mask, 4 final",
+    "",
+    "// ---- stand-in for the frame texture. p is in screen heights, y up. ----",
+    "vec3 scene(vec2 p) {",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "  vec3 col = vec3(0.45, 0.70, 0.95);                                       // sky",
+    "  float cl = 0.72 * aspect;                                                // cloud",
+    "  if (length(p - vec2(cl - 0.10, 0.78)) < 0.07 ||",
+    "      length(p - vec2(cl, 0.81)) < 0.09 ||",
+    "      length(p - vec2(cl + 0.10, 0.77)) < 0.065) col = vec3(0.97, 0.97, 1.0);",
+    "  if (p.y < 0.38 + 0.05 * sin(p.x * 5.0)) col = vec3(0.45, 0.65, 0.55);    // far hills",
+    "  float cx = (floor(p.x / 0.32) + 0.5) * 0.32;                             // nearest tree",
+    "  if (abs(p.x - cx) < 0.015 && p.y < 0.36) col = vec3(0.30, 0.20, 0.14);   // trunk",
+    "  if (length(p - vec2(cx, 0.38)) < 0.08) col = vec3(0.20, 0.50, 0.25);      // leaves",
+    "  if (p.y < 0.24) col = vec3(0.40, 0.62, 0.30);                             // ground",
+    "  if (length(p - u_hero) < 0.06) col = vec3(0.90, 0.25, 0.25);             // hero",
+    "  for (int i = 0; i < 3; i++) {                                            // health pips",
+    "    vec2 c = vec2(0.07 + 0.07 * float(i), 0.92);",
+    "    if (length(p - c) < 0.025) col = vec3(0.95, 0.20, 0.30);",
+    "  }",
+    "  return col;",
+    "}",
+    "",
+    "// in a real pass: texture2D(u_frame, uv).rgb from a low-resolution, nearest-filtered frame",
+    "vec3 frame(vec2 uv) {",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "  vec2 grid = vec2(u_lines * aspect, u_lines);       // game pixels across and down",
+    "  vec2 cell = (floor(uv * grid) + 0.5) / grid;       // centre of this game pixel",
+    "  return scene(vec2(cell.x * aspect, cell.y));",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left",
+    "",
+    "  // 1. curvature: read further out the further the pixel is from the centre",
+    "  vec2 c = uv * 2.0 - 1.0;",
+    "  c = c * (1.0 + u_curve * dot(c, c));",
+    "  vec2 cuv = c * 0.5 + 0.5;",
+    "  float inside = step(0.0, cuv.x) * step(cuv.x, 1.0) * step(0.0, cuv.y) * step(cuv.y, 1.0);",
+    "  vec3 col = frame(cuv);",
+    "",
+    "  // 2. scanlines: bright in the middle of each game line",
+    "  float scanline = mix(1.0, sin(fract(cuv.y * u_lines) * 3.14159), u_scan);",
+    "",
+    "  // 3. pixel mask: each screen column passes mostly red, green or blue",
+    "  float k = mod(floor(gl_FragCoord.x / u_maskPx), 3.0);",
+    "  vec3 stripe = vec3(step(k, 0.5), step(0.5, k) * step(k, 1.5), step(1.5, k));",
+    "  vec3 phosphor = mix(vec3(1.0), stripe, u_mask);",
+    "",
+    "  // 4. divide by the average light the gaps kept",
+    "  col = col * scanline * phosphor;",
+    "  float kept = (1.0 - 0.3634 * u_scan) * (1.0 - 0.6667 * u_mask);",
+    "  col = mix(col, min(col / kept, 1.0), u_boost);",
+    "  vec3 result = col * inside;",
+    "",
+    "  // the stage selector: show an intermediate value instead of the final colour",
+    "  vec3 raw = frame(uv);",
+    "  vec2 g = step(0.9, fract(cuv * 8.0));",
+    "  vec3 uvView = mix(vec3(cuv, 0.25), vec3(1.0), max(g.x, g.y)) * inside;",
+    "",
+    "  vec3 shown = result;",
+    "  if (u_stage < 3.5) shown = phosphor;",
+    "  if (u_stage < 2.5) shown = vec3(scanline) * inside;",
+    "  if (u_stage < 1.5) shown = uvView;",
+    "  if (u_stage < 0.5) shown = raw;",
+    "  gl_FragColor = vec4(shown, 1.0);",
+    "}"
+  ].join("\n");
+
+  var handle = null;
+  var time = 0;
+
+  var ui = DemoKit.controls('[data-demo="crt"]');
+  var perLine = null;
+  var lightKept = null;
+
+  function showReadouts(s) {
+    if (!perLine || !lightKept) return;
+    if (s && s.height) {
+      var dpr = s.dpr || 1;
+      perLine.set((s.height * dpr / lines.value).toFixed(1));
+    }
+    var kept = (1 - 0.3634 * scan.value) * (1 - 0.6667 * mask.value);
+    lightKept.set(boost.value ? '100% (made up)' : Math.round(kept * 100) + '%');
+  }
+  function changed() {
+    if (handle) {
+      showReadouts(handle.state);
+      handle.redraw();
+    }
+  }
+
+  var curve = ui.slider({ label: 'Curvature', min: 0, max: 0.3, step: 0.01, value: 0.1, onInput: changed });
+  var scan = ui.slider({ label: 'Scanlines', min: 0, max: 1, step: 0.05, value: 0.6, onInput: changed });
+  var mask = ui.slider({ label: 'Pixel mask', min: 0, max: 1, step: 0.05, value: 0.4, onInput: changed });
+  var lines = ui.slider({ label: 'Game lines', min: 60, max: 240, step: 10, value: 120, onInput: changed });
+  var boost = ui.toggle({ label: 'Make up brightness', value: true, onChange: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Game frame (low resolution)' },
+      { value: '1', label: '2. Warped UV (curvature)' },
+      { value: '2', label: '3. Scanline weight' },
+      { value: '3', label: '4. Pixel mask' },
+      { value: '4', label: '5. Final CRT' }
+    ],
+    value: '4',
+    onChange: changed
+  });
+  perLine = ui.readout({ label: 'Screen pixels per line' });
+  lightKept = ui.readout({ label: 'Average light' });
+
+  handle = DemoKit.shader('#crt-shader', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 280,
+    maxHeight: 440,
+    label: 'A live fragment shader showing a small low-resolution scene, blue sky, a white cloud, green hills, trees and a hopping red hero, seen through an imitation CRT: the picture is curved with black corners, crossed by dark scanlines and split into red, green and blue columns. Sliders set curvature, scanline strength, mask strength and the number of game lines; a toggle makes up the lost brightness; a stage selector shows the game frame, the warped UVs, the scanline weight, the mask or the final image.',
+    update: function (dt, s) {
+      time = (time + dt) % 3600;
+      if (s.frame % 30 === 0) showReadouts(s);
+    },
+    onResize: function (s) { showReadouts(s); },
+    uniforms: {
+      u_hero: function (s) {
+        var aspect = s.height ? s.width / s.height : 1.6;
+        return [(0.5 + 0.3 * Math.sin(time * 0.6)) * aspect, 0.30 + 0.08 * Math.abs(Math.sin(time * 3.0))];
+      },
+      u_lines: function () { return lines.value; },
+      u_curve: function () { return curve.value; },
+      u_scan: function () { return scan.value; },
+      u_mask: function () { return mask.value; },
+      u_boost: function () { return boost.value ? 1 : 0; },
+      u_maskPx: function (s) { return Math.max(1, Math.round(s.dpr || 1)); },
+      u_stage: function () { return Number(stage.value); }
+    }
+  });
+  showReadouts(handle.state);
+})();
+</script>
+</body>
+</html>

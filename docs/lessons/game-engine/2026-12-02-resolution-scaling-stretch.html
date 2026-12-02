@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resolution scaling: one design size, every screen · Game Dev Daily</title>
+<meta name="description" content="How a game drawn at one base size fills any window by stretching, letterboxing, expanding or integer scaling, in Godot stretch modes and Unity's Canvas Scaler.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-02">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="13">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Resolution scaling: one design size, every screen</h1>
+  <p class="lede">How a game drawn at one base size fills any window by stretching, letterboxing, expanding or integer scaling, in Godot stretch modes and Unity's Canvas Scaler.</p>
+</header>
+
+<section data-section="hook">
+  <p>You draw a small pixel art level and it looks crisp in the editor. On a friend's ultrawide monitor the hero is fat. On a laptop some pixels are two screen pixels wide and their neighbours three, so the art shimmers as the camera moves. On a phone held upright, the enemies at the edges are gone.</p>
+  <p>Every one of these is a choice the engine made for you because you did not make it yourself.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Design once, at a base size</h2>
+  <p>You build the game at one <dfn>base size</dfn> (also called the design or reference resolution): a width and height in your own game pixels. This lesson uses 160 by 90. The player's window can be any size and any shape. <dfn>Resolution scaling</dfn> is the rule that maps the base size onto the window, and it is made of three separate decisions.</p>
+
+  <h3>1. What happens when the shapes differ</h3>
+  <p>A 160 by 90 game is 16:9. A 21:9 window is wider than that, so something has to give:</p>
+  <ul>
+    <li><strong>Stretch:</strong> scale width and height by different amounts. The window is filled, but circles become ovals.</li>
+    <li><strong>Keep:</strong> scale both by the smaller amount and fill the rest with black bars. Bars at the top and bottom are a <dfn>letterbox</dfn>; bars at the sides are a <dfn>pillarbox</dfn>.</li>
+    <li><strong>Expand:</strong> scale both by the smaller amount and show more of the world in the leftover space. Nothing is distorted and there are no bars, but players on different screens see different amounts of the level.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="A 16 by 9 base image is shown on a much wider window in three ways. Stretch fills the window and turns the round sun into an oval. Keep draws the image at its own shape in the middle with bars on the left and right. Expand fills the window by showing extra world on both sides, with the original base area outlined in the middle.">
+      <rect class="d-box" x="270" y="12" width="96" height="54" rx="2"/>
+      <rect class="d-accent-soft" x="270" y="50" width="96" height="16"/>
+      <circle class="d-accent-fill" cx="348" cy="26" r="6"/>
+      <text class="d-text" x="380" y="36">Base size 160 × 90 (16:9)</text>
+      <path class="d-thin" d="M290 70 L115 104"/>
+      <path class="d-thin" d="M318 70 V104"/>
+      <path class="d-thin" d="M346 70 L525 104"/>
+
+      <rect class="d-box" x="20" y="108" width="190" height="82" rx="2"/>
+      <rect class="d-accent-soft" x="20" y="166" width="190" height="24"/>
+      <ellipse class="d-accent-fill" cx="174" cy="128" rx="14" ry="8"/>
+      <text class="d-label" x="115" y="214" text-anchor="middle">Stretch (ignore)</text>
+      <text class="d-muted" x="115" y="232" text-anchor="middle">no bars, shapes distorted</text>
+
+      <rect class="d-box" x="225" y="108" width="190" height="82" rx="2"/>
+      <rect class="d-fill" x="225" y="108" width="22" height="82"/>
+      <rect class="d-fill" x="393" y="108" width="22" height="82"/>
+      <rect class="d-accent-soft" x="247" y="166" width="146" height="24"/>
+      <circle class="d-accent-fill" cx="366" cy="128" r="8"/>
+      <text class="d-label" x="320" y="214" text-anchor="middle">Keep</text>
+      <text class="d-muted" x="320" y="232" text-anchor="middle">same view, bars at the sides</text>
+
+      <rect class="d-box" x="430" y="108" width="190" height="82" rx="2"/>
+      <rect class="d-accent-soft" x="430" y="166" width="190" height="24"/>
+      <circle class="d-accent-fill" cx="571" cy="128" r="8"/>
+      <rect class="d-dash" x="452" y="108" width="146" height="82"/>
+      <path class="d-stroke" d="M440 166 V152 M610 166 V152"/>
+      <circle class="d-stroke" cx="440" cy="148" r="5"/>
+      <circle class="d-stroke" cx="610" cy="148" r="5"/>
+      <text class="d-label" x="525" y="214" text-anchor="middle">Expand</text>
+      <text class="d-muted" x="525" y="232" text-anchor="middle">more world, base area dashed</text>
+    </svg>
+    <figcaption>The same 16:9 game on a 21:9 window. The trees at the edges of the Expand panel are world that the base size never showed.</figcaption>
+  </figure>
+
+  <h3>2. Fractional or whole-number scale</h3>
+  <p>The scale is window size divided by base size: a 400 pixel tall window over a 90 pixel tall game is about 4.44. A game pixel cannot cover 4.44 screen pixels, so some cover 4 and some cover 5. With chunky pixel art that unevenness is visible, and it crawls as things move. <dfn>Integer scaling</dfn> rounds the scale down to a whole number (4 here) and puts the spare screen pixels into bars. Every game pixel is then the same size.</p>
+
+  <h3>3. Where the drawing happens</h3>
+  <figure class="diagram">
+    <svg viewBox="0 0 640 226" role="img" aria-label="Two pipelines. Viewport mode draws the scene into a 160 by 90 image and then enlarges that image to the window with nearest-pixel sampling. Canvas items mode sets a scale transform and draws the scene directly at the window's resolution.">
+      <text class="d-label" x="10" y="20">Viewport mode</text>
+      <rect class="d-box" x="10" y="30" width="130" height="46" rx="6"/>
+      <text class="d-text" x="75" y="50" text-anchor="middle">Draw the scene</text>
+      <text class="d-text" x="75" y="67" text-anchor="middle">at 160 × 90</text>
+      <path class="d-stroke" d="M140 53 H166"/><path class="d-stroke" d="M161 48 L167 53 L161 58"/>
+      <rect class="d-accent-soft" x="170" y="30" width="130" height="46" rx="6"/>
+      <text class="d-text" x="235" y="50" text-anchor="middle">Small image</text>
+      <text class="d-text" x="235" y="67" text-anchor="middle">160 × 90 pixels</text>
+      <path class="d-stroke" d="M300 53 H326"/><path class="d-stroke" d="M321 48 L327 53 L321 58"/>
+      <rect class="d-box" x="330" y="30" width="130" height="46" rx="6"/>
+      <text class="d-text" x="395" y="50" text-anchor="middle">Enlarge × scale</text>
+      <text class="d-text" x="395" y="67" text-anchor="middle">nearest pixel</text>
+      <path class="d-stroke" d="M460 53 H486"/><path class="d-stroke" d="M481 48 L487 53 L481 58"/>
+      <rect class="d-box" x="490" y="30" width="130" height="46" rx="6"/>
+      <text class="d-text" x="555" y="58" text-anchor="middle">Window</text>
+
+      <text class="d-label" x="10" y="114">Canvas items mode</text>
+      <rect class="d-box" x="10" y="124" width="130" height="46" rx="6"/>
+      <text class="d-text" x="75" y="144" text-anchor="middle">Set a transform</text>
+      <text class="d-text" x="75" y="161" text-anchor="middle">× scale, + offset</text>
+      <path class="d-stroke" d="M140 147 H166"/><path class="d-stroke" d="M161 142 L167 147 L161 152"/>
+      <rect class="d-accent-soft" x="170" y="124" width="130" height="46" rx="6"/>
+      <text class="d-text" x="235" y="144" text-anchor="middle">Draw the scene</text>
+      <text class="d-text" x="235" y="161" text-anchor="middle">at full resolution</text>
+      <path class="d-stroke" d="M300 147 H486"/><path class="d-stroke" d="M481 142 L487 147 L481 152"/>
+      <rect class="d-box" x="490" y="124" width="130" height="46" rx="6"/>
+      <text class="d-text" x="555" y="152" text-anchor="middle">Window</text>
+      <text class="d-muted" x="10" y="196">Viewport: cheap, and every pixel stays chunky, text included.</text>
+      <text class="d-muted" x="10" y="214">Canvas items: curves and text are sharp, and sprites can sit between pixels.</text>
+    </svg>
+    <figcaption>Both modes use the same base size and the same aspect rules. They differ only in what resolution the scene is rasterised at.</figcaption>
+  </figure>
+
+  <h3>Godot 4: one set of settings for everything</h3>
+  <p>In Project Settings, <code>display/window/size/viewport_width</code> and <code>viewport_height</code> are the base size. Under <code>display/window/stretch</code>:</p>
+  <ul>
+    <li><code>mode</code>: <code>disabled</code> (no scaling), <code>canvas_items</code> or <code>viewport</code>, the two pipelines above.</li>
+    <li><code>aspect</code>: <code>ignore</code> (stretch), <code>keep</code>, <code>keep_width</code>, <code>keep_height</code> or <code>expand</code>. <code>keep_height</code> means "always show the base height": a wider window shows more to the sides, a taller one gets bars. <code>keep_width</code> is the same turned on its side.</li>
+    <li><code>scale_mode</code>: <code>fractional</code> or <code>integer</code>. Integer scaling arrived in Godot 4.2.</li>
+  </ul>
+  <p>At runtime the same values live on the root <code>Window</code> as <code>content_scale_size</code>, <code>content_scale_mode</code>, <code>content_scale_aspect</code> and <code>content_scale_stretch</code>. Godot's current class reference says projects created with 4.7 or later start on <code>canvas_items</code> and <code>expand</code>; the setting's own default is <code>disabled</code>, so check what your project actually uses.</p>
+
+  <h3>Unity: the world and the UI scale separately</h3>
+  <p>Unity has no single stretch setting. The world is drawn by a camera that works in world units, so it already fills any window. An orthographic camera's <code>orthographicSize</code> is half the visible height, so every window shows the same height of world and the width follows the window's shape. That behaves like Godot's <code>keep_height</code>, except a tall window gets no bars: it cuts off the sides.</p>
+  <p>For pixel art, the URP 2D <strong>Pixel Perfect Camera</strong> component adds a Reference Resolution, integer scaling and a Crop Frame setting (Pillarbox, Letterbox, Windowbox or Stretch Fill) that chooses where the bars go.</p>
+  <p>The UI is scaled by the <code>CanvasScaler</code> on the root canvas. With <code>uiScaleMode</code> set to <code>ScaleWithScreenSize</code> you give a <code>referenceResolution</code> and a <code>screenMatchMode</code>:</p>
+  <ul>
+    <li><code>Expand</code>: scale = the smaller of the width and height ratios. The canvas is never smaller than the reference, like Godot's expand.</li>
+    <li><code>Shrink</code>: the larger ratio. Some of the reference area falls off screen.</li>
+    <li><code>MatchWidthOrHeight</code>: a blend controlled by <code>matchWidthOrHeight</code>, 0 for width and 1 for height. The source blends in powers of two, so twice as wide and half as tall at 0.5 gives exactly 1:</li>
+  </ul>
+<pre><code>scale = 2 ^ lerp(log2(screenW / refW), log2(screenH / refH), match)</code></pre>
+
+  <h3>Who owns it, and in what order</h3>
+  <p>The window owns the conversion; your game code works only in base units. On a resize the engine first recomputes the scale and visible game area (Godot then emits the viewport's <code>size_changed</code> signal; Unity's <code>CanvasScaler</code> recomputes in its own <code>Update</code> every frame). Then anchored UI is laid out inside that area, as in the previous lesson. With <code>keep</code> the area never changes; with <code>expand</code> it does, and anything not anchored drifts.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Pixel art: viewport mode, keep or expand, integer scale. Smooth art or 3D: canvas items with expand, and anchor the HUD to its corners.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>The box is a game window showing a 160 by 90 game. Drag its round corner handle, use the arrow keys after clicking it, or press a shape button. Start with Keep and watch the bars move from the sides to the top as the window turns tall. Switch to Expand to see the hidden trees, then to Ignore to squash the sun.</p>
+  <p>Then make the window a little larger than 160 by 90: in viewport mode with a fractional scale, the walking hero's pixels change width. Integer scale stops the wobble at the price of wider bars. Finally pick the Unity model and move the Match slider: the HUD scales independently of the world.</p>
+
+  <figure class="demo wide" data-demo="stretch">
+    <canvas id="stretch"></canvas>
+    <figcaption>The dashed outline is the 160 by 90 base area. Bars are black. The Godot model follows the engine's own sizing rules; the Unity model is an orthographic camera plus a Canvas Scaler. The model leaves out the stretch scale multiplier, high-DPI screens, Godot's behaviour without a camera (extra space appears on the right and bottom), and the Pixel Perfect Camera.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua follows Godot's stretch rules with the demo's numbers: a 160 by 90 base, a sun at (130, 20), ground at 70, three trees and a HUD in the top corners. <code>fit</code> is the whole idea; the rest draws the scene. Change the three settings at the top and resize the window. LÖVE scales the font's texture rather than redrawing it, so text stays blocky in both modes.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Resolution scaling by hand, following Godot's stretch rules. Resize the window.</span>
+local BASE_W, BASE_H = 160, 90   <span class="c">-- the size the game is designed at</span>
+local ASPECT = "keep"            <span class="c">-- ignore, keep, keep_width, keep_height or expand</span>
+local INTEGER = false            <span class="c">-- true: only whole-number scales</span>
+local MODE = "viewport"          <span class="c">-- viewport or canvas_items</span>
+local TREES = { -24, 96, 176 }   <span class="c">-- two of these are outside the base area</span>
+local player = { x = 30, dir = 1 }
+local canvas, canvasW, canvasH
+
+<span class="c">-- Game pixels shown (viewW, viewH), and where they land in the window.</span>
+local function fit(winW, winH)
+  local baseAspect, winAspect = BASE_W / BASE_H, winW / winH
+  local viewW, viewH, outW, outH = BASE_W, BASE_H, winW, winH
+  if ASPECT == "ignore" or winAspect == baseAspect then
+    <span class="c">-- keep the defaults: the base size covers the whole window</span>
+  elseif winAspect &gt; baseAspect then               <span class="c">-- window is wider than the game</span>
+    if ASPECT == "keep_height" or ASPECT == "expand" then
+<span class="k">      viewW = BASE_H * winAspect                    -- show more world at the sides</span>
+    else
+<span class="k">      outW = winH * baseAspect                      -- bars left and right</span>
+    end
+  else                                              <span class="c">-- window is taller than the game</span>
+    if ASPECT == "keep_width" or ASPECT == "expand" then
+      viewH = BASE_W / winAspect                    <span class="c">-- show more world above and below</span>
+    else
+      outH = winW / baseAspect                      <span class="c">-- bars top and bottom</span>
+    end
+  end
+  viewW, viewH = math.floor(viewW), math.floor(viewH)
+  outW, outH = math.floor(outW), math.floor(outH)
+  if INTEGER then
+<span class="k">    local k = math.max(1, math.min(math.floor(outW / viewW), math.floor(outH / viewH)))</span>
+    outW, outH = viewW * k, viewH * k
+  end
+  local x = (outW &lt; winW) and math.floor((winW - outW) / 2 + 0.5) or 0
+  local y = (outH &lt; winH) and math.floor((winH - outH) / 2 + 0.5) or 0
+  return viewW, viewH, x, y, outW, outH
+end
+
+local function drawGame(viewW, viewH)
+  local cx, cy = (viewW - BASE_W) / 2, (viewH - BASE_H) / 2   <span class="c">-- centre, like a camera</span>
+  love.graphics.setColor(0.56, 0.77, 0.94)
+  love.graphics.rectangle("fill", 0, 0, viewW, viewH)         <span class="c">-- sky</span>
+  love.graphics.setColor(1, 0.82, 0.25)
+  love.graphics.circle("fill", cx + 130, cy + 20, 10)         <span class="c">-- sun</span>
+  love.graphics.setColor(0.31, 0.6, 0.29)
+  love.graphics.rectangle("fill", 0, cy + 70, viewW, viewH)   <span class="c">-- ground</span>
+  for _, tx in ipairs(TREES) do
+    love.graphics.setColor(0.48, 0.31, 0.16)
+    love.graphics.rectangle("fill", cx + tx, cy + 60, 4, 10)
+    love.graphics.setColor(0.18, 0.43, 0.23)
+    love.graphics.circle("fill", cx + tx + 2, cy + 54, 8)
+  end
+  love.graphics.setColor(0.85, 0.25, 0.23)
+  love.graphics.rectangle("fill", cx + player.x, cy + 58, 8, 12)   <span class="c">-- the hero</span>
+  love.graphics.setColor(0.11, 0.16, 0.23)
+  love.graphics.print("HP 3", 4, 4)                           <span class="c">-- HUD: anchored to the view</span>
+  local font = love.graphics.getFont()
+  love.graphics.print("1-1", viewW - 4 - font:getWidth("1-1"), 4)
+end
+
+function love.load()
+  love.graphics.setDefaultFilter("nearest", "nearest")   <span class="c">-- chunky pixels when enlarged</span>
+  love.graphics.setNewFont(8)
+  love.window.setMode(640, 360, { resizable = true })
+end
+
+function love.update(dt)
+  player.x = player.x + 15 * dt * player.dir
+  if player.x &gt; 122 then player.x, player.dir = 122, -1 end
+  if player.x &lt; 30 then player.x, player.dir = 30, 1 end
+end
+
+function love.draw()
+  local winW, winH = love.graphics.getDimensions()
+  local viewW, viewH, x, y, outW, outH = fit(winW, winH)
+  love.graphics.clear(0, 0, 0)                     <span class="c">-- whatever stays black is a bar</span>
+  if MODE == "viewport" then
+    if canvasW ~= viewW or canvasH ~= viewH then   <span class="c">-- the game area changed size</span>
+      canvas = love.graphics.newCanvas(viewW, viewH)
+      canvasW, canvasH = viewW, viewH
+    end
+    love.graphics.setCanvas(canvas)
+    drawGame(viewW, viewH)
+    love.graphics.setCanvas()
+    love.graphics.setColor(1, 1, 1)
+<span class="k">    love.graphics.draw(canvas, x, y, 0, outW / viewW, outH / viewH)</span>
+  else
+    love.graphics.setScissor(x, y, outW, outH)
+    love.graphics.push()
+    love.graphics.translate(x, y)
+<span class="k">    love.graphics.scale(outW / viewW, outH / viewH)</span>
+    drawGame(viewW, viewH)
+    love.graphics.pop()
+    love.graphics.setScissor()
+  end
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4.2 or later (content_scale_stretch arrived in 4.2).</span>
+<span class="c"># New scene with a Node2D root, attach this script, run it and resize the window.</span>
+<span class="c"># In a real project, set these once in Project Settings &gt; Display &gt; Window &gt; Stretch.</span>
+extends Node2D
+
+const BASE := Vector2i(160, 90)
+var player_x := 30.0
+var dir := 1.0
+
+func _ready() -&gt; void:
+    var win := get_window()
+<span class="k">    win.content_scale_size = BASE
+    win.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT      # or _CANVAS_ITEMS
+    win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP      # or _EXPAND, _IGNORE...
+    win.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL  # or _INTEGER</span>
+    win.min_size = BASE   <span class="c"># integer scaling clips below the base size</span>
+    get_viewport().size_changed.connect(_on_size_changed)
+    _on_size_changed()
+
+func _on_size_changed() -&gt; void:
+    <span class="c"># The game area in base pixels. Only keep_width, keep_height and expand change it.</span>
+    print("window ", get_window().size, "  game area ", get_viewport().get_visible_rect().size)
+
+func _process(delta: float) -&gt; void:
+    player_x += 15.0 * delta * dir
+    if player_x &gt; 122.0: dir = -1.0
+    if player_x &lt; 30.0: dir = 1.0
+    queue_redraw()
+
+func _draw() -&gt; void:
+    <span class="c"># Drawn in base pixels. Without a Camera2D, expand adds space on the right and bottom.</span>
+    draw_rect(Rect2(0, 0, 160, 90), Color(0.56, 0.77, 0.94))
+    draw_circle(Vector2(130, 20), 10, Color(1, 0.82, 0.25))
+    draw_rect(Rect2(0, 70, 160, 20), Color(0.31, 0.6, 0.29))
+    draw_rect(Rect2(player_x, 58, 8, 12), Color(0.85, 0.25, 0.23))</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 / 2022 LTS, uGUI. Put this on the root Canvas (GameObject &gt; UI &gt; Canvas),</span>
+<span class="c">// press Play and change the Game view size. Watch the Console.</span>
+using UnityEngine;
+using UnityEngine.UI;
+
+[RequireComponent(typeof(CanvasScaler))]
+public class ResolutionSetup : MonoBehaviour
+{
+    const float BaseW = 160f, BaseH = 90f;
+    const float PixelsPerUnit = 16f;   <span class="c">// sprite pixels in one world unit</span>
+    int lastW, lastH;
+
+    void Start()
+    {
+        <span class="c">// The world: an orthographic camera always shows the same height.</span>
+        Camera cam = Camera.main;
+        cam.orthographic = true;
+<span class="k">        cam.orthographicSize = BaseH / 2f / PixelsPerUnit;   // half the height, in units</span>
+
+        <span class="c">// The UI: scale the whole canvas from a reference resolution.</span>
+        var scaler = GetComponent&lt;CanvasScaler&gt;();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(BaseW, BaseH);
+<span class="k">        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+        scaler.matchWidthOrHeight = 1f;   // 0 follows width, 1 follows height</span>
+    }
+
+    void Update()
+    {
+        if (Screen.width == lastW &amp;&amp; Screen.height == lastH) return;
+        lastW = Screen.width;
+        lastH = Screen.height;
+        Camera cam = Camera.main;
+        float shownW = cam.orthographicSize * 2f * cam.aspect * PixelsPerUnit;
+        float uiScale = GetComponent&lt;Canvas&gt;().scaleFactor;   <span class="c">// may lag one frame</span>
+        Debug.Log($"window {lastW} x {lastH}, world shown {shownW:F0} x {BaseH} px, UI scale {uiScale:F2}");
+    }
+}</code></pre>
+  </div>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Fractional scale on pixel art.</strong> Uneven pixels hide in screenshots and show in motion. Use integer scaling, or accept it knowingly.</li>
+    <li><strong>Windows smaller than the base size.</strong> Godot's documentation warns that integer scaling then clips the picture, and suggests setting the window's minimum size to the base size, as the GDScript tab does.</li>
+    <li><strong>Placing things from the window size.</strong> Spawning an enemy "just off the right edge" using the operating system window width puts it in the wrong place once scaling is on. Ask for the visible game area instead: <code>get_viewport().get_visible_rect()</code> in Godot, or convert the screen corners with the camera in Unity.</li>
+    <li><strong>Expand reveals what you did not design.</strong> Wide players see past the level's edge, and tall players may see spawn points. Design for the widest and tallest shapes you support, or limit the camera.</li>
+    <li><strong>A Canvas Scaler left on Constant Pixel Size.</strong> UI elements keep their pixel size, so a HUD built at 1080p looks tiny at 4K. Choose Scale With Screen Size unless you want that.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>"Letterbox" comes from showing wide films on narrower TV screens, with bars at the top and bottom. Emulators for older consoles commonly offer an integer scaling option for the same reason as Godot's, so every original pixel is the same size. Unity's Pixel Perfect Camera began as a separate 2D package and is now part of URP's 2D tools.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Find your project's base size and its aspect and scale settings (Godot: Project Settings, Display, Window; Unity: the main camera and the root Canvas Scaler). Run the game in four window shapes: 16:9, 4:3, 21:9 and 9:16 upright. Write down what each one shows that the others do not.</p>
+  <p>You are done when no gameplay-critical object is hidden in any of the four, nothing is distorted, and the HUD text is readable at both 1280 by 720 and the largest window your screen allows.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Design at one base size and let the engine map it to the window. Game code should work in base units.</li>
+    <li>When shapes differ you stretch, keep (with bars) or expand (show more world). Each has a cost.</li>
+    <li>Integer scaling keeps pixel art even by turning spare screen pixels into bars.</li>
+    <li>Viewport mode draws small then enlarges; canvas items mode draws at full resolution through a transform.</li>
+    <li>Godot scales world and UI with one stretch setting. Unity sizes the world through the camera and the UI through the Canvas Scaler.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we leave the screen for physics: static, kinematic and rigid bodies, and who is responsible for moving each one.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine contributors, <cite><a href="https://github.com/godotengine/godot/blob/master/scene/main/window.cpp">window.cpp</a></cite>, the function <code>Window::_update_viewport_size</code>. The exact sizing, bar and integer rules the demo and the Lua copy.</li>
+    <li>Godot Engine contributors, class reference <cite><a href="https://github.com/godotengine/godot/blob/master/doc/classes/Window.xml">Window.xml</a></cite> and <cite><a href="https://github.com/godotengine/godot/blob/master/doc/classes/ProjectSettings.xml">ProjectSettings.xml</a></cite>. The <code>content_scale_*</code> names, the <code>display/window/stretch</code> settings, the 4.7 defaults and the clipping warning.</li>
+    <li>Unity Technologies, <cite><a href="https://github.com/Unity-Technologies/uGUI/blob/2018.4/UnityEngine.UI/UI/Core/Layout/CanvasScaler.cs">CanvasScaler.cs</a></cite> in the uGUI source, 2018.4 branch. The match, expand and shrink formulas. An older version of the package; the API used here is unchanged in the versions this lesson targets, but check your own.</li>
+    <li>Unity Technologies, <cite>Pixel Perfect Camera component reference for URP</cite>, Unity 6 manual. Seen in search results only; not opened in this session.</li>
+    <li>Godot Engine documentation, <cite>Multiple resolutions</cite>. The full guide to stretch settings. Not checked in this session.</li>
+    <li>Godot Engine team, <cite>Godot 4.2 arrives in style</cite>, release announcement, for integer scaling. Not opened in this session.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var BW = 160, BH = 90;            // base size in game pixels
+  var TREES = [-24, 96, 176];
+  var OX = 10, OY = 10;             // where the simulated window sits on the canvas
+  var SPRITE = [
+    '..RRRR..',
+    '.RRRRRR.',
+    '.SSSSSS.',
+    '.SKSSKS.',
+    '.SSSSSS.',
+    '..BBBB..',
+    '.BBBBBB.',
+    'SBBBBBBS',
+    'SBBBBBBS',
+    '..BBBB..',
+    '..B..B..',
+    '.KK..KK.'
+  ];
+  var PAL = { R: '#d8403a', S: '#f2c08a', K: '#22252b', B: '#3a5fc8' };
+
+  var sprite = document.createElement('canvas');
+  sprite.width = 8;
+  sprite.height = 12;
+  (function () {
+    var c = sprite.getContext('2d');
+    for (var y = 0; y < SPRITE.length; y++) {
+      for (var x = 0; x < 8; x++) {
+        var ch = SPRITE[y].charAt(x);
+        if (PAL[ch]) { c.fillStyle = PAL[ch]; c.fillRect(x, y, 1, 1); }
+      }
+    }
+  })();
+
+  var sceneCv = document.createElement('canvas');
+  var sctx = sceneCv.getContext('2d');
+  var winCv = document.createElement('canvas');
+  var wctx = winCv.getContext('2d');
+
+  var win = { w: 300, h: 200 };
+  var placed = false;
+  var bounds = { maxW: 300, maxH: 200 };
+  var player = { x: 30, dir: 1 };
+  var resizing = false;
+  var handle = null;
+  var last = {};
+
+  function refresh() { if (handle) handle.redraw(); }
+
+  var ui = DemoKit.controls('[data-demo="stretch"]');
+  var engine = ui.select({
+    label: 'Engine model',
+    options: [
+      { value: 'godot', label: 'Godot stretch settings' },
+      { value: 'unity', label: 'Unity camera + Canvas Scaler' }
+    ],
+    value: 'godot', onChange: refresh
+  });
+  var aspect = ui.select({
+    label: 'Aspect (Godot)',
+    options: ['ignore', 'keep', 'keep_width', 'keep_height', 'expand'],
+    value: 'keep', onChange: refresh
+  });
+  var mode = ui.select({
+    label: 'Mode (Godot)',
+    options: ['viewport', 'canvas_items'],
+    value: 'viewport', onChange: refresh
+  });
+  var integer = ui.toggle({ label: 'Integer scale (Godot)', value: false, onChange: refresh });
+  var match = ui.slider({ label: 'Match width or height (Unity)', min: 0, max: 1, step: 0.1, value: 1, onInput: refresh });
+  var showBase = ui.toggle({ label: 'Outline the base area', value: true, onChange: refresh });
+  ui.button({ label: '16:9', onClick: function () { preset(16 / 9); } });
+  ui.button({ label: '4:3', onClick: function () { preset(4 / 3); } });
+  ui.button({ label: '21:9', onClick: function () { preset(21 / 9); } });
+  ui.button({ label: '9:16 upright', onClick: function () { preset(9 / 16); } });
+  ui.button({ label: '160 × 90', onClick: function () { setWin(BW, BH); } });
+  var rWin = ui.readout({ label: 'Window' });
+  var rScale = ui.readout({ label: 'Scale' });
+  var rView = ui.readout({ label: 'Game area shown' });
+  var rBars = ui.readout({ label: 'Bars' });
+
+  function setReadout(r, key, text) {
+    if (last[key] !== text) { last[key] = text; r.set(text); }
+  }
+
+  function setWin(w, h) {
+    win.w = Math.round(DemoKit.clamp(w, 40, bounds.maxW));
+    win.h = Math.round(DemoKit.clamp(h, 30, bounds.maxH));
+    refresh();
+  }
+
+  function preset(a) {
+    var w = bounds.maxW;
+    var h = w / a;
+    if (h > bounds.maxH) { h = bounds.maxH; w = h * a; }
+    setWin(w, h);
+  }
+
+  // A direct port of Godot's Window::_update_viewport_size (content scale factor 1).
+  function fitGodot(ww, wh) {
+    var a = aspect.value;
+    var baseAspect = BW / BH, winAspect = ww / wh;
+    var vw = BW, vh = BH, sw = ww, sh = wh;
+    if (a === 'ignore' || Math.abs(baseAspect - winAspect) < 1e-6) {
+      // base size covers the whole window
+    } else if (winAspect > baseAspect) {
+      if (a === 'keep_height' || a === 'expand') vw = BH * winAspect;
+      else sw = wh * baseAspect;
+    } else {
+      if (a === 'keep_width' || a === 'expand') vh = BW / winAspect;
+      else sh = ww / baseAspect;
+    }
+    vw = Math.floor(vw); vh = Math.floor(vh);
+    sw = Math.floor(sw); sh = Math.floor(sh);
+    if (integer.value) {
+      var k = Math.max(1, Math.min(Math.floor(sw / vw), Math.floor(sh / vh)));
+      sw = vw * k; sh = vh * k;
+    }
+    var mx = sw < ww ? Math.round((ww - sw) / 2) : 0;
+    var my = sh < wh ? Math.round((wh - sh) / 2) : 0;
+    return { vw: vw, vh: vh, sw: sw, sh: sh, mx: mx, my: my };
+  }
+
+  // Unity's CanvasScaler, ScaleWithScreenSize + MatchWidthOrHeight.
+  function unityUiScale(ww, wh) {
+    var lw = Math.log(ww / BW) / Math.LN2;
+    var lh = Math.log(wh / BH) / Math.LN2;
+    return Math.pow(2, DemoKit.lerp(lw, lh, match.value));
+  }
+
+  function drawHud(c, w, k) {
+    c.fillStyle = '#1c2a3a';
+    c.font = 'bold ' + (8 * k) + 'px monospace';
+    c.textBaseline = 'top';
+    c.textAlign = 'left';
+    c.fillText('HP 3', 4 * k, 4 * k);
+    c.textAlign = 'right';
+    c.fillText('1-1', w - 4 * k, 4 * k);
+    c.textAlign = 'left';
+  }
+
+  // Draws the game in game-pixel coordinates. cx, cy centre the base area in the view.
+  function drawScene(c, vw, vh, cx, cy, withHud, snap) {
+    c.fillStyle = '#8ec5ef';
+    c.fillRect(0, 0, vw, vh);
+    c.fillStyle = '#ffd23f';
+    c.beginPath();
+    c.arc(cx + 130, cy + 20, 10, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#4f9a4a';
+    c.fillRect(0, cy + 70, vw, vh);
+    for (var i = 0; i < TREES.length; i++) {
+      var tx = TREES[i];
+      c.fillStyle = '#7a4f2a';
+      c.fillRect(cx + tx, cy + 60, 4, 10);
+      c.fillStyle = '#2f6e3a';
+      c.beginPath();
+      c.arc(cx + tx + 2, cy + 54, 8, 0, Math.PI * 2);
+      c.fill();
+    }
+    var px = snap ? Math.round(cx + player.x) : cx + player.x;
+    var py = snap ? Math.round(cy + 58) : cy + 58;
+    c.imageSmoothingEnabled = false;
+    c.drawImage(sprite, px, py, 8, 12);
+    if (withHud) drawHud(c, vw, 1);
+  }
+
+  function fmt(n) { return (Math.round(n * 100) / 100).toFixed(2); }
+
+  // Renders the simulated window into winCv (1 canvas pixel = 1 window pixel)
+  // and returns where the base area landed.
+  function renderWindow() {
+    var ww = win.w, wh = win.h;
+    if (winCv.width !== ww || winCv.height !== wh) { winCv.width = ww; winCv.height = wh; }
+    wctx.setTransform(1, 0, 0, 1, 0, 0);
+    wctx.fillStyle = '#000000';
+    wctx.fillRect(0, 0, ww, wh);
+
+    if (engine.value === 'godot') {
+      var f = fitGodot(ww, wh);
+      var cx = (f.vw - BW) / 2, cy = (f.vh - BH) / 2;
+      var sx = f.sw / f.vw, sy = f.sh / f.vh;
+      if (mode.value === 'viewport') {
+        if (sceneCv.width !== f.vw || sceneCv.height !== f.vh) {
+          sceneCv.width = f.vw;
+          sceneCv.height = f.vh;
+        }
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        drawScene(sctx, f.vw, f.vh, cx, cy, true, true);
+        wctx.imageSmoothingEnabled = false;
+        wctx.drawImage(sceneCv, f.mx, f.my, f.sw, f.sh);
+      } else {
+        wctx.save();
+        wctx.beginPath();
+        wctx.rect(f.mx, f.my, f.sw, f.sh);
+        wctx.clip();
+        wctx.setTransform(sx, 0, 0, sy, f.mx, f.my);
+        drawScene(wctx, f.vw, f.vh, cx, cy, true, false);
+        wctx.restore();
+      }
+      setReadout(rScale, 's', Math.abs(sx - sy) < 0.005 ? '× ' + fmt(sx) : '× ' + fmt(sx) + ' wide, × ' + fmt(sy) + ' tall');
+      setReadout(rView, 'v', f.vw + ' × ' + f.vh + ' game px');
+      var bars = [];
+      if (f.mx > 0) bars.push('left and right ' + f.mx + ' px');
+      if (f.my > 0) bars.push('top and bottom ' + f.my + ' px');
+      if (f.sw > ww || f.sh > wh) bars.push('picture clipped');
+      setReadout(rBars, 'b', bars.length ? bars.join(', ') : 'none');
+      return { x: f.mx + cx * sx, y: f.my + cy * sy, w: BW * sx, h: BH * sy };
+    }
+
+    // Unity model: orthographic camera with a fixed height, plus a Canvas Scaler for the HUD.
+    var k = wh / BH;
+    var vw = ww / k;
+    var cxu = (vw - BW) / 2;
+    wctx.save();
+    wctx.setTransform(k, 0, 0, k, 0, 0);
+    drawScene(wctx, vw, BH, cxu, 0, false, false);
+    wctx.restore();
+    var u = unityUiScale(ww, wh);
+    drawHud(wctx, ww, u);
+    setReadout(rScale, 's', 'world × ' + fmt(k) + ', UI × ' + fmt(u));
+    setReadout(rView, 'v', Math.round(vw) + ' × ' + BH + ' game px');
+    setReadout(rBars, 'b', vw < BW ? 'none, sides cut off' : 'none');
+    return { x: cxu * k, y: 0, w: BW * k, h: BH * k };
+  }
+
+  function computeBounds(s) {
+    bounds.maxW = Math.max(60, Math.floor(s.width - OX - 24));
+    bounds.maxH = Math.max(40, Math.floor(s.height - OY - 54));
+    if (!placed) {
+      placed = true;
+      var h = Math.round(bounds.maxH * 0.9);
+      win.h = h;
+      win.w = Math.min(bounds.maxW, Math.round(h * 1.45));
+    }
+    win.w = Math.round(DemoKit.clamp(win.w, 40, bounds.maxW));
+    win.h = Math.round(DemoKit.clamp(win.h, 30, bounds.maxH));
+  }
+
+  function draw(ctx, s) {
+    var c = s.colors;
+    var base = renderWindow();
+    setReadout(rWin, 'w', win.w + ' × ' + win.h + ' px (' + (win.w / win.h).toFixed(2) + ':1)');
+
+    ctx.fillStyle = c.surface2;
+    ctx.fillRect(0, 0, s.width, s.height);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(winCv, OX, OY, win.w, win.h);
+    ctx.strokeStyle = c.ink2;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(OX - 0.5, OY - 0.5, win.w + 1, win.h + 1);
+
+    if (showBase.value) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(OX, OY, win.w, win.h);
+      ctx.clip();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = c.topic;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(OX + base.x, OY + base.y, base.w, base.h);
+      ctx.restore();
+    }
+
+    var hx = OX + win.w, hy = OY + win.h;
+    ctx.beginPath();
+    ctx.arc(hx, hy, resizing ? 11 : 9, 0, Math.PI * 2);
+    ctx.fillStyle = c.topic;
+    ctx.fill();
+    ctx.strokeStyle = c.surface;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = c.ink2;
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Window ' + win.w + ' × ' + win.h + '. Drag the corner.', OX, hy + 14);
+  }
+
+  handle = DemoKit.canvas('#stretch', {
+    aspect: 16 / 10,
+    minHeight: 280,
+    maxHeight: 520,
+    drag: true,
+    keys: true,
+    label: 'A simulated game window showing a 160 by 90 pixel game. Drag the corner handle or use the arrow keys to resize the window, and use the controls to change how the game is scaled into it.',
+    onResize: computeBounds,
+    update: function (dt) {
+      player.x += 15 * dt * player.dir;
+      if (player.x > 122) { player.x = 122; player.dir = -1; }
+      if (player.x < 30) { player.x = 30; player.dir = 1; }
+    },
+    onDown: function (p) {
+      var dx = p.x - (OX + win.w), dy = p.y - (OY + win.h);
+      if (dx * dx + dy * dy <= 24 * 24) resizing = true;
+    },
+    onMove: function (p) {
+      if (resizing && p.down) setWin(p.x - OX, p.y - OY);
+    },
+    onUp: function () { resizing = false; },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'arrowleft') setWin(win.w - 8, win.h);
+      else if (key === 'arrowright') setWin(win.w + 8, win.h);
+      else if (key === 'arrowup') setWin(win.w, win.h - 8);
+      else if (key === 'arrowdown') setWin(win.w, win.h + 8);
+    },
+    draw: draw
+  });
+})();
+</script>
+</body>
+</html>

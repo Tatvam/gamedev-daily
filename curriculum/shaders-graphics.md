@@ -59,7 +59,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 - [x] **Pixelation** — How snapping UVs to a grid lowers the apparent resolution. Demo: a pixel size slider pixelates an animated scene. (published 2026-11-29, pixelation-snapped-uvs)
 - [x] **Vignette** — How darkening towards the edges focuses attention on the centre. Demo: sliders for radius, softness and strength shape the vignette. (published 2026-11-30, vignette-darkened-edges)
 - [x] **Chromatic aberration** — How sampling the red, green and blue channels at slightly different offsets imitates a lens. Demo: a strength slider and a radial toggle split the colours of a scene. (published 2026-12-01, chromatic-aberration-split)
-- [ ] **CRT and scanlines** — How scanlines, screen curvature and a pixel mask imitate an old television. Demo: toggles and sliders for each part build up the look step by step.
+- [x] **CRT and scanlines** — How scanlines, screen curvature and a pixel mask imitate an old television. Demo: toggles and sliders for each part build up the look step by step. (published 2026-12-02, crt-scanlines-mask)
 - [ ] **Blur** — How averaging neighbouring samples blurs an image and why a Gaussian blur is split into two passes. Demo: a radius slider blurs a scene with a toggle between box and Gaussian weights.
 - [ ] **Bloom** — How extracting bright areas, blurring them and adding them back makes lights glow. Demo: sliders for threshold, radius and intensity come with a view that shows each stage.
 - [ ] **Gamma and linear colour** — Why lighting maths must happen in linear space and how gamma correction converts the result for display. Demo: an A/B view blends colours and lights with and without gamma correction.
