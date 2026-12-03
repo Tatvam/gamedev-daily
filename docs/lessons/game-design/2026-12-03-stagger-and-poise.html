@@ -1,0 +1,666 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stagger and poise: who gets interrupted, and when · Game Dev Daily</title>
+<meta name="description" content="How a poise meter decides when a hit interrupts an enemy, and how poise damage, recovery and armoured attacks give a fight its rhythm.">
+<meta name="gdd:topic" content="game-design">
+<meta name="gdd:date" content="2026-12-03">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-design">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Stagger and poise: who gets interrupted, and when</h1>
+  <p class="lede">How a poise meter decides when a hit interrupts an enemy, and how poise damage, recovery and armoured attacks give a fight its rhythm.</p>
+</header>
+
+<section data-section="hook">
+  <p>In one game, every sword hit makes the knight flinch, so you tap the attack button until it dies without ever swinging back. In another, the knight ignores your hits completely and the fight becomes a trade of damage. Neither one feels like a fight.</p>
+  <p>Most action games sit between those extremes, held there by a number called poise.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Interruption is a resource</h2>
+  <p>A <dfn>stagger</dfn> (also called a flinch or hit stun) is a reaction that cancels what a character was doing. If an enemy is winding up a swing and gets staggered, the swing never happens.</p>
+  <p>If every hit staggers, whoever hits first wins, and the enemy can be held in place forever. That is called a <dfn>stun-lock</dfn>. If nothing staggers, attacks never interact: both sides just trade damage.</p>
+  <p><dfn>Poise</dfn> is the middle ground. It is a meter of how much interruption a character can absorb. Each hit deals <dfn>poise damage</dfn> as well as normal damage. While poise stays above zero, hits hurt but do not interrupt. When it reaches zero, the character staggers, and then the meter refills.</p>
+  <p>Three numbers decide how that feels:</p>
+  <ul>
+    <li><strong>Poise damage per hit</strong>, compared with the maximum, sets how many hits it takes to break through. Heavy attacks usually deal more.</li>
+    <li><strong>Recovery</strong>: after a short delay with no hits, poise refills. This rewards hits that come close together (a combo) over scattered pokes.</li>
+    <li><strong>Stagger length</strong>: how long the opening lasts once poise breaks.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 304" role="img" aria-label="Two graphs of an enemy's poise, from 60 down to 0, over two seconds. Top: three light hits 0.3 seconds apart take 20 poise each and reach zero, the enemy staggers for 0.8 seconds and poise refills. Bottom: light hits one second apart; after each hit poise waits 0.5 seconds, then refills to 60 before the next hit, so it never reaches zero.">
+      <text class="d-text" x="12" y="22">Three light hits, 0.3 s apart: no time to recover</text>
+      <text class="d-muted" x="80" y="45" text-anchor="end">60</text>
+      <text class="d-muted" x="80" y="134" text-anchor="end">0</text>
+      <path class="d-thin" d="M90 130 H590"/>
+      <rect class="d-accent-soft" x="290" y="96" width="200" height="34"/>
+      <text class="d-text" x="390" y="118" text-anchor="middle">staggered 0.8 s</text>
+      <path class="d-accent" d="M90 40 H140 V70 H215 V100 H290 V130 M490 130 V40 H590"/>
+      <circle class="d-accent-fill" cx="140" cy="40" r="4"/>
+      <circle class="d-accent-fill" cx="215" cy="70" r="4"/>
+      <circle class="d-accent-fill" cx="290" cy="100" r="4"/>
+      <text class="d-muted" x="540" y="32" text-anchor="middle">refilled</text>
+
+      <text class="d-text" x="12" y="164">Light hits 1 s apart: poise refills between them</text>
+      <text class="d-muted" x="80" y="185" text-anchor="end">60</text>
+      <text class="d-muted" x="80" y="274" text-anchor="end">0</text>
+      <path class="d-thin" d="M90 270 H590"/>
+      <rect class="d-fill" x="140" y="214" width="125" height="56"/>
+      <text class="d-muted" x="202" y="262" text-anchor="middle">0.5 s wait</text>
+      <rect class="d-fill" x="390" y="214" width="125" height="56"/>
+      <text class="d-muted" x="452" y="262" text-anchor="middle">0.5 s wait</text>
+      <path class="d-accent" d="M90 180 H140 V210 H265 L390 180 V210 H515 L590 192"/>
+      <circle class="d-accent-fill" cx="140" cy="180" r="4"/>
+      <circle class="d-accent-fill" cx="390" cy="180" r="4"/>
+      <text class="d-muted" x="326" y="228" text-anchor="middle">refills</text>
+
+      <g text-anchor="middle">
+        <text class="d-muted" x="90" y="294">0</text>
+        <text class="d-muted" x="215" y="294">0.5</text>
+        <text class="d-muted" x="340" y="294">1</text>
+        <text class="d-muted" x="465" y="294">1.5</text>
+        <text class="d-muted" x="590" y="294">2 s</text>
+      </g>
+    </svg>
+    <figcaption>The same enemy, the same 20 poise damage per hit, a maximum of 60 and a recovery of 40 per second after a 0.5 second wait. Dots mark hits. Hit fast and the poise breaks; hit slowly and it never does. These are the demo's default numbers.</figcaption>
+  </figure>
+
+  <h3>Resisting interruption: armour</h3>
+  <p>The same idea runs the other way. <dfn>Hyper armour</dfn> (often called super armour) is a period during an attack in which the attacker cannot be staggered. They still take the damage, but their attack carries on. It is commonly given to slow, heavy attacks, so a big swing cannot simply be poked out of.</p>
+  <p>Armour changes the question the player asks. Without it, "can I hit first?" decides an exchange. With it, the question becomes "can I afford to take this hit to land mine?".</p>
+
+  <h3>Starting numbers</h3>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>What</th><th class="num">Start from</th><th>What it does</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Light hits to stagger a common enemy</td><td class="num">2 to 4</td><td>one short combo opens it up</td></tr>
+      <tr><td>Light hits to stagger a large enemy or boss</td><td class="num">8 to 15</td><td>a stagger becomes an earned event</td></tr>
+      <tr><td>Heavy poise damage</td><td class="num">2 to 3 times light</td><td>gives heavy attacks a job beyond damage</td></tr>
+      <tr><td>Wait before recovery</td><td class="num">0.5 to 1.5 s</td><td>longer than the gap between hits in a combo</td></tr>
+      <tr><td>Stagger length</td><td class="num">0.5 to 1 s</td><td>room for one or two hits, not a free kill</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>These are starting points to tune by playing, not rules. The relation that matters most is the wait before recovery against the gap between your hits: if the wait is shorter than your fastest combo's gap, nothing ever breaks.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Refill poise completely when a stagger ends, and ignore poise damage while the target is staggered. Then every stagger is earned from zero, and stun-locks cannot happen by accident.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>The knight on the right loops through a wait, a wind-up, a swing and a recovery. Its poise meter starts at 60. Your light attack is fast; your heavy attack is slow but deals 2.5 times the poise damage.</p>
+  <p>Press light once during the wind-up: the swing still comes. Hit three times quickly after its recovery and the poise breaks. Poke once a second and the meter refills between hits. At 60 poise damage the knight never swings again; at 0 you can only trade. Finally, start a heavy late in the wind-up, with and without "Heavy attacks break through".</p>
+
+  <figure class="demo wide" data-demo="poise">
+    <canvas id="poise"></canvas>
+    <figcaption>Controls: with the demo focused press J or Z for a light attack and K or X for a heavy attack, tap the canvas for a light attack, or use the buttons. Presses up to 10 frames early are remembered. The timeline shows the last 3 seconds: your attacks, the knight's actions and its poise. The bright dot on each of your bars is the frame the hit lands.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>Poise is one number, one hit function and a few lines in the enemy's per-frame update. The names and numbers match the demo's defaults, counted in fixed steps of one sixtieth of a second. Your attacks call <code>hitEnemy</code> on the frame they land; the enemy's swing calls <code>hitPlayer</code>. The wait, wind-up, swing and recovery run on <code>enemy.t</code> as in the attack anatomy lesson.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local POISE_MAX = 60
+local LIGHT_POISE = 20         <span class="c">-- heavy hits deal 2.5 times this: 50</span>
+local REGEN_DELAY = 30         <span class="c">-- frames with no hit before poise refills (0.5 s)</span>
+local REGEN_RATE = 40          <span class="c">-- poise per second while refilling</span>
+local STAGGER_FRAMES = 48      <span class="c">-- 0.8 s</span>
+local HEAVY_STARTUP = 24       <span class="c">-- frames before a heavy hit lands</span>
+local HEAVY_ARMOUR = false     <span class="c">-- the demo's toggle: armoured heavy start-up</span>
+
+local enemy = { state = "idle", t = 0, poise = POISE_MAX, sinceHit = 0 }
+local player = { attack = nil, stun = 0 }   <span class="c">-- attack = { kind = "heavy", t = 0 }</span>
+
+local function hitEnemy(poiseDamage)
+  if enemy.state == "stagger" then return end   <span class="c">-- no poise damage while down</span>
+<span class="k">  enemy.poise = enemy.poise - poiseDamage
+  enemy.sinceHit = 0
+  if enemy.poise &lt;= 0 then
+    enemy.state = "stagger"                      <span class="c">-- cancels a wind-up or a swing</span>
+    enemy.t = 0
+  end</span>
+end
+
+local function hitPlayer()
+  local a = player.attack
+<span class="k">  local armoured = HEAVY_ARMOUR and a ~= nil and a.kind == "heavy" and a.t &lt;= HEAVY_STARTUP</span>
+  if not armoured then
+    player.attack = nil                          <span class="c">-- your attack is cancelled</span>
+    player.stun = 30
+  end
+end
+
+local function updatePoise()                     <span class="c">-- call once per fixed step</span>
+  if enemy.state == "stagger" then
+    enemy.t = enemy.t + 1
+    if enemy.t &gt;= STAGGER_FRAMES then
+<span class="k">      enemy.poise = POISE_MAX                    <span class="c">-- earn the next stagger from zero</span></span>
+      enemy.state = "idle"
+      enemy.t = 0
+    end
+    return
+  end
+  enemy.sinceHit = enemy.sinceHit + 1
+  if enemy.sinceHit &gt; REGEN_DELAY then
+    enemy.poise = math.min(POISE_MAX, enemy.poise + REGEN_RATE / 60)
+  end
+end</code></pre>
+  </div>
+  <p>Apply health damage in both hit functions regardless of poise. Three light hits 18 frames apart break the knight, because 18 is less than the 30 frame wait. The armour check uses <code>a.t &lt;= HEAVY_STARTUP</code>, so a heavy attack is protected until the frame it lands and loses its armour in recovery.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Stun-lock by accident.</strong> If one hit staggers and the stagger lasts longer than the gap between your attacks, the target never acts. It is worse when a group does it to the player. Refilling poise after a stagger, or a short window of stagger immunity, prevents it.</li>
+    <li><strong>Poise the player cannot read.</strong> If hits sometimes interrupt and sometimes do not, with no sign why, the game feels random. Show the meter, or at least make the "nearly broken" state visible, for example a stronger flinch on hits that land close to breaking.</li>
+    <li><strong>Armour that is always correct.</strong> If a heavy attack cannot be interrupted and the damage taken is cheap, mashing heavy beats every enemy. Armoured attacks need a cost: slow start-up, long recovery, or real damage taken.</li>
+    <li><strong>A recovery wait shorter than the combo gap.</strong> Poise then refills between hits and nothing ever breaks. Check the wait against your fastest attack chain.</li>
+  </ul>
+  <p><strong>When not to use it.</strong> Fighting games tend to stagger on every hit and limit combos in other ways. Fast games with crowds of fodder enemies usually want every hit to knock things back. Shooters often skip staggers on the player altogether, because losing your aim to a flinch tends to feel unfair rather than tense.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p><cite>Sekiro: Shadows Die Twice</cite> makes poise the centre of its combat with a visible posture bar. Filling an enemy's posture opens it to a deathblow whatever its health. The publisher's own guide says an enemy's posture recovers more slowly when its vitality is low, which ties the two meters together.</p>
+  <p>In <cite>Dark Souls III</cite>, the player's poise works mainly during attacks, as armour, rather than at all times as in the first game. Many players at launch thought poise was broken; patch 1.08 in 2016 adjusted it.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Pick one enemy in your game. Write down how many of your fastest hits it takes to interrupt it today, and the gap in frames between those hits. Add a poise number, a recovery wait a little longer than that gap, and a full refill when the stagger ends.</p>
+  <p>You are done when one short combo interrupts the enemy, scattered single hits do not, and you cannot keep it staggered by holding the attack button.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Poise is a meter of how much interruption a character absorbs before it staggers.</li>
+    <li>Poise damage against the maximum sets how many hits break through. The recovery wait decides whether combos or pokes count.</li>
+    <li>Refill poise after a stagger and ignore poise damage while staggered, so stun-locks cannot happen by accident.</li>
+    <li>Hyper armour lets a slow attack push through hits. Give it a cost, or it becomes the only answer.</li>
+    <li>Make poise readable, or it feels random.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>The next lesson looks at time to kill: how the number of hits needed to defeat something changes tactics, tension and the value of aim.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Activision Support, <cite>Sekiro: Shadows Die Twice game mechanics</cite>. The publisher's description of posture, vitality and deathblows.</li>
+    <li>PC Gamer, <cite>The latest Dark Souls 3 update aims to make poise matter</cite> (2016). Coverage of patch 1.08 and the confusion around poise.</li>
+    <li>Game Dev Daily, <a href="2026-11-28-attack-startup-active-recovery.html">Anatomy of an attack</a>. Start-up, active and recovery frames, which this lesson builds on.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var STEP = 1 / 60;
+  var POISE_MAX = 60;
+  var HEAVY_MULT = 2.5;
+  var REGEN_DELAY = 30;          // frames
+  var STAGGER_FRAMES = 48;
+  var PLAYER_STUN = 30;
+  var BUFFER = 10;
+  var HISTORY = 180;             // 3 seconds
+  var SCENE = 170;
+  var ENEMY = { idle: 50, windup: 36, swing: 6, recover: 30 };
+  var NEXT = { idle: 'windup', windup: 'swing', swing: 'recover', recover: 'idle' };
+  var ATTACK = {
+    light: { startup: 6, total: 18, damage: 4 },
+    heavy: { startup: 24, total: 48, damage: 12 }
+  };
+
+  var ui = DemoKit.controls('[data-demo="poise"]');
+  var poiseDmg = ui.slider({ label: 'Poise damage per light hit', min: 0, max: 60, step: 5, value: 20, onInput: showHits });
+  var regen = ui.slider({ label: 'Poise recovery (after a 0.5 s wait)', min: 0, max: 200, step: 10, value: 40, unit: ' per second' });
+  var armour = ui.toggle({ label: 'Heavy attacks break through (armoured start-up)', value: false });
+  ui.button({ label: 'Light attack', onClick: function () { press('light'); } });
+  ui.button({ label: 'Heavy attack', onClick: function () { press('heavy'); } });
+  ui.button({ label: 'Reset', onClick: function () { reset(); } });
+  var hitsOut = ui.readout({ label: 'To break full poise' });
+  var tallyOut = ui.readout({ label: 'This run' });
+
+  function lightPoise() { return poiseDmg.value; }
+  function heavyPoise() { return Math.round(poiseDmg.value * HEAVY_MULT); }
+
+  function showHits() {
+    var l = lightPoise(), h = heavyPoise();
+    if (l <= 0) { hitsOut.set('never: hits deal no poise damage'); return; }
+    var nl = Math.ceil(POISE_MAX / l), nh = Math.ceil(POISE_MAX / h);
+    hitsOut.set(nl + (nl === 1 ? ' light hit' : ' light hits') + ' or ' + nh + (nh === 1 ? ' heavy hit' : ' heavy hits') +
+      ' in a row (' + l + ' and ' + h + ' poise each, out of ' + POISE_MAX + ')');
+  }
+
+  var frame, enemy, player, pending, history, tally, accumulator, sparks, banner;
+
+  function reset() {
+    frame = 0;
+    enemy = { state: 'idle', t: 0, poise: POISE_MAX, sinceHit: REGEN_DELAY + 1 };
+    player = { attack: null, stun: 0, hurt: 0 };
+    pending = null;
+    history = [];
+    tally = { hits: 0, staggers: 0, interrupted: 0, swings: 0, taken: 0, cancelled: 0, armoured: 0 };
+    accumulator = 0;
+    sparks = [];
+    banner = null;
+    showTally();
+  }
+
+  function showTally() {
+    tallyOut.set(tally.hits + ' hits landed · ' + tally.staggers + ' staggers (' + tally.interrupted + ' stopped a swing) · knight swings that reached you: ' +
+      tally.taken + ' of ' + tally.swings + ' started' + ' · your attacks cancelled: ' + tally.cancelled +
+      (tally.armoured ? ' · hits absorbed by armour: ' + tally.armoured : ''));
+  }
+
+  function press(kind) { pending = { kind: kind, age: 0 }; }
+
+  function hitEnemy(kind) {
+    tally.hits += 1;
+    var mark = kind;
+    sparks.push({ age: 0, heavy: kind === 'heavy' });
+    if (enemy.state !== 'stagger') {
+      enemy.poise -= kind === 'heavy' ? heavyPoise() : lightPoise();
+      enemy.sinceHit = 0;
+      if (enemy.poise <= 0) {
+        enemy.poise = 0;
+        if (enemy.state === 'windup' || enemy.state === 'swing') tally.interrupted += 1;
+        enemy.state = 'stagger';
+        enemy.t = 0;
+        tally.staggers += 1;
+        mark = 'break';
+        banner = { text: 'Poise broken', good: true, age: 0 };
+      }
+    }
+    showTally();
+    return mark;
+  }
+
+  function hitPlayer() {
+    tally.taken += 1;
+    player.hurt = 12;
+    var a = player.attack;
+    var armoured = armour.value && a !== null && a.kind === 'heavy' && a.t <= ATTACK.heavy.startup;
+    if (armoured) {
+      tally.armoured += 1;
+      banner = { text: 'Armour: your heavy keeps going', good: true, age: 0 };
+    } else {
+      if (a !== null) {
+        tally.cancelled += 1;
+        banner = { text: 'Your attack was interrupted', good: false, age: 0 };
+      } else {
+        banner = { text: 'Hit', good: false, age: 0 };
+      }
+      player.attack = null;
+      player.stun = PLAYER_STUN;
+    }
+    showTally();
+    return armoured;
+  }
+
+  function playerPhase() {
+    var a = player.attack;
+    if (player.stun > 0) return 'stun';
+    if (a === null) return 'idle';
+    var spec = ATTACK[a.kind];
+    if (a.t < spec.startup) return (armour.value && a.kind === 'heavy') ? 'armour' : 'startup';
+    if (a.t === spec.startup) return 'land';
+    return 'recovery';
+  }
+
+  function step() {
+    frame += 1;
+    var mark = null, pressMark = false, taken = false;
+
+    // Input, with a short buffer.
+    if (pending) {
+      if (player.attack === null && player.stun === 0) {
+        player.attack = { kind: pending.kind, t: 0 };
+        pending = null;
+        pressMark = true;
+      } else {
+        pending.age += 1;
+        if (pending.age > BUFFER) pending = null;
+      }
+    }
+
+    var phase = playerPhase();
+
+    // Your attack lands on the frame its start-up ends.
+    var a = player.attack;
+    if (a !== null && a.t === ATTACK[a.kind].startup) mark = hitEnemy(a.kind);
+
+    // The knight's swing hits you on its first active frame.
+    if (enemy.state === 'swing' && enemy.t === 0) {
+      var kept = hitPlayer();
+      taken = true;
+      if (!kept) phase = 'stun';
+    }
+
+    history.push({ e: enemy.state, p: phase, poise: enemy.poise, mark: mark, press: pressMark, taken: taken });
+    if (history.length > HISTORY) history.shift();
+
+    // Advance your attack.
+    if (player.attack !== null) {
+      player.attack.t += 1;
+      if (player.attack.t >= ATTACK[player.attack.kind].total) player.attack = null;
+    }
+    if (player.stun > 0) player.stun -= 1;
+    if (player.hurt > 0) player.hurt -= 1;
+
+    // Poise recovery and the knight's state machine.
+    enemy.t += 1;
+    if (enemy.state === 'stagger') {
+      if (enemy.t >= STAGGER_FRAMES) {
+        enemy.poise = POISE_MAX;
+        enemy.state = 'idle';
+        enemy.t = 0;
+      }
+    } else {
+      enemy.sinceHit += 1;
+      if (enemy.sinceHit > REGEN_DELAY) enemy.poise = Math.min(POISE_MAX, enemy.poise + regen.value / 60);
+      if (enemy.t >= ENEMY[enemy.state]) {
+        enemy.state = NEXT[enemy.state];
+        enemy.t = 0;
+        if (enemy.state === 'windup') { tally.swings += 1; showTally(); }
+      }
+    }
+
+    sparks = sparks.filter(function (sp) { sp.age += 1; return sp.age < 8; });
+    if (banner) { banner.age += 1; if (banner.age > 70) banner = null; }
+  }
+
+  reset();
+  showHits();
+
+  // ---------- drawing ----------
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  function playerColor(c, p) {
+    if (p === 'startup') return c.ink2;
+    if (p === 'armour') return c.topic;
+    if (p === 'land') return c.topic;
+    if (p === 'recovery') return c.ink3;
+    if (p === 'stun') return c.bad;
+    return null;
+  }
+
+  function enemyColor(c, e) {
+    if (e === 'windup') return c.warn;
+    if (e === 'swing') return c.bad;
+    if (e === 'recover') return c.ink3;
+    if (e === 'stagger') return c.good;
+    return null;
+  }
+
+  function line(ctx, x1, y1, x2, y2) {
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+
+  function drawScene(ctx, s, c) {
+    var w = s.width;
+    var ground = SCENE - 30;
+    var px = Math.round(w * 0.36);
+    var ex = Math.round(w * 0.64);
+
+    ctx.fillStyle = c.surface2;
+    ctx.fillRect(0, 0, w, SCENE);
+    ctx.strokeStyle = c.ink3;
+    ctx.lineWidth = 1.5;
+    line(ctx, 12, ground + 0.5, w - 12, ground + 0.5);
+
+    // ----- Player -----
+    var phase = playerPhase();
+    var a = player.attack;
+    ctx.fillStyle = player.stun > 0 ? c.bad : c.topic;
+    var lean = player.stun > 0 ? -4 : 0;
+    ctx.fillRect(px - 12 + lean, ground - 44, 24, 44);
+    ctx.fillStyle = c.surface;
+    ctx.fillRect(px + 2 + lean, ground - 38, 7, 5);
+
+    // Sword.
+    ctx.strokeStyle = c.ink;
+    ctx.lineWidth = 3;
+    var hx = px + 10 + lean, hy = ground - 24;
+    if (a !== null) {
+      var spec = ATTACK[a.kind];
+      var len = a.kind === 'heavy' ? 46 : 34;
+      var ang;
+      if (a.t < spec.startup) ang = -Math.PI / 2 - (a.t / spec.startup) * (a.kind === 'heavy' ? 0.9 : 0.4);
+      else ang = DemoKit.lerp(0, 0.5, DemoKit.clamp((a.t - spec.startup) / (spec.total - spec.startup), 0, 1));
+      line(ctx, hx, hy, hx + Math.cos(ang) * len, hy + Math.sin(ang) * len);
+      if (phase === 'armour') {
+        ctx.strokeStyle = c.topic;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px - 18, ground - 50, 36, 50);
+      }
+    } else {
+      line(ctx, hx, hy, hx + 14, hy + 16);
+    }
+
+    // ----- Knight -----
+    var st = enemy.state;
+    var tilt = st === 'stagger' ? 0.25 : 0;
+    ctx.save();
+    ctx.translate(ex, ground);
+    ctx.rotate(tilt);
+    ctx.fillStyle = st === 'stagger' ? c.ink3 : c.ink2;
+    ctx.fillRect(-17, -62, 34, 62);
+    ctx.fillStyle = c.surface;
+    ctx.fillRect(-12, -55, 8, 5);
+    ctx.restore();
+
+    // Knight's weapon.
+    var kx = ex - 14, ky = ground - 36;
+    var kang, kcol = c.ink, klen = 52;
+    if (st === 'windup') {
+      kang = -Math.PI / 2 + DemoKit.clamp(enemy.t / ENEMY.windup, 0, 1) * 0.7;
+      kcol = c.warn;
+    } else if (st === 'swing') {
+      kang = Math.PI + 0.35;
+      kcol = c.bad;
+    } else if (st === 'recover') {
+      kang = Math.PI * 0.75;
+    } else if (st === 'stagger') {
+      kang = -0.3;
+      kcol = c.ink3;
+      kx = ex + 6;
+    } else {
+      kang = Math.PI * 0.6;
+    }
+    ctx.strokeStyle = kcol;
+    ctx.lineWidth = 4;
+    line(ctx, kx, ky, kx + Math.cos(kang) * klen, ky + Math.sin(kang) * klen);
+
+    // Hit sparks: short lines, no flashing.
+    sparks.forEach(function (sp) {
+      var r = 6 + sp.age * (sp.heavy ? 2.2 : 1.4);
+      var cx = ex - 20, cy = ground - 30;
+      ctx.strokeStyle = c.topic;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 1 - sp.age / 8;
+      for (var i = 0; i < 5; i++) {
+        var an = Math.PI * 0.6 + i * 0.45;
+        line(ctx, cx + Math.cos(an) * r * 0.5, cy + Math.sin(an) * r * 0.5, cx + Math.cos(an) * r, cy + Math.sin(an) * r);
+      }
+      ctx.globalAlpha = 1;
+    });
+
+    // Poise bar above the knight.
+    var bw = 80, bx = ex - bw / 2, by = ground - 92;
+    ctx.fillStyle = c.line;
+    ctx.fillRect(bx, by, bw, 9);
+    ctx.fillStyle = st === 'stagger' ? c.good : c.topic;
+    ctx.fillRect(bx, by, bw * (enemy.poise / POISE_MAX), 9);
+    ctx.strokeStyle = c.ink3;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 8);
+    ctx.font = FONT;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = c.ink2;
+    var waiting = st !== 'stagger' && enemy.sinceHit <= REGEN_DELAY && enemy.poise < POISE_MAX;
+    ctx.fillText('poise ' + Math.round(enemy.poise) + (waiting ? ' (waiting)' : ''), ex, by - 6);
+
+    // State labels.
+    var eLabel = { idle: 'waiting', windup: 'winding up', swing: 'swing', recover: 'recovering', stagger: 'staggered' }[st];
+    ctx.fillStyle = st === 'stagger' ? c.good : c.ink2;
+    ctx.fillText('knight: ' + eLabel, ex, ground + 18);
+    var pLabel = { idle: 'ready', startup: 'start-up', armour: 'armoured', land: 'hit lands', recovery: 'recovering', stun: 'staggered' }[phase];
+    if (a !== null && phase !== 'stun') pLabel = a.kind + ' ' + pLabel;
+    ctx.fillStyle = phase === 'stun' ? c.bad : c.ink2;
+    ctx.fillText('you: ' + pLabel, px, ground + 18);
+
+    if (banner) {
+      ctx.font = BOLD;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = banner.good ? c.good : c.bad;
+      ctx.fillText(banner.text, 12, 22);
+    }
+  }
+
+  function drawTimeline(ctx, s, c, top) {
+    var w = s.width;
+    var x0 = 64, right = w - 12;
+    var cell = (right - x0) / HISTORY;
+    var start = HISTORY - history.length;
+    var gTop = top + 66, gH = 54;
+
+    ctx.font = FONT;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = c.ink2;
+    ctx.fillText('Last 3 seconds, one cell per frame', 12, top + 12);
+    ctx.fillStyle = c.ink;
+    ctx.fillText('You', 12, top + 34);
+    ctx.fillText('Knight', 12, top + 54);
+    ctx.fillText('Poise', 12, gTop + 14);
+    ctx.fillStyle = c.ink3;
+    ctx.fillText('60', 12, gTop + 30);
+    ctx.fillText('0', 12, gTop + gH);
+
+    ctx.fillStyle = c.line;
+    ctx.fillRect(x0, top + 22, right - x0, 16);
+    ctx.fillRect(x0, top + 42, right - x0, 16);
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 0.5, gTop + 0.5, right - x0 - 1, gH);
+
+    var i, h, x;
+    for (i = 0; i < history.length; i++) {
+      h = history[i];
+      x = x0 + (start + i) * cell;
+      var pc = playerColor(c, h.p);
+      if (pc) { ctx.fillStyle = pc; ctx.fillRect(x, top + 22, cell + 0.6, 16); }
+      var ec = enemyColor(c, h.e);
+      if (ec) { ctx.fillStyle = ec; ctx.fillRect(x, top + 42, cell + 0.6, 16); }
+    }
+
+    // Poise line.
+    ctx.strokeStyle = c.topic;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (i = 0; i < history.length; i++) {
+      x = x0 + (start + i + 0.5) * cell;
+      var y = gTop + gH - (history[i].poise / POISE_MAX) * (gH - 4);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Markers: hits landing, poise breaking, knight hitting you.
+    for (i = 0; i < history.length; i++) {
+      h = history[i];
+      x = x0 + (start + i + 0.5) * cell;
+      if (h.mark) {
+        ctx.fillStyle = h.mark === 'break' ? c.good : c.ink;
+        ctx.beginPath(); ctx.arc(x, top + 30, h.mark === 'light' ? 3 : 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = h.mark === 'break' ? c.good : c.ink3;
+        ctx.lineWidth = 1;
+        line(ctx, x, top + 38, x, gTop + gH);
+      }
+      if (h.taken) {
+        ctx.strokeStyle = c.bad;
+        ctx.lineWidth = 2;
+        line(ctx, x - 4, top + 18, x + 4, top + 26);
+        line(ctx, x + 4, top + 18, x - 4, top + 26);
+      }
+    }
+
+    // Legend.
+    var items = [['your start-up', c.ink2], ['armoured', c.topic], ['recovery', c.ink3], ['you staggered', c.bad],
+      ['wind-up', c.warn], ['swing', c.bad], ['knight staggered', c.good]];
+    var lx = 12, ly = gTop + gH + 22, limit = w - 90;
+    items.forEach(function (it) {
+      var tw = ctx.measureText(it[0]).width + 26;
+      if (lx + tw > limit && lx > 12) { lx = 12; ly += 18; }
+      ctx.fillStyle = it[1];
+      ctx.fillRect(lx, ly - 9, 10, 10);
+      ctx.fillStyle = c.ink2;
+      ctx.fillText(it[0], lx + 14, ly);
+      lx += tw;
+    });
+    var note = 'dot: your hit lands · cross: knight hits you';
+    if (lx + ctx.measureText(note).width > limit) { lx = 12; ly += 18; } else { lx += 4; }
+    ctx.fillStyle = c.ink3;
+    ctx.fillText(note, lx, ly);
+  }
+
+  DemoKit.canvas('#poise', {
+    height: 440,
+    keys: true,
+    label: 'You stand on the left facing a knight with a poise meter. The knight waits, winds up and swings in a loop. Light and heavy attacks drain its poise; when the meter empties the knight is staggered. A timeline shows the last three seconds of your attacks, the knight\'s actions and its poise.',
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'j' || key === 'z') press('light');
+      else if (key === 'k' || key === 'x') press('heavy');
+    },
+    onDown: function () { press('light'); },
+    update: function (dt) {
+      accumulator += dt;
+      var guard = 0;
+      while (accumulator >= STEP && guard < 10) {
+        step();
+        accumulator -= STEP;
+        guard += 1;
+      }
+      if (guard === 10) accumulator = 0;
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      drawScene(ctx, s, c);
+      drawTimeline(ctx, s, c, SCENE + 10);
+    }
+  });
+})();
+</script>
+</body>
+</html>

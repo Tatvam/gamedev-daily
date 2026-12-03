@@ -61,7 +61,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 - [x] **Ropes and chains** — How a line of Verlet points joined by distance constraints behaves like a rope. Demo: drag the end of a rope with sliders for segment count and iterations and a toggle to pin one end. (published 2026-11-30, ropes-and-chains)
 - [x] **Cloth** — How a grid of points and constraints forms cloth that hangs and swings. Demo: drag a hanging cloth with a wind slider and a toggle that lets it tear. (published 2026-12-01, cloth-grid-tearing)
 - [x] **Soft bodies** — How a ring of points with springs and internal pressure makes a squashy blob. Demo: drop and drag a blob with pressure and stiffness sliders. (published 2026-12-02, pressure-soft-bodies)
-- [ ] **Rotation, torque, and moment of inertia** — How forces applied away from the centre of mass make a body spin. Demo: click anywhere on a floating box to apply an impulse and see the resulting spin and movement.
+- [x] **Rotation, torque, and moment of inertia** — How forces applied away from the centre of mass make a body spin. Demo: click anywhere on a floating box to apply an impulse and see the resulting spin and movement. (published 2026-12-03, rotation-torque-inertia)
 - [ ] **Joints and angle limits** — How pin and hinge joints connect bodies and how limits restrict their swing. Demo: drag a chain of linked bars with sliders for the minimum and maximum joint angle.
 - [ ] **Ragdoll basics** — How a character made of limbs, joints and limits collapses believably. Demo: drag and drop a stick figure ragdoll with a toggle for joint limits.
 

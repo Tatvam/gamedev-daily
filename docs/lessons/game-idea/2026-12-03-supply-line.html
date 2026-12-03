@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supply Line: you never give an order, you only feed the front · Game Dev Daily</title>
+<meta name="description" content="A turn-based strategy game where you only draw supply routes with a few carts: fed units push forward, starved ones fall back.">
+<meta name="gdd:topic" content="game-idea">
+<meta name="gdd:date" content="2026-12-03">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="10">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-idea">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Supply Line: you never give an order, you only feed the front</h1>
+  <p class="lede">A turn-based strategy game where you only draw supply routes with a few carts: fed units push forward, starved ones fall back.</p>
+</header>
+
+<section data-section="hook">
+  <p>You are the quartermaster, not the general. You have fourteen carts and three columns of soldiers who will march on the enemy capital by themselves, as long as the bread keeps reaching them, and every step they win makes the road home one cart longer.</p>
+</section>
+
+<section data-section="concept">
+  <h2>The core loop: draw roads, end the turn, watch the front move</h2>
+  <p>Most strategy games let you move units. Supply Line takes that away. Your soldiers decide for themselves: if they have food, they attack; if they have none, they fall back. The only thing you control is the <dfn>supply route</dfn>, a path of roads from your depot to one unit. Each road on a route ties up one cart, so a unit five columns away costs five carts to feed once.</p>
+  <p>Every ten seconds you drag a route or pull one back. Every turn you press End turn and see which lanes moved. Every session you try to take the enemy capital before the campaign season runs out.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="A loop of three steps: draw routes from the depot with your carts, end the turn so fed units advance and starved units retreat, then routes stretch by one road or snap, which leads back to drawing routes. Beside it, two longer loops: every turn the front line shifts, and every session you try to take the capital within fourteen turns.">
+      <defs>
+        <marker id="sl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path class="d-accent-fill" d="M0 0 L10 5 L0 10 Z"/>
+        </marker>
+      </defs>
+      <rect class="d-accent-soft" x="110" y="16" width="190" height="54" rx="8"/>
+      <text class="d-text" x="205" y="39" text-anchor="middle">Draw routes</text>
+      <text class="d-muted" x="205" y="57" text-anchor="middle">one cart per road</text>
+
+      <rect class="d-accent-soft" x="236" y="160" width="180" height="54" rx="8"/>
+      <text class="d-text" x="326" y="183" text-anchor="middle">Routes stretch</text>
+      <text class="d-muted" x="326" y="201" text-anchor="middle">or snap</text>
+
+      <rect class="d-accent-soft" x="10" y="160" width="190" height="54" rx="8"/>
+      <text class="d-text" x="105" y="183" text-anchor="middle">End the turn</text>
+      <text class="d-muted" x="105" y="201" text-anchor="middle">fed go, starved fall</text>
+
+      <path class="d-accent" d="M150 72 L112 156" marker-end="url(#sl-arrow)"/>
+      <path class="d-accent" d="M202 187 L232 187" marker-end="url(#sl-arrow)"/>
+      <path class="d-accent" d="M300 156 L262 76" marker-end="url(#sl-arrow)"/>
+      <text class="d-label" x="205" y="122" text-anchor="middle">every turn</text>
+
+      <path class="d-dash" d="M432 30 V230"/>
+
+      <rect class="d-box" x="450" y="20" width="180" height="84" rx="8"/>
+      <text class="d-label" x="540" y="44" text-anchor="middle">Every few turns</text>
+      <text class="d-muted" x="540" y="66" text-anchor="middle">pick which lane</text>
+      <text class="d-muted" x="540" y="84" text-anchor="middle">to let starve</text>
+
+      <rect class="d-box" x="450" y="138" width="180" height="84" rx="8"/>
+      <text class="d-label" x="540" y="162" text-anchor="middle">Every session</text>
+      <text class="d-muted" x="540" y="184" text-anchor="middle">take the capital</text>
+      <text class="d-muted" x="540" y="202" text-anchor="middle">within 14 turns</text>
+    </svg>
+    <figcaption>The short loop. Your only verb is drawing a road; the soldiers choose what to do with it.</figcaption>
+  </figure>
+
+  <h3>The rules of the game</h3>
+  <ul>
+    <li><strong>The map.</strong> Three lanes (north, centre, south) of eight columns. Your depot sits in the centre of column 0. The enemy capital is the centre of column 7.</li>
+    <li><strong>Units.</strong> One per lane, always on that lane's front line. Everything behind a unit is yours; everything ahead belongs to the enemy.</li>
+    <li><strong>Routes.</strong> A route runs from the depot through your own nodes to a unit. It costs one cart per road. You have 14 carts. Several routes may end at the same unit; each one is one load of <dfn>supply</dfn> per turn.</li>
+    <li><strong>Need.</strong> The next enemy node has 1 or 2 defenders, shown as dots. A unit needs that many loads to advance. It needs one more if it is <dfn>exposed</dfn>: a neighbouring lane is two or more columns behind it, so its flank is open.</li>
+    <li><strong>Resolving a turn.</strong> All lanes move at once. Loads at least equal to need: advance one column. At least one load, but too few: hold. No loads: retreat one column. Column 1 is home ground and never falls.</li>
+    <li><strong>Stretch and snap.</strong> When a unit advances, each of its routes grows by one road if a free cart exists. If not, that route snaps. When a lane retreats, any route through the lost node is cut.</li>
+    <li><strong>Goal.</strong> The centre unit takes the capital within 14 turns.</li>
+  </ul>
+
+  <h3>Why the carts run out</h3>
+  <p>The cost of feeding a unit is its distance from the depot, and every success raises it. At the start, feeding all three lanes costs 5 carts. By column 5 it costs 17, more than you own. So the game is a sequence of choices about which lane to starve, and the exposure rule stops you from starving the flanks for long. If the centre runs ahead alone, it needs a third load just as each load gets expensive.</p>
+
+  <figure class="diagram compact">
+    <svg viewBox="0 0 360 190" role="img" aria-label="One lane drawn twice. At the top, a depot and a unit two columns away, joined by a route of two roads costing 2 carts. Below, the same unit after advancing three more columns, with a route of five roads costing 5 carts for the same single load of supply.">
+      <rect class="d-box" x="14" y="36" width="24" height="24" rx="4"/>
+      <circle class="d-stroke" cx="96" cy="48" r="8"/>
+      <rect class="d-accent-soft" x="142" y="38" width="20" height="20" rx="3"/>
+      <path class="d-accent" d="M38 48 H88 M104 48 H142"/>
+      <text class="d-label" x="26" y="26" text-anchor="middle">depot</text>
+      <text class="d-label" x="152" y="26" text-anchor="middle">unit</text>
+      <text class="d-muted" x="200" y="53">1 load = 2 carts</text>
+
+      <rect class="d-box" x="14" y="116" width="24" height="24" rx="4"/>
+      <circle class="d-stroke" cx="76" cy="128" r="8"/>
+      <circle class="d-stroke" cx="134" cy="128" r="8"/>
+      <circle class="d-stroke" cx="192" cy="128" r="8"/>
+      <circle class="d-stroke" cx="250" cy="128" r="8"/>
+      <rect class="d-accent-soft" x="298" y="118" width="20" height="20" rx="3"/>
+      <path class="d-accent" d="M38 128 H68 M84 128 H126 M142 128 H184 M200 128 H242 M258 128 H298"/>
+      <text class="d-muted" x="180" y="172" text-anchor="middle">same load, 5 carts</text>
+    </svg>
+    <figcaption>Winning ground makes your army hungrier. That is the whole economy.</figcaption>
+  </figure>
+
+  <h3>What makes it different</h3>
+  <p>The player fantasy is the person behind the war map who never fires a shot but decides who eats. The constraint is that you cannot order a single soldier, so every advance and every collapse is the shape of your road network. The hardest part to build is not the code but the map numbers: defenders, carts and the turn limit must be tuned so that no lane can be ignored.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>On turn 1, feed every lane: drag one route along the north lane, two into the centre, one along the south, and press End turn. Watch the routes stretch by one road. Then send everything down the centre and watch it get exposed and stall while the flanks fall back.</p>
+
+  <figure class="demo wide" data-demo="supply">
+    <canvas id="supply"></canvas>
+    <figcaption>Controls: drag from the depot (the square on the left) through your own nodes to a unit, and let go to lay a route. Tap a unit to pull one of its routes back. Keyboard, after clicking the canvas: <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> add the shortest route to the north, centre or south unit, <kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> remove one, <kbd>Enter</kbd> ends the turn, <kbd>R</kbd> restarts. Under each unit, "2/3" means 2 loads arriving, 3 needed to advance.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The whole turn. Lanes are numbered 1 to 3 (centre is 2), columns 0 to 7, and each route is a list of nodes from the depot. First each lane compares loads with need and picks a move. Then routes through lost ground are cut, and routes to units that advanced either take a free cart or snap.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local CARTS = 14
+local DEF = { {0,0,1,2,1,2,1,1}, {0,0,1,2,1,2,1,2}, {0,0,1,1,2,1,2,1} }
+local front, routes = { 1, 1, 1 }, {}  <span class="c">-- route = { {c=0,r=2}, {c=1,r=2}, ... }</span>
+local function supply(r)
+  local n = 0
+  for _, rt in ipairs(routes) do
+    if rt[#rt].r == r and rt[#rt].c == front[r] then n = n + 1 end
+  end
+  return n
+end
+local function need(r)
+  local exposed = 0
+  for q = math.max(1, r - 1), math.min(3, r + 1) do
+    if front[q] &lt;= front[r] - 2 then exposed = 1 end  <span class="c">-- open flank</span>
+  end
+  return (DEF[r][front[r] + 2] or math.huge) + exposed  <span class="c">-- defenders ahead</span>
+end
+local function endTurn()
+  local move = {}
+  for r = 1, 3 do
+<span class="k">    if supply(r) &gt;= need(r) then move[r] = 1
+    elseif supply(r) == 0 and front[r] &gt; 1 then move[r] = -1 else move[r] = 0 end</span>
+  end
+  for r = 1, 3 do front[r] = front[r] + move[r] end
+  local kept, used = {}, 0
+  for _, rt in ipairs(routes) do
+    local alive = true
+    for _, n in ipairs(rt) do if n.c &gt; front[n.r] then alive = false end end
+    if alive then kept[#kept + 1] = rt; used = used + #rt - 1 end
+  end
+  routes = {}
+  for _, rt in ipairs(kept) do
+    local last = rt[#rt]
+    if move[last.r] ~= 1 then routes[#routes + 1] = rt
+<span class="k">    elseif used &lt; CARTS then             -- stretch by one road
+      rt[#rt + 1] = { c = front[last.r], r = last.r }
+      used = used + 1; routes[#routes + 1] = rt
+    else used = used - (#rt - 1) end      -- no cart free: it snaps</span>
+  end
+end</code></pre>
+  </div>
+  <p>Call <code>endTurn()</code> from your End turn button, not from <code>love.update(dt)</code>; the game waits for the player. <code>DEF[r][c + 1]</code> holds the defenders of column <code>c</code>, because Lua tables start at 1; past column 7 there is nothing to take, so need becomes <code>math.huge</code>. Laying a route is a path check (adjacent nodes, each with <code>c &lt;= front[r]</code>) plus a test that the carts in use, plus the new roads, stay within <code>CARTS</code>.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>One plan wins every time.</strong> Without the exposure rule, an all-in centre push wins with no thought: two routes of six roads fit in 14 carts. Write a tiny script that tries every split of carts each turn and prints the fastest win. If the fastest win always uses the same split, change the map.</li>
+    <li><strong>Feeling powerless.</strong> Players used to moving units may feel they have no control. Watch the first turn: if testers press End turn without drawing a route, the prototype needs to show the "loads/need" numbers louder, or open with one route already drawn.</li>
+    <li><strong>Busywork redrawing.</strong> If routes did not stretch by themselves, every turn would be the same redraw. Automatic stretching keeps attention on which route to give up.</li>
+    <li><strong>Snaps that feel unfair.</strong> A route that vanishes without warning reads as a bug. Show free carts on screen at all times, and name the snapped lane in the turn report. Ask testers after each snap whether they saw it coming.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Supply and logistics are an old theme in war games. Many board war games mark units "out of supply" when they cannot trace a path back to a friendly source, and weaken them for it. Indirect control has also been explored: in <cite>Majesty: The Fantasy Kingdom Sim</cite> (Cyberlore, 2000) you cannot command your heroes directly and instead place bounties to persuade them.</p>
+  <p>Supply Line combines the two and removes everything else. Supply is not a penalty applied to units you move; it is your only input. I do not know of a game built around exactly this, but one may exist. After yesterday's real-time, side-view <a href="2026-12-02-flood-line.html">Flood Line</a>, this one is turn-based, drawn with a drag, and slow enough to think.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn: the first playtest</h2>
+  <p>In one sitting, build the Lua above with circles for nodes and lines for routes. Use the keyboard shortcuts instead of dragging, and skip the turn limit.</p>
+  <p>Hand it to a friend and say only "take the capital". The one question: <strong>by turn four, do they talk about which lane to starve?</strong> If they do, the cart budget is creating the decision. If they spread carts evenly every turn and still win, lower <code>CARTS</code> by two and play again.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li><strong>Weekend version:</strong> this map, these rules, a turn report that names what moved and why, and a best score for the fewest turns.</li>
+    <li><strong>One-month version:</strong> hand-made maps with rivers and bridges, captured towns that become forward depots, and enemy raiders that cut a road each turn.</li>
+    <li><strong>Cut first:</strong> combat. There is no fighting to simulate; supply against defenders is the whole battle.</li>
+    <li><strong>Hardest part:</strong> the numbers on the map. Tune them with a script that searches every cart split, not only by hand.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Twist to try: let the enemy have its own supply line that you can see, and let your unit cut it by taking one key node, so a well-fed flank can starve the capital instead of storming it.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Martin van Creveld, <cite>Supplying War: Logistics from Wallenstein to Patton</cite> (Cambridge University Press, 1977). The history behind the idea that armies outrun their supply.</li>
+    <li>Ernest Adams and Joris Dormans, <cite>Game Mechanics: Advanced Game Design</cite> (New Riders, 2012). On internal economies, where resources flow along paths.</li>
+    <li>Ian Schreiber and Brenda Romero, <cite>Game Balance</cite> (CRC Press, 2021). On cost curves and on testing balance with simple simulations.</li>
+    <li>Jesse Schell, <cite>The Art of Game Design: A Book of Lenses</cite> (2008). Its lenses on control and meaningful choice.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  var COLS = 8, CARTS = 14, TURNS = 14, TOP = 54, BOT = 58;
+  var DEF = [[0, 0, 1, 2, 1, 2, 1, 1], [0, 0, 1, 2, 1, 2, 1, 2], [0, 0, 1, 1, 2, 1, 2, 1]];
+  var NAMES = ['North', 'Centre', 'South'];
+  var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  var front, routes, turn, phase, msg, msgKind, drawing, tapNode, lastMove, handle = null;
+
+  function setMsg(t, k) { msg = t; msgKind = k || ''; }
+  function used() { var n = 0; routes.forEach(function (rt) { n += rt.length - 1; }); return n; }
+  function friendly(n) { return n.c <= front[n.r]; }
+  function isUnit(n) { return n.c === front[n.r]; }
+  function same(a, b) { return a && b && a.c === b.c && a.r === b.r; }
+
+  function restart() {
+    front = [1, 1, 1]; routes = []; turn = 1; phase = 'play'; drawing = null; tapNode = null;
+    lastMove = [0, 0, 0];
+    setMsg('Drag from the depot to a unit to feed it, then press End turn.', '');
+    if (handle) handle.redraw();
+  }
+
+  function supply(r) {
+    var n = 0;
+    routes.forEach(function (rt) { if (same(rt[rt.length - 1], { c: front[r], r: r })) n++; });
+    return n;
+  }
+  function need(r) {
+    if (front[r] >= COLS - 1) return Infinity;
+    var exposed = 0;
+    for (var q = Math.max(0, r - 1); q <= Math.min(2, r + 1); q++) if (front[q] <= front[r] - 2) exposed = 1;
+    return DEF[r][front[r] + 1] + exposed;
+  }
+
+  function addRoute(path) {
+    if (phase !== 'play') return;
+    var cost = path.length - 1;
+    if (used() + cost > CARTS) { setMsg('That route needs ' + cost + ' carts and only ' + (CARTS - used()) + ' are free.', 'bad'); return; }
+    routes.push(path);
+    var r = path[path.length - 1].r;
+    setMsg(NAMES[r] + ' route laid: ' + cost + ' cart' + (cost === 1 ? '' : 's') + '. ' + NAMES[r] + ' gets ' + supply(r) + (need(r) === Infinity ? ' loads and holds the edge.' : ' of the ' + need(r) + ' loads it needs to advance.'), 'good');
+  }
+
+  function shortest(r) {
+    var start = { c: 0, r: 1 }, prev = {}, queue = [start], key = function (n) { return n.c + ',' + n.r; };
+    prev[key(start)] = null;
+    while (queue.length) {
+      var n = queue.shift();
+      if (n.c === front[r] && n.r === r) {
+        var path = [];
+        for (var p = n; p; p = prev[key(p)]) path.unshift(p);
+        return path;
+      }
+      [[1, 0], [0, -1], [0, 1], [-1, 0]].forEach(function (d) {
+        var m = { c: n.c + d[0], r: n.r + d[1] };
+        if (m.c < 0 || m.r < 0 || m.r > 2 || !friendly(m) || key(m) in prev) return;
+        prev[key(m)] = n; queue.push(m);
+      });
+    }
+    return null;
+  }
+
+  function removeRoute(r) {
+    for (var i = routes.length - 1; i >= 0; i--) {
+      if (same(routes[i][routes[i].length - 1], { c: front[r], r: r })) {
+        routes.splice(i, 1);
+        setMsg('Pulled one route back from ' + NAMES[r] + '. ' + (CARTS - used()) + ' carts free.', '');
+        return;
+      }
+    }
+    setMsg('No route reaches the ' + NAMES[r] + ' unit yet.', 'bad');
+  }
+
+  function endTurn() {
+    if (phase !== 'play') return;
+    var move = [0, 1, 2].map(function (r) {
+      var s = supply(r);
+      if (s >= need(r)) return 1;
+      if (s === 0 && front[r] > 1) return -1;
+      return 0;
+    });
+    for (var r = 0; r < 3; r++) front[r] += move[r];
+    var cut = 0, snapped = [], kept = routes.filter(function (rt) {
+      var ok = rt.every(friendly); if (!ok) cut++; return ok;
+    });
+    var u = 0; kept.forEach(function (rt) { u += rt.length - 1; });
+    routes = [];
+    kept.forEach(function (rt) {
+      var last = rt[rt.length - 1];
+      if (move[last.r] !== 1) routes.push(rt);
+      else if (u < CARTS) { rt.push({ c: front[last.r], r: last.r }); u++; routes.push(rt); }
+      else { u -= rt.length - 1; snapped.push(NAMES[last.r]); }
+    });
+    lastMove = move;
+    var words = move.map(function (m, i) { return NAMES[i] + (m > 0 ? ' advanced' : m < 0 ? ' fell back' : ' held'); });
+    var text = 'Turn ' + turn + ': ' + words.join(', ') + '.';
+    if (cut) text += ' ' + cut + ' route' + (cut > 1 ? 's' : '') + ' cut.';
+    if (snapped.length) text += ' Out of carts: ' + snapped.join(', ') + ' route snapped.';
+    turn++;
+    if (front[1] >= COLS - 1) { phase = 'won'; setMsg('The capital falls on turn ' + (turn - 1) + '! Restart to try for fewer turns.', 'good'); }
+    else if (turn > TURNS) { phase = 'lost'; setMsg(text + ' The season is over. Restart and pick which lane to starve sooner.', 'bad'); }
+    else setMsg(text, move.indexOf(-1) >= 0 || snapped.length ? 'bad' : 'good');
+  }
+
+  function geo(s) {
+    var pad = Math.max(24, s.width * 0.06), H = s.height - TOP - BOT;
+    return {
+      x: function (c) { return pad + c * (s.width - 2 * pad) / (COLS - 1); },
+      y: function (r) { return TOP + (r + 0.5) * H / 3; },
+      hit: Math.min(24, (s.width - 2 * pad) / (COLS - 1) * 0.45)
+    };
+  }
+  function nodeAt(p, s) {
+    var g = geo(s), best = null, bd = g.hit;
+    for (var c = 0; c < COLS; c++) for (var r = 0; r < 3; r++) {
+      var d = Math.hypot(p.x - g.x(c), p.y - g.y(r));
+      if (d < bd) { bd = d; best = { c: c, r: r }; }
+    }
+    return best;
+  }
+
+  function strokePath(ctx, g, path, off) {
+    ctx.beginPath();
+    path.forEach(function (n, i) { var x = g.x(n.c) + off, y = g.y(n.r) + off; if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.stroke();
+  }
+
+  function draw(ctx, s) {
+    var c = s.colors, g = geo(s), w = s.width, R = Math.max(6, Math.min(10, g.hit * 0.45));
+    // Front line: a shaded band behind each lane's unit.
+    for (var r = 0; r < 3; r++) {
+      var bx = (g.x(front[r]) + g.x(Math.min(COLS - 1, front[r] + 1))) / 2, hy = (g.y(1) - g.y(0)) / 2;
+      ctx.fillStyle = c.topic; ctx.globalAlpha = 0.08; ctx.fillRect(0, g.y(r) - hy, bx, hy * 2); ctx.globalAlpha = 1;
+      ctx.strokeStyle = c.bad; ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(bx, g.y(r) - hy + 4); ctx.lineTo(bx, g.y(r) + hy - 4); ctx.stroke(); ctx.setLineDash([]);
+    }
+    // Grid roads.
+    ctx.strokeStyle = c.line; ctx.lineWidth = 2;
+    for (r = 0; r < 3; r++) { ctx.beginPath(); ctx.moveTo(g.x(0), g.y(r)); ctx.lineTo(g.x(COLS - 1), g.y(r)); ctx.stroke(); }
+    for (var k = 0; k < COLS; k++) { ctx.beginPath(); ctx.moveTo(g.x(k), g.y(0)); ctx.lineTo(g.x(k), g.y(2)); ctx.stroke(); }
+    // Routes and their carts.
+    routes.forEach(function (rt, i) {
+      var off = ((i % 5) - 2) * 2.5;
+      ctx.strokeStyle = c.topic; ctx.lineWidth = 3; ctx.globalAlpha = 0.8; strokePath(ctx, g, rt, off); ctx.globalAlpha = 1;
+      if (!reduce && rt.length > 1) {
+        var t = ((s.time * 0.35 + i * 0.37) % 1) * (rt.length - 1), j = Math.floor(t), f = t - j, a = rt[j], b = rt[j + 1];
+        ctx.fillStyle = c.warn;
+        ctx.fillRect(g.x(a.c) + (g.x(b.c) - g.x(a.c)) * f + off - 3, g.y(a.r) + (g.y(b.r) - g.y(a.r)) * f + off - 3, 6, 6);
+      }
+    });
+    if (drawing) { ctx.strokeStyle = c.good; ctx.lineWidth = 3; strokePath(ctx, g, drawing, 0); }
+    // Nodes.
+    for (k = 0; k < COLS; k++) for (r = 0; r < 3; r++) {
+      var x = g.x(k), y = g.y(r), mine = k <= front[r];
+      if (k === 0 && r === 1) continue;
+      ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2);
+      ctx.fillStyle = mine ? c.surface2 : c.surface; ctx.fill();
+      ctx.strokeStyle = mine ? c.ink3 : c.bad; ctx.lineWidth = (k === COLS - 1 && r === 1) ? 3 : 1.5; ctx.stroke();
+      if (!mine) {
+        ctx.fillStyle = c.bad;
+        for (var d = 0; d < DEF[r][k]; d++) { ctx.beginPath(); ctx.arc(x + (d - (DEF[r][k] - 1) / 2) * 5, y, 2, 0, Math.PI * 2); ctx.fill(); }
+      }
+    }
+    ctx.font = '12px ' + FONT; ctx.textAlign = 'center'; ctx.fillStyle = c.bad;
+    ctx.fillText('capital', g.x(COLS - 1) - 6, g.y(1) - R - 6);
+    // Depot.
+    ctx.fillStyle = c.ink; ctx.fillRect(g.x(0) - R - 2, g.y(1) - R - 2, 2 * R + 4, 2 * R + 4);
+    // Units with loads / need.
+    for (r = 0; r < 3; r++) {
+      var ux = g.x(front[r]), uy = g.y(r), sup = supply(r), nd = need(r), sz = R * 1.6;
+      ctx.fillStyle = sup === 0 ? c.bad : sup >= nd ? c.good : c.warn;
+      ctx.fillRect(ux - sz / 2, uy - sz / 2, sz, sz);
+      ctx.fillStyle = c.ink; ctx.font = '600 12px ' + FONT;
+      ctx.fillText(sup + '/' + (nd === Infinity ? '-' : nd), ux, uy + R + 15);
+      if (lastMove[r]) { ctx.fillStyle = lastMove[r] > 0 ? c.good : c.bad; ctx.fillText(lastMove[r] > 0 ? '+1' : '-1', ux, uy - R - 6); }
+    }
+    // Heads-up display.
+    ctx.textAlign = 'left'; ctx.fillStyle = c.ink; ctx.font = '600 15px ' + FONT;
+    ctx.fillText(phase === 'won' ? 'Capital taken' : phase === 'lost' ? 'Season over' : 'Turn ' + turn + ' of ' + TURNS, 10, 22);
+    ctx.textAlign = 'right';
+    ctx.fillText('Carts free ' + (CARTS - used()) + '/' + CARTS, w - 10, 22);
+    ctx.font = '12px ' + FONT; ctx.fillStyle = c.ink2;
+    ctx.fillText('Goal: take the capital', w - 10, 40);
+    ctx.textAlign = 'left'; ctx.fillText('Front: ' + front.join(' / '), 10, 40);
+    ctx.font = '600 12px ' + FONT;
+    ctx.fillStyle = msgKind === 'good' ? c.good : msgKind === 'bad' ? c.bad : c.ink;
+    wrap(ctx, msg, w - 100).slice(0, 3).forEach(function (ln, j) { ctx.fillText(ln, 10, s.height - BOT + 16 + j * 15); });
+  }
+
+  function wrap(ctx, text, maxW) {
+    var out = [''];
+    text.split(' ').forEach(function (wd) {
+      var cur = out[out.length - 1], test = cur ? cur + ' ' + wd : wd;
+      if (ctx.measureText(test).width > maxW && cur) out.push(wd); else out[out.length - 1] = test;
+    });
+    return out;
+  }
+
+  var ui = DemoKit.controls('[data-demo="supply"]');
+  ui.button({ label: 'End turn (Enter)', onClick: function () { endTurn(); if (handle) handle.redraw(); } });
+  ui.button({ label: 'Clear routes', onClick: function () { if (phase === 'play') { routes = []; setMsg('All carts are back at the depot.', ''); } if (handle) handle.redraw(); } });
+  ui.button({ label: 'Restart (R)', onClick: restart });
+
+  restart();
+  handle = DemoKit.canvas('#supply', {
+    height: 380,
+    keys: true,
+    drag: true,
+    label: 'Supply Line prototype: a map of three lanes and eight columns with a depot on the left and the enemy capital on the right. Drag supply routes from the depot to your three units, then end the turn.',
+    draw: draw,
+    onDown: function (p, s) {
+      var n = nodeAt(p, s); tapNode = null; drawing = null;
+      if (phase !== 'play' || !n) return;
+      if (n.c === 0 && n.r === 1) drawing = [n];
+      else if (isUnit(n)) tapNode = n;
+    },
+    onMove: function (p, s) {
+      if (!drawing) return;
+      var n = nodeAt(p, s), last = drawing[drawing.length - 1];
+      if (!n || same(n, last)) return;
+      for (var i = 0; i < drawing.length; i++) if (same(drawing[i], n)) { drawing.length = i + 1; return; }
+      var dc = Math.sign(n.c - last.c), dr = Math.sign(n.r - last.r), cur = last, steps = [];
+      if (dc && dr) return;  // diagonal: wait until the pointer lines up with a road
+      while (!same(cur, n)) {
+        cur = { c: cur.c + dc, r: cur.r + dr };
+        if (!friendly(cur)) { setMsg('That node belongs to the enemy. Routes run through your own ground.', 'bad'); return; }
+        steps.push(cur);
+      }
+      drawing = drawing.concat(steps);
+    },
+    onUp: function (p, s) {
+      if (drawing) {
+        var end = drawing[drawing.length - 1];
+        if (drawing.length > 1 && isUnit(end)) addRoute(drawing);
+        else if (drawing.length > 1) setMsg('A route must end on a unit (a coloured square).', 'bad');
+        drawing = null;
+      } else if (tapNode && same(nodeAt(p, s), tapNode)) removeRoute(tapNode.r);
+      tapNode = null;
+    },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      var lane = { '1': 0, '2': 1, '3': 2 }[key], rem = { q: 0, w: 1, e: 2 }[key];
+      if (key === 'r') restart();
+      else if (phase !== 'play') return;
+      else if (lane !== undefined) { var path = shortest(lane); if (path && path.length > 1) addRoute(path); }
+      else if (rem !== undefined) removeRoute(rem);
+      else if (key === 'enter' || key === 'n') endTurn();
+      if (handle) handle.redraw();
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Static, kinematic and rigid bodies: who moves what · Game Dev Daily</title>
+<meta name="description" content="What static, kinematic and rigid physics bodies are for, who is allowed to move each one, and how Godot 4 and Unity name them.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-03">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Static, kinematic and rigid bodies: who moves what</h1>
+  <p class="lede">What static, kinematic and rigid physics bodies are for, who is allowed to move each one, and how Godot 4 and Unity name them.</p>
+</header>
+
+<section data-section="hook">
+  <p>You make a moving platform and the crate on it does not ride along: the platform slides out from under it. You set a crate's position from a script and it shakes, or goes straight through a wall. Your player can walk into a crate but cannot push it.</p>
+  <p>Each of these bugs comes from the same question: who is allowed to move this body?</p>
+</section>
+
+<section data-section="concept">
+  <h2>One question: who owns the position?</h2>
+  <p>A <dfn>physics body</dfn> is an object the physics engine knows about: it has a collision shape, and other bodies can touch it. Every physics engine sorts bodies into three kinds, and the only real difference between them is <em>who writes the body's position</em>.</p>
+  <ul>
+    <li><strong>Static:</strong> nobody. The body sits where it was put. Other bodies bump into it, but nothing that happens in the simulation moves it. Floors, walls and rocks.</li>
+    <li><strong>Kinematic:</strong> your code. The engine never applies gravity or forces to it and never pushes it out of the way. It goes exactly where your script sends it. Moving platforms, doors, and many player characters.</li>
+    <li><strong>Rigid</strong> (Unity calls it <em>dynamic</em>): the physics engine. Each step the engine adds gravity and forces, moves the body, and pushes it out of anything it overlaps. Your code asks politely with forces, impulses and velocities. Crates, ragdolls, thrown objects.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Two writers at the top, your script and the physics engine. Your script writes the position of the kinematic body directly, and can only send forces and impulses to the rigid body. The physics engine writes the position of the rigid body. Nobody writes the position of the static body.">
+      <rect class="d-box" x="150" y="14" width="150" height="46" rx="8"/>
+      <text class="d-text" x="225" y="42" text-anchor="middle">Your script</text>
+      <rect class="d-box" x="400" y="14" width="190" height="46" rx="8"/>
+      <text class="d-text" x="495" y="42" text-anchor="middle">Physics engine</text>
+
+      <rect class="d-fill" x="20" y="150" width="160" height="54" rx="8"/>
+      <text class="d-text" x="100" y="174" text-anchor="middle">Static</text>
+      <text class="d-muted" x="100" y="194" text-anchor="middle">floor, wall</text>
+      <rect class="d-accent-soft" x="240" y="150" width="160" height="54" rx="8"/>
+      <text class="d-text" x="320" y="174" text-anchor="middle">Kinematic</text>
+      <text class="d-muted" x="320" y="194" text-anchor="middle">platform, door</text>
+      <rect class="d-accent-soft" x="460" y="150" width="160" height="54" rx="8"/>
+      <text class="d-text" x="540" y="174" text-anchor="middle">Rigid / dynamic</text>
+      <text class="d-muted" x="540" y="194" text-anchor="middle">crate, ragdoll</text>
+
+      <path class="d-accent" d="M240 60 L308 144"/>
+      <path class="d-accent" d="M298 136 L308 146 L310 132"/>
+      <text class="d-label" x="232" y="112" text-anchor="end">sets position</text>
+
+      <path class="d-accent" d="M520 60 V144"/>
+      <path class="d-accent" d="M514 136 L520 146 L526 136"/>
+      <text class="d-label" x="528" y="104">sets position</text>
+
+      <path class="d-dash" d="M290 60 L468 146"/>
+      <path class="d-stroke" d="M455 145 L469 147 L461 135"/>
+      <text class="d-muted" x="382" y="86" text-anchor="middle" transform="rotate(25.8 382 86)">forces, impulses</text>
+
+      <text class="d-muted" x="100" y="128" text-anchor="middle">nobody</text>
+      <text class="d-muted" x="320" y="232" text-anchor="middle">never pushed back</text>
+      <text class="d-muted" x="540" y="232" text-anchor="middle">gives way to everything</text>
+    </svg>
+    <figcaption>Each body has exactly one owner of its position. Your script can influence a rigid body, but only by handing the physics engine forces and impulses to apply.</figcaption>
+  </figure>
+
+  <h3>What happens when they meet</h3>
+  <p>When two bodies overlap, only a rigid body gives way. Rigid against static: the rigid body is pushed out. Rigid against kinematic: the rigid body is pushed out and picks up the kinematic body's velocity, which is how a platform carries a crate and how a swinging door shoves one aside. From the rigid body's point of view, static and kinematic bodies have infinite mass.</p>
+  <p>Kinematic against static is the surprising one: nothing happens unless your code checks. The engine will not stop a kinematic body at a wall, because nobody but your script is allowed to move it. Both engines offer helper functions that test for walls before moving, but you have to call them.</p>
+  <p>Pairs with no rigid body in them never need resolving, which is why static bodies are cheap.</p>
+
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>Static</th><th>Kinematic</th><th>Rigid</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Gravity and forces</td><td>ignored</td><td>ignored</td><td>applied</td></tr>
+      <tr><td>Pushed out of overlaps</td><td>no</td><td>no</td><td>yes</td></tr>
+      <tr><td>Stopped by walls</td><td>never moves</td><td>only if your code checks</td><td>yes</td></tr>
+      <tr><td>Moving it from code</td><td>possible, but riders do not move with it</td><td>the normal way</td><td>through forces and velocity</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>In what order, inside one physics step</h3>
+  <p>Physics runs on the fixed step, covered in an earlier lesson: <code>_physics_process</code> in Godot, <code>FixedUpdate</code> in Unity. Inside one step, both engines run your code first and then simulate.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 196" role="img" aria-label="A timeline of one physics step in four stages: your fixed-step code, integrate, solve contacts, report collisions. Notes below say that in Godot move_and_slide moves the body during stage one, and in Unity MovePosition is applied during stage two.">
+      <rect class="d-accent-soft" x="10" y="20" width="142" height="58" rx="6"/>
+      <text class="d-text" x="81" y="44" text-anchor="middle">1. Your code</text>
+      <text class="d-muted" x="81" y="64" text-anchor="middle">fixed-step callback</text>
+      <path class="d-stroke" d="M152 49 H170"/><path class="d-stroke" d="M165 44 L171 49 L165 54"/>
+      <rect class="d-box" x="172" y="20" width="142" height="58" rx="6"/>
+      <text class="d-text" x="243" y="44" text-anchor="middle">2. Integrate</text>
+      <text class="d-muted" x="243" y="64" text-anchor="middle">gravity, forces, move</text>
+      <path class="d-stroke" d="M314 49 H332"/><path class="d-stroke" d="M327 44 L333 49 L327 54"/>
+      <rect class="d-box" x="334" y="20" width="142" height="58" rx="6"/>
+      <text class="d-text" x="405" y="44" text-anchor="middle">3. Solve contacts</text>
+      <text class="d-muted" x="405" y="64" text-anchor="middle">rigid bodies give way</text>
+      <path class="d-stroke" d="M476 49 H494"/><path class="d-stroke" d="M489 44 L495 49 L489 54"/>
+      <rect class="d-box" x="496" y="20" width="134" height="58" rx="6"/>
+      <text class="d-text" x="563" y="44" text-anchor="middle">4. Report</text>
+      <text class="d-muted" x="563" y="64" text-anchor="middle">collision callbacks</text>
+
+      <path class="d-thin" d="M81 78 V104"/>
+      <text class="d-label" x="10" y="124">Godot: move_and_slide() moves a</text>
+      <text class="d-label" x="10" y="142">CharacterBody2D right here, during</text>
+      <text class="d-label" x="10" y="160">your call.</text>
+      <path class="d-thin" d="M243 78 V104"/>
+      <text class="d-label" x="340" y="124">Unity: MovePosition() on a kinematic</text>
+      <text class="d-label" x="340" y="142">Rigidbody2D is only a request; the</text>
+      <text class="d-label" x="340" y="160">body moves during the integrate stage.</text>
+      <path class="d-thin" d="M243 104 H334 V112"/>
+    </svg>
+    <figcaption>Rigid bodies move only in stages 2 and 3. A kinematic body moves whenever its mover runs, which in Godot can be inside your own callback.</figcaption>
+  </figure>
+
+  <h3>Godot 4: four node types</h3>
+  <p>Godot splits kinematic into two nodes. <code>StaticBody2D</code> is static. <code>AnimatableBody2D</code> is a kinematic body for platforms and doors moved by a script or an <code>AnimationPlayer</code>; the engine works out its velocity from how far it moved, so it carries and pushes rigid bodies. <code>CharacterBody2D</code> is a kinematic body for characters: you set its <code>velocity</code> and call <code>move_and_slide()</code>, which stops at walls and slides along them. <code>RigidBody2D</code> is the rigid body. Setting its <code>freeze</code> property stops the simulation from moving it, and <code>freeze_mode</code> chooses whether it then behaves as static or kinematic. The 3D versions have the same names ending in <code>3D</code>.</p>
+  <p>By default <code>move_and_slide()</code> treats a rigid body as just another wall, so a character cannot push a crate until your code applies an impulse to the crate it touched.</p>
+
+  <h3>Unity: one component, three settings</h3>
+  <p>In 2D, a <code>Rigidbody2D</code> has a <code>bodyType</code> of <code>Dynamic</code>, <code>Kinematic</code> or <code>Static</code>. A <code>Collider2D</code> with no <code>Rigidbody2D</code> at all is also treated as static. Kinematic bodies are moved with <code>MovePosition</code>, or by setting their velocity, and they do not stop at walls by themselves. In 3D, a <code>Rigidbody</code> is dynamic unless <code>isKinematic</code> is ticked, and the separate <code>CharacterController</code> component offers a <code>Move</code> method that slides along walls, much like Godot's character body.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Pick the body type by asking who should decide where it goes. The level designer: static. Your script: kinematic. Physics: rigid. If you catch yourself setting a rigid body's position every frame, you picked the wrong type.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>A grey static pillar, an orange kinematic platform patrolling at 80 pixels per second, and a blue rigid crate riding on it. Press <strong>Push all three</strong>: each body gets the same 350 pixel per second shove, and only the crate moves. Drag the platform (or click the canvas and use the arrow keys) into the crate to bat it across the room, then drag it straight through the pillar: nothing stops it. Tap the crate to kick it upwards, and set gravity to zero to see that only the crate ever cared.</p>
+
+  <figure class="demo wide" data-demo="bodies">
+    <canvas id="bodies"></canvas>
+    <figcaption>The line from the crate's centre is its velocity. The model runs 120 boxes-only steps per second. It leaves out rotation, rigid-against-rigid contacts, sleeping, and crushing the crate between platform and pillar.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua builds the same world as the demo, with the same numbers: the pillar never moves, your code moves the platform, and the crate is moved only by the little physics step. Press Space to push all three, D to drop the crate, R to reset. <code>separate</code> is the whole rule of who gives way: only the crate is ever moved out of an overlap.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Static, kinematic and rigid bodies. Space pushes, D drops the crate, R resets.</span>
+local STEP, GRAVITY, PUSH = 1 / 120, 900, 350
+local REST, FRICTION, PATROL = 0.3, 600, 80
+local W, H, GROUND = 640, 300, 272
+local statics, pillar, platform, crate
+local accumulator = 0
+
+local function reset()
+  pillar = { x = 384, y = GROUND - 70, w = 40, h = 70 }                 <span class="c">-- static</span>
+  platform = { x = 16, y = GROUND - 120, w = 100, h = 14, vx = 0, vy = 0, dir = 1 }
+  crate = { x = 46, y = GROUND - 152, w = 32, h = 32, vx = 0, vy = 0 }   <span class="c">-- rigid</span>
+  statics = { pillar,
+    { x = -100, y = GROUND, w = W + 200, h = 200 },   <span class="c">-- ground</span>
+    { x = -100, y = -1000, w = 100, h = 2000 },       <span class="c">-- left wall</span>
+    { x = W, y = -1000, w = 100, h = 2000 },          <span class="c">-- right wall</span>
+    { x = -100, y = -1000, w = W + 200, h = 1000 } }  <span class="c">-- ceiling</span>
+end
+
+<span class="c">-- Push the rigid body c out of o. o never moves: it is static or kinematic.</span>
+local function separate(c, o)
+  local ox = math.min(c.x + c.w, o.x + o.w) - math.max(c.x, o.x)
+  local oy = math.min(c.y + c.h, o.y + o.h) - math.max(c.y, o.y)
+  if ox &lt;= 0 or oy &lt;= 0 then return end
+  local ovx, ovy = o.vx or 0, o.vy or 0               <span class="c">-- statics have no velocity</span>
+  if ox &lt; oy then
+    local n = (c.x + c.w / 2 &lt; o.x + o.w / 2) and -1 or 1
+<span class="k">    c.x = c.x + ox * n</span>
+    if (c.vx - ovx) * n &lt; 0 then c.vx = ovx - (c.vx - ovx) * REST end
+  else
+    local n = (c.y + c.h / 2 &lt; o.y + o.h / 2) and -1 or 1
+<span class="k">    c.y = c.y + oy * n</span>
+    if (c.vy - ovy) * n &lt; 0 then
+      c.vy = ovy - (c.vy - ovy) * REST
+      if math.abs(c.vy - ovy) &lt; 40 then c.vy = ovy end
+    end
+    if n == -1 then c.groundVx = ovx end              <span class="c">-- standing on o</span>
+  end
+end
+
+local function step(dt)
+  <span class="c">-- 1. Your code moves the kinematic body. Gravity never touches it.</span>
+  local oldX = platform.x
+  if platform.x &gt;= 252 then platform.dir = -1 end
+  if platform.x &lt;= 16 then platform.dir = 1 end
+<span class="k">  platform.x = platform.x + PATROL * platform.dir * dt</span>
+  platform.vx = (platform.x - oldX) / dt              <span class="c">-- so riders can follow</span>
+  <span class="c">-- 2. The physics step moves the rigid body: forces, friction, then contacts.</span>
+<span class="k">  crate.vy = crate.vy + GRAVITY * dt</span>
+  if crate.groundVx then
+    local most = FRICTION * dt
+    crate.vx = crate.vx + math.max(-most, math.min(most, crate.groundVx - crate.vx))
+  end
+  crate.x = crate.x + crate.vx * dt
+  crate.y = crate.y + crate.vy * dt
+  crate.groundVx = nil
+  separate(crate, platform)
+  for _, s in ipairs(statics) do separate(crate, s) end
+  <span class="c">-- 3. Static bodies: nothing to do, ever.</span>
+end
+
+function love.load()
+  love.window.setMode(W, H)
+  reset()
+end
+
+function love.keypressed(key)
+  if key == "space" then crate.vx = crate.vx + PUSH end   <span class="c">-- the other two ignore it</span>
+  if key == "d" then crate.x, crate.y, crate.vx, crate.vy = platform.x + 34, 4, 0, 0 end
+  if key == "r" then reset() end
+end
+
+function love.update(dt)
+  accumulator = accumulator + math.min(dt, 0.1)
+  while accumulator &gt;= STEP do
+    step(STEP)
+    accumulator = accumulator - STEP
+  end
+end
+
+function love.draw()
+  love.graphics.setColor(0.55, 0.55, 0.55)
+  love.graphics.rectangle("fill", pillar.x, pillar.y, pillar.w, pillar.h)
+  love.graphics.rectangle("fill", 0, GROUND, W, H - GROUND)
+  love.graphics.setColor(0.9, 0.6, 0.1)
+  love.graphics.rectangle("fill", platform.x, platform.y, platform.w, platform.h)
+  love.graphics.setColor(0.2, 0.45, 0.85)
+  love.graphics.rectangle("fill", crate.x, crate.y, crate.w, crate.h)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. New scene, Node2D root, attach this script and run.</span>
+<span class="c"># Enter or Space (the built-in ui_accept action) pushes the crate.</span>
+extends Node2D
+
+var crate: RigidBody2D
+var platform: AnimatableBody2D
+var dir := 1.0
+
+<span class="c"># Positions are box centres in Godot, so these match the Lua corners.</span>
+func add_box(body: PhysicsBody2D, centre: Vector2, size: Vector2, color: Color) -&gt; void:
+    var shape := RectangleShape2D.new()
+    shape.size = size
+    var collision := CollisionShape2D.new()
+    collision.shape = shape
+    body.add_child(collision)
+    var rect := ColorRect.new()
+    rect.size = size
+    rect.position = -size / 2
+    rect.color = color
+    body.add_child(rect)
+    body.position = centre
+    add_child(body)
+
+func _ready() -&gt; void:
+    add_box(StaticBody2D.new(), Vector2(320, 286), Vector2(640, 28), Color.GRAY)   <span class="c"># ground</span>
+    add_box(StaticBody2D.new(), Vector2(404, 237), Vector2(40, 70), Color.GRAY)    <span class="c"># pillar</span>
+<span class="k">    platform = AnimatableBody2D.new()       # kinematic: moved by this script</span>
+    add_box(platform, Vector2(66, 159), Vector2(100, 14), Color.ORANGE)
+<span class="k">    crate = RigidBody2D.new()               # rigid: moved by the physics engine</span>
+    add_box(crate, Vector2(62, 136), Vector2(32, 32), Color.ROYAL_BLUE)
+
+func _physics_process(delta: float) -&gt; void:
+    if platform.position.x &gt;= 302.0: dir = -1.0
+    if platform.position.x &lt;= 66.0: dir = 1.0
+<span class="k">    platform.position.x += 80.0 * dir * delta</span>
+    if Input.is_action_just_pressed("ui_accept"):
+        <span class="c"># Only RigidBody2D has apply_central_impulse. Impulse = mass * change in velocity.</span>
+<span class="k">        crate.apply_central_impulse(Vector2(350.0 * crate.mass, 0.0))</span></code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 (in 2022 LTS, use body.velocity instead of body.linearVelocity).</span>
+<span class="c">// New 2D scene, add this to an empty GameObject and press Play.</span>
+<span class="c">// Units are metres: positions, sizes and speeds are the demo's pixels / 100.</span>
+using UnityEngine;
+
+public class BodyTypes : MonoBehaviour
+{
+    Rigidbody2D pillar, platform, crate;
+    float dir = 1f, timer;
+
+    Rigidbody2D Make(Vector2 centre, Vector2 size, RigidbodyType2D type, Color color)
+    {
+        var go = new GameObject(type.ToString());
+        go.transform.position = centre;
+        go.transform.localScale = size;   <span class="c">// a 1 x 1 sprite and collider, scaled</span>
+        var sprite = go.AddComponent&lt;SpriteRenderer&gt;();
+        sprite.sprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 4, 4), new Vector2(0.5f, 0.5f), 4);
+        sprite.color = color;
+        go.AddComponent&lt;BoxCollider2D&gt;();
+        var body = go.AddComponent&lt;Rigidbody2D&gt;();
+<span class="k">        body.bodyType = type;</span>
+        return body;
+    }
+
+    void Start()
+    {
+        Make(new Vector2(0f, -1.36f), new Vector2(6.4f, 0.28f), RigidbodyType2D.Static, Color.gray);
+        pillar = Make(new Vector2(0.84f, -0.87f), new Vector2(0.4f, 0.7f), RigidbodyType2D.Static, Color.gray);
+        platform = Make(new Vector2(-2.54f, -0.09f), new Vector2(1f, 0.14f), RigidbodyType2D.Kinematic, new Color(1f, 0.6f, 0.1f));
+        crate = Make(new Vector2(-2.58f, 0.14f), new Vector2(0.32f, 0.32f), RigidbodyType2D.Dynamic, new Color(0.2f, 0.45f, 0.85f));
+    }
+
+    void FixedUpdate()
+    {
+        Vector2 p = platform.position;
+        if (p.x &gt;= -0.18f) dir = -1f;
+        if (p.x &lt;= -2.54f) dir = 1f;
+<span class="k">        platform.MovePosition(p + new Vector2(0.8f * dir * Time.fixedDeltaTime, 0f));</span>
+
+        timer += Time.fixedDeltaTime;
+        if (timer &gt;= 3f)   <span class="c">// every 3 seconds, push all three the same way</span>
+        {
+            timer = 0f;
+            foreach (var body in new[] { pillar, platform, crate })
+<span class="k">                body.AddForce(new Vector2(3.5f * body.mass, 0f), ForceMode2D.Impulse);</span>
+            Debug.Log($"crate {crate.linearVelocity}  platform {platform.linearVelocity}");
+        }
+    }
+}</code></pre>
+  </div>
+  <p>In Unity the push has no effect on the static and kinematic bodies. In Godot the call does not exist on them. Each engine has its own friction and bounce defaults, so the crate will not move exactly like the demo's.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Setting a rigid body's position directly.</strong> Writing the transform of a rigid body teleports it behind the solver's back. It skips collisions on the way and its velocity no longer matches its motion, so it jitters or tunnels. Use forces, impulses or velocity, or make it kinematic while you control it (<code>freeze</code> in Godot, <code>bodyType</code> in Unity).</li>
+    <li><strong>Moving platforms made from static bodies.</strong> A static body moved by code has no velocity, so a crate on top is not carried and the platform slides out from under it. Use a kinematic body so the engine knows how fast it is going.</li>
+    <li><strong>Expecting a kinematic body to stop at walls.</strong> It goes where your code says. Use the engine's move helper (<code>move_and_slide</code>, <code>move_and_collide</code>, <code>CharacterController.Move</code>) or cast the shape ahead yourself.</li>
+    <li><strong>Expecting a character to push crates.</strong> A kinematic character in Godot stops at a crate. Read the collisions after moving and apply an impulse to the crate you touched.</li>
+    <li><strong>A rigid body as the player, by accident.</strong> You are then steering with forces: the character slides on slopes, tips over unless rotation is locked, and needs extra code for crisp stops. Choose it on purpose.</li>
+    <li><strong>Physics code in the per-frame callback.</strong> Move kinematic bodies and apply forces in <code>_physics_process</code> or <code>FixedUpdate</code>, so they line up with the steps in the timeline above.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>The three categories are not an engine quirk. Box2D, the open source 2D physics library by Erin Catto, has exactly three body types: static, kinematic and dynamic. Unity's 2D physics is built on Box2D, which is why its <code>bodyType</code> names match. Godot 2D uses its own physics engine but draws the same lines.</p>
+  <p>A common split, and the one both engines' character helpers are designed for, is a kinematic player for exact, instant control, with rigid bodies kept for props, debris and ragdolls.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>In your engine, build a moving platform twice: once as a static body whose position you change in the fixed callback, and once as a kinematic body (<code>AnimatableBody2D</code> in Godot, a <code>Kinematic</code> <code>Rigidbody2D</code> moved with <code>MovePosition</code> in Unity). Drop a rigid crate on each.</p>
+  <p>You are done when you can say why one crate rides and the other one is left behind, and you have added a third crate that a <code>CharacterBody2D</code> or player script can push by applying an impulse on contact.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Static: nobody moves it. Kinematic: your code moves it. Rigid: the physics engine moves it.</li>
+    <li>Only rigid bodies give way in a collision. Static and kinematic bodies act as if they had infinite mass.</li>
+    <li>A kinematic body is not stopped by walls unless your code checks, using the engine's move helpers or a cast.</li>
+    <li>Move platforms as kinematic bodies so riders inherit their velocity. Never steer a rigid body by writing its position.</li>
+    <li>Godot gives each role its own node; Unity uses one <code>Rigidbody2D</code> with a <code>bodyType</code> setting.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Now that bodies collide, the next lesson decides which ones are allowed to: collision layers and masks.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine documentation, <cite>Physics introduction</cite> and the class reference pages for <cite>StaticBody2D</cite>, <cite>AnimatableBody2D</cite>, <cite>CharacterBody2D</cite> and <cite>RigidBody2D</cite>.</li>
+    <li>Unity Manual, <cite>Rigidbody 2D body types</cite> (Dynamic, Kinematic and Static), and the scripting reference for <cite>Rigidbody2D.MovePosition</cite>.</li>
+    <li>Unity Manual, <cite>Order of execution for event functions</cite>, for where <code>FixedUpdate</code>, the physics update and collision callbacks fall in a frame.</li>
+    <li>Erin Catto, <cite>Box2D documentation</cite>, the section on bodies and body types.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var STEP = 1 / 120, PUSH = 350, KICK = 400, REST = 0.3, FRICTION = 600;
+  var PATROL = 80, KEY_SPEED = 160, DRAG_SPEED = 1500;
+  var NAMES = {
+    neutral: ['Static', 'Kinematic', 'Rigid'],
+    godot: ['StaticBody2D', 'AnimatableBody2D', 'RigidBody2D'],
+    unity: ['Static', 'Kinematic', 'Dynamic']
+  };
+
+  var W = 640, H = 300, ground = 272, patrolMax = 252;
+  var statics = [], pillar = null, platform = null, crate = null;
+  var acc = 0, drag = null, readTimer = 0;
+  var flashTime = [0, 0, 0], flashText = ['', '', ''], flashGood = [false, false, false];
+  var handle = null;
+
+  function clamp(x, a, b) { return x < a ? a : (x > b ? b : x); }
+  function refresh() { if (handle) handle.redraw(); }
+
+  var ui = DemoKit.controls('[data-demo="bodies"]');
+  var gravity = ui.slider({ label: 'Gravity', min: 0, max: 1800, step: 50, value: 900, unit: ' px/s²', onInput: refresh });
+  var patrol = ui.toggle({ label: 'Platform script patrols', value: true, onChange: refresh });
+  var names = ui.select({
+    label: 'Names',
+    options: [
+      { value: 'neutral', label: 'Engine-neutral' },
+      { value: 'godot', label: 'Godot 4 nodes' },
+      { value: 'unity', label: 'Unity body types' }
+    ],
+    value: 'neutral',
+    onChange: refresh
+  });
+  ui.button({ label: 'Push all three', onClick: function () { pushAll(); refresh(); } });
+  ui.button({ label: 'Drop crate', onClick: function () { dropCrate(); refresh(); } });
+  ui.button({ label: 'Reset', onClick: function () { reset(); refresh(); } });
+  var readout = ui.readout({ label: 'Velocity (px/s)' });
+
+  function flash(i, text, good) {
+    flashTime[i] = 1.4;
+    flashText[i] = text;
+    flashGood[i] = good;
+  }
+
+  function layout(w, h) {
+    W = w; H = h; ground = h - 28;
+    if (!pillar) pillar = {};
+    pillar.x = Math.round(w * 0.6); pillar.y = ground - 70; pillar.w = 40; pillar.h = 70;
+    statics = [
+      pillar,
+      { x: -100, y: ground, w: w + 200, h: 200 },
+      { x: -100, y: -1000, w: 100, h: 2000 + h },
+      { x: w, y: -1000, w: 100, h: 2000 + h },
+      { x: -100, y: -1000, w: w + 200, h: 1000 }
+    ];
+    patrolMax = Math.max(16, Math.round(w * 0.55) - 100);
+  }
+
+  function reset() {
+    platform = { x: 16, y: ground - 120, w: 100, h: 14, vx: 0, vy: 0, dir: 1 };
+    crate = { x: 46, y: ground - 152, w: 32, h: 32, vx: 0, vy: 0, groundVx: null };
+    acc = 0; drag = null;
+    flashTime = [0, 0, 0];
+    updateReadout();
+  }
+
+  function pushAll() {
+    crate.vx += PUSH;
+    flash(0, 'push ignored', false);
+    flash(1, 'push ignored', false);
+    flash(2, '+' + PUSH + ' px/s', true);
+  }
+
+  function dropCrate() {
+    crate.x = clamp(platform.x + platform.w / 2 - crate.w / 2, 0, W - crate.w);
+    crate.y = 4; crate.vx = 0; crate.vy = 0; crate.groundVx = null;
+  }
+
+  function separate(c, o) {
+    var ox = Math.min(c.x + c.w, o.x + o.w) - Math.max(c.x, o.x);
+    var oy = Math.min(c.y + c.h, o.y + o.h) - Math.max(c.y, o.y);
+    if (ox <= 0 || oy <= 0) return;
+    var ovx = o.vx || 0, ovy = o.vy || 0, n;
+    if (ox < oy) {
+      n = (c.x + c.w / 2 < o.x + o.w / 2) ? -1 : 1;
+      c.x += ox * n;
+      if ((c.vx - ovx) * n < 0) c.vx = ovx - (c.vx - ovx) * REST;
+    } else {
+      n = (c.y + c.h / 2 < o.y + o.h / 2) ? -1 : 1;
+      c.y += oy * n;
+      if ((c.vy - ovy) * n < 0) {
+        c.vy = ovy - (c.vy - ovy) * REST;
+        if (Math.abs(c.vy - ovy) < 40) c.vy = ovy;
+      }
+      if (n === -1) c.groundVx = ovx;
+    }
+  }
+
+  function step(dt, keys) {
+    // 1. Your code moves the kinematic platform.
+    var oldX = platform.x, oldY = platform.y;
+    var kx = (keys.has('arrowright') ? 1 : 0) - (keys.has('arrowleft') ? 1 : 0);
+    var ky = (keys.has('arrowdown') ? 1 : 0) - (keys.has('arrowup') ? 1 : 0);
+    if (drag) {
+      var most = DRAG_SPEED * dt;
+      platform.x += clamp(drag.tx - platform.x, -most, most);
+      platform.y += clamp(drag.ty - platform.y, -most, most);
+    } else if (kx || ky) {
+      platform.x += kx * KEY_SPEED * dt;
+      platform.y += ky * KEY_SPEED * dt;
+    } else if (patrol.value) {
+      if (platform.x >= patrolMax) platform.dir = -1;
+      if (platform.x <= 16) platform.dir = 1;
+      platform.x += PATROL * platform.dir * dt;
+    }
+    platform.x = clamp(platform.x, 0, W - platform.w);
+    platform.y = clamp(platform.y, 0, ground - platform.h);
+    platform.vx = (platform.x - oldX) / dt;
+    platform.vy = (platform.y - oldY) / dt;
+
+    // 2. The physics step moves the rigid crate.
+    crate.vy += gravity.value * dt;
+    if (crate.groundVx !== null) {
+      var f = FRICTION * dt;
+      crate.vx += clamp(crate.groundVx - crate.vx, -f, f);
+    }
+    crate.x += crate.vx * dt;
+    crate.y += crate.vy * dt;
+    crate.groundVx = null;
+    separate(crate, platform);
+    for (var i = 0; i < statics.length; i++) separate(crate, statics[i]);
+    // 3. Static bodies: nothing to do.
+  }
+
+  function fmt(v) { var r = Math.round(v); return (r === 0 ? 0 : r).toString(); }
+  function updateReadout() {
+    if (!crate) return;
+    readout.set('rigid (' + fmt(crate.vx) + ', ' + fmt(crate.vy) + ')  ·  kinematic (' +
+      fmt(platform.vx) + ', ' + fmt(platform.vy) + ')  ·  static (0, 0)');
+  }
+
+  function inside(p, b, pad) {
+    return p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad;
+  }
+
+  function label(ctx, text, x, y, color) {
+    var half = ctx.measureText(text).width / 2;
+    ctx.fillStyle = color;
+    ctx.fillText(text, clamp(x, half + 4, W - half - 4), y);
+  }
+
+  handle = DemoKit.canvas('#bodies', {
+    height: 300,
+    drag: true,
+    keys: true,
+    label: 'Physics sandbox with a static grey pillar, a kinematic orange platform and a rigid blue crate. Drag the platform or use the arrow keys to move it; space pushes all three bodies.',
+    onResize: function (s) {
+      layout(s.width, s.height);
+      if (!platform) {
+        reset();
+      } else {
+        platform.x = clamp(platform.x, 0, W - platform.w);
+        platform.y = clamp(platform.y, 0, ground - platform.h);
+        crate.x = clamp(crate.x, 0, W - crate.w);
+        crate.y = clamp(crate.y, 0, ground - crate.h);
+      }
+    },
+    onDown: function (p) {
+      if (inside(p, platform, 12)) {
+        drag = { ox: p.x - platform.x, oy: p.y - platform.y, tx: platform.x, ty: platform.y };
+      } else if (inside(p, crate, 8)) {
+        crate.vy -= KICK;
+        flash(2, 'impulse up', true);
+      } else if (inside(p, pillar, 6)) {
+        flash(0, 'static: stays put', false);
+      }
+    },
+    onMove: function (p) {
+      if (drag && p.down) {
+        drag.tx = p.x - drag.ox;
+        drag.ty = p.y - drag.oy;
+      }
+    },
+    onUp: function () { drag = null; },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'space') pushAll();
+      else if (key === 'd') dropCrate();
+      else if (key === 'r') reset();
+    },
+    update: function (dt, s) {
+      acc += dt;
+      var guard = 0;
+      while (acc >= STEP && guard < 20) {
+        step(STEP, s.keys);
+        acc -= STEP;
+        guard += 1;
+      }
+      if (guard >= 20) acc = 0;
+      for (var i = 0; i < 3; i++) flashTime[i] = Math.max(0, flashTime[i] - dt);
+      readTimer -= dt;
+      if (readTimer <= 0) { readTimer = 0.1; updateReadout(); }
+    },
+    draw: function (ctx, s) {
+      var c = s.colors, nm = NAMES[names.value] || NAMES.neutral;
+      ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+      // ground
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(0, ground, W, H - ground);
+      ctx.strokeStyle = c.ink3;
+      ctx.beginPath(); ctx.moveTo(0, ground + 0.5); ctx.lineTo(W, ground + 0.5); ctx.stroke();
+
+      // patrol range
+      ctx.strokeStyle = c.line;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(16, platform.y + platform.h + 4.5);
+      ctx.lineTo(patrolMax + platform.w, platform.y + platform.h + 4.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // static pillar
+      ctx.fillStyle = c.ink3;
+      ctx.fillRect(pillar.x, pillar.y, pillar.w, pillar.h);
+      // kinematic platform
+      ctx.fillStyle = c.warn;
+      ctx.fillRect(platform.x, platform.y, platform.w, platform.h);
+      if (drag) {
+        ctx.strokeStyle = c.ink;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(platform.x - 2, platform.y - 2, platform.w + 4, platform.h + 4);
+        ctx.lineWidth = 1.5;
+      }
+      // rigid crate
+      ctx.fillStyle = c.topic;
+      ctx.fillRect(crate.x, crate.y, crate.w, crate.h);
+      ctx.strokeStyle = c.surface;
+      ctx.beginPath();
+      ctx.moveTo(crate.x + 4, crate.y + 4); ctx.lineTo(crate.x + crate.w - 4, crate.y + crate.h - 4);
+      ctx.moveTo(crate.x + crate.w - 4, crate.y + 4); ctx.lineTo(crate.x + 4, crate.y + crate.h - 4);
+      ctx.stroke();
+      // velocity line
+      var cx = crate.x + crate.w / 2, cy = crate.y + crate.h / 2;
+      var vx = crate.vx * 0.15, vy = crate.vy * 0.15;
+      if (Math.abs(vx) + Math.abs(vy) > 2) {
+        ctx.strokeStyle = c.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + vx, cy + vy); ctx.stroke();
+        ctx.lineWidth = 1.5;
+      }
+
+      // names
+      ctx.textAlign = 'center';
+      label(ctx, nm[0], pillar.x + pillar.w / 2, pillar.y - 8, c.ink2);
+      label(ctx, nm[1], platform.x + platform.w / 2, platform.y + platform.h + 20, c.ink2);
+      label(ctx, nm[2], cx, crate.y - 8, c.ink2);
+
+      // flashes
+      var spots = [
+        [pillar.x + pillar.w / 2, pillar.y - 24],
+        [platform.x + platform.w / 2, platform.y + platform.h + 36],
+        [cx, crate.y - 24]
+      ];
+      for (var i = 0; i < 3; i++) {
+        if (flashTime[i] > 0) {
+          ctx.globalAlpha = Math.min(1, flashTime[i] / 0.4);
+          label(ctx, flashText[i], spots[i][0], spots[i][1], flashGood[i] ? c.good : c.bad);
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      // legend
+      ctx.textAlign = 'left';
+      var rows = [
+        [c.ink3, 'nobody moves it'],
+        [c.warn, 'your script moves it'],
+        [c.topic, 'the physics engine moves it']
+      ];
+      for (var r = 0; r < rows.length; r++) {
+        ctx.fillStyle = rows[r][0];
+        ctx.fillRect(10, 10 + r * 17, 11, 11);
+        ctx.fillStyle = c.ink2;
+        ctx.fillText(rows[r][1], 27, 20 + r * 17);
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

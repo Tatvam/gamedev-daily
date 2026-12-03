@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blur: averaging neighbours, and why Gaussian blur takes two passes · Game Dev Daily</title>
+<meta name="description" content="Average each pixel with its neighbours and the frame blurs. Gaussian weights make it round, and splitting it into two passes makes it cheap.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-03">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Blur: averaging neighbours, and why Gaussian blur takes two passes</h1>
+  <p class="lede">Average each pixel with its neighbours and the frame blurs. Gaussian weights make it round, and splitting it into two passes makes it cheap.</p>
+</header>
+
+<section data-section="hook">
+  <p>The pause menu opens and the game behind it goes soft, so the menu text stands out. The camera focuses on a character and the background melts. Both are a <dfn>blur</dfn>: every pixel of the frame is replaced by an average of the pixels around it. Doing it fast enough for a phone takes one more trick.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A blur is a weighted average</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. In a blur pass, what goes in is the pixel's UV and the finished frame. Instead of reading the frame once, the shader reads it several times around the pixel, multiplies each read by a <dfn>weight</dfn>, adds them up and divides by the total weight. What comes out is the average.</p>
+<pre><code>sum = sum + frame(uv + offset) * w   -- for every sample
+total = total + w
+colour = sum / total</code></pre>
+  <p>The list of offsets and weights is the <dfn>kernel</dfn>. Its <dfn>radius</dfn> is how far from the centre the furthest sample is. On a flat area every sample has the same colour, so the average is that colour again. At an edge, samples from both sides mix, and the hard step turns into a ramp as wide as the kernel.</p>
+  <p>Dividing by <code>total</code> matters. If the weights add up to more than 1, the frame gets brighter; less than 1, darker. Dividing makes them sum to 1 whatever they are.</p>
+
+  <h3>Box or Gaussian</h3>
+  <p>The simplest kernel gives every sample the same weight: a <dfn>box blur</dfn>. Its flaw is visible: spread equally over a square of samples, a small bright light becomes a bright square, not a round glow.</p>
+  <p>A <dfn>Gaussian blur</dfn> uses weights that follow the bell-shaped Gaussian curve, <code>exp(-x² / (2σ²))</code>, where <code>x</code> is the distance from the centre and <code>σ</code> (sigma) sets the width of the bell. Near samples count most. Here <code>σ</code> is half the radius, so the last sample keeps about 14% of the centre's weight. In 2D the Gaussian weight depends only on the distance from the centre, so a bright point spreads into a round glow.</p>
+
+  <h3>Two passes instead of one</h3>
+  <p>A blur with 6 samples on each side covers 13 × 13 = 169 pixels. For a 1920 × 1080 frame that is about 350 million reads, every frame.</p>
+  <p>Both the box and the Gaussian are <dfn>separable</dfn>: the 2D weight of a sample at (i, j) is the weight for i times the weight for j. So the job can be done in two passes. Pass 1 blurs each row and writes the result to a temporary texture. Pass 2 blurs each column of that texture. Each pixel of pass 2 adds up 13 values that are already row averages, which is exactly the same sum as the 169 reads, for 13 + 13 = 26 reads.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 272" role="img" aria-label="Left: a five by five grid of sample dots for one pass, with the biggest dot in the centre and dots shrinking towards the corners, labelled 25 reads. Middle: a single row of five dots labelled pass 1 across, 5 reads. An arrow labelled temp texture leads to the right: a single column of five dots labelled pass 2 down, 5 reads. Bottom: two passes, 5 plus 5 equals 10 reads.">
+      <text class="d-text" x="125" y="24" text-anchor="middle">One pass</text>
+      <g class="d-accent-fill">
+        <circle cx="57" cy="62" r="2.1"/><circle cx="91" cy="62" r="2.5"/><circle cx="125" cy="62" r="2.8"/><circle cx="159" cy="62" r="2.5"/><circle cx="193" cy="62" r="2.1"/>
+        <circle cx="57" cy="96" r="2.5"/><circle cx="91" cy="96" r="4.2"/><circle cx="125" cy="96" r="5.6"/><circle cx="159" cy="96" r="4.2"/><circle cx="193" cy="96" r="2.5"/>
+        <circle cx="57" cy="130" r="2.8"/><circle cx="91" cy="130" r="5.6"/><circle cx="125" cy="130" r="8"/><circle cx="159" cy="130" r="5.6"/><circle cx="193" cy="130" r="2.8"/>
+        <circle cx="57" cy="164" r="2.5"/><circle cx="91" cy="164" r="4.2"/><circle cx="125" cy="164" r="5.6"/><circle cx="159" cy="164" r="4.2"/><circle cx="193" cy="164" r="2.5"/>
+        <circle cx="57" cy="198" r="2.1"/><circle cx="91" cy="198" r="2.5"/><circle cx="125" cy="198" r="2.8"/><circle cx="159" cy="198" r="2.5"/><circle cx="193" cy="198" r="2.1"/>
+      </g>
+      <rect class="d-stroke" x="111" y="116" width="28" height="28"/>
+      <text class="d-muted" x="125" y="228" text-anchor="middle">5 × 5 = 25 reads</text>
+
+      <text class="d-text" x="345" y="24" text-anchor="middle">Pass 1: across</text>
+      <g class="d-accent-fill">
+        <circle cx="277" cy="130" r="2.8"/><circle cx="311" cy="130" r="5.6"/><circle cx="345" cy="130" r="8"/><circle cx="379" cy="130" r="5.6"/><circle cx="413" cy="130" r="2.8"/>
+      </g>
+      <rect class="d-stroke" x="331" y="116" width="28" height="28"/>
+      <text class="d-muted" x="345" y="170" text-anchor="middle">5 reads</text>
+
+      <path class="d-stroke" d="M432 130 H488 M480 124 L488 130 L480 136"/>
+      <text class="d-muted" x="460" y="116" text-anchor="middle">temp</text>
+      <text class="d-muted" x="460" y="152" text-anchor="middle">texture</text>
+
+      <text class="d-text" x="560" y="24" text-anchor="middle">Pass 2: down</text>
+      <g class="d-accent-fill">
+        <circle cx="560" cy="62" r="2.8"/><circle cx="560" cy="96" r="5.6"/><circle cx="560" cy="130" r="8"/><circle cx="560" cy="164" r="5.6"/><circle cx="560" cy="198" r="2.8"/>
+      </g>
+      <rect class="d-stroke" x="546" y="116" width="28" height="28"/>
+      <text class="d-muted" x="560" y="228" text-anchor="middle">5 reads</text>
+
+      <text class="d-label" x="450" y="262" text-anchor="middle">Two passes: 5 + 5 = 10 reads</text>
+    </svg>
+    <figcaption>A Gaussian kernel with 2 samples on each side. Dot size is the weight; the square is the pixel being shaded. Every 2D weight on the left is a row weight times a column weight, so a row pass followed by a column pass gives the same picture.</figcaption>
+  </figure>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>With N samples on each side, one pass costs (2N + 1)² reads and two passes cost 2 × (2N + 1). The saving grows with the radius: 9 against 6 for N = 1, but 289 against 34 for N = 8.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Start on stage <em>2. Pass 1: across only</em>: windows and stars smear sideways. This is the temporary texture before the column pass. Switch to <em>3. Both passes</em>, then flip <em>Weights</em> between box and Gaussian and watch the stars and the moon: box makes square glows, Gaussian makes round ones. Finally set <em>Samples per side</em> to 2 and <em>Radius</em> to 24: the samples are now 12 pixels apart, and the blur breaks into stacked copies of the windows.</p>
+
+  <figure class="demo wide" data-demo="blur">
+    <canvas id="blur-shader"></canvas>
+    <figcaption>A scene function stands in for the frame texture. This page has only one pass, so stage 3 adds up the whole square of samples at once. That gives the same picture as two passes, at the cost shown in the readout.</figcaption>
+  </figure>
+
+  <figure class="demo" data-demo="blur-weights">
+    <canvas id="blur-weights"></canvas>
+    <figcaption>The weights of one row of the current kernel, after dividing by the total. Each bar is one read; the horizontal axis is its distance from the centre pixel.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>In LÖVE, draw the scene into a Canvas, run the blur shader into a second Canvas with the direction set to one pixel across, then draw that Canvas to the screen with the direction set to one pixel down. Up and down change the radius, <code>g</code> switches the weights, and <code>TAPS</code> is the demo's <em>Samples per side</em>. LÖVE's <code>texture_coords</code> have (0, 0) at the top-left with y down; a blur is symmetric, so that changes nothing.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local radius = 12   <span class="c">-- pixels from the centre to the last sample</span>
+local gauss = 1     <span class="c">-- 1 = Gaussian weights, 0 = box weights</span>
+local scene, temp, blur
+
+local blurcode = [[
+const int TAPS = 6;     // samples on each side of the centre
+uniform vec2 u_dir;     // one pixel across, or one pixel down, in UV units
+uniform float u_radius; // pixels
+uniform float u_gauss;
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  float spacing = u_radius / float(TAPS);         // pixels between samples
+  float sigma = max(u_radius * 0.5, 0.001);
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int i = -TAPS; i &lt;= TAPS; i++) {
+    float x = float(i) * spacing;
+    float w = mix(1.0, exp(-x * x / (2.0 * sigma * sigma)), u_gauss);
+    sum += Texel(tex, texture_coords + u_dir * x).rgb * w;
+    total += w;
+  }
+  return vec4(sum / total, 1.0) * color;         // weights now sum to 1
+}
+]]
+
+local function fract(x) return x - math.floor(x) end
+
+local function drawScene(w, h)
+  love.graphics.clear(0.06, 0.07, 0.18)                              <span class="c">-- sky</span>
+  love.graphics.setColor(0.98, 0.95, 0.80)
+  love.graphics.circle("fill", 0.12 * h, 0.20 * h, 0.07 * h)         <span class="c">-- moon</span>
+  for b = 0, math.floor(w / (0.18 * h)) do                           <span class="c">-- one column per building</span>
+    local sx = (b + 0.2 + 0.6 * fract(b * 0.73)) * 0.18
+    local sy = 0.62 + 0.3 * fract(b * 0.41)
+    love.graphics.setColor(1, 1, 1)
+    love.graphics.circle("fill", sx * h, (1 - sy) * h, 0.008 * h)    <span class="c">-- star</span>
+    local left = b * 0.18 + 0.01
+    local top = 0.22 + 0.28 * fract(b * 0.618 + 0.1)
+    love.graphics.setColor(0.16, 0.15, 0.20)
+    love.graphics.rectangle("fill", left * h, (1 - top) * h, 0.16 * h, top * h)
+    love.graphics.setColor(1.0, 0.85, 0.45)                          <span class="c">-- lit windows</span>
+    for row = 2, 9 do
+      for cx = 0, 3 do
+        if (row + 1) * 0.05 &lt; top - 0.02 and (cx + 2 * row + b) % 3 == 0 then
+          love.graphics.rectangle("fill", (left + cx * 0.04 + 0.01) * h,
+            (1 - (row * 0.05 + 0.035)) * h, 0.02 * h, 0.02 * h)
+        end
+      end
+    end
+  end
+  love.graphics.setColor(0.08, 0.08, 0.10)
+  love.graphics.rectangle("fill", 0, 0.90 * h, w, 0.10 * h)         <span class="c">-- street</span>
+end
+
+function love.load()
+  scene = love.graphics.newCanvas()   <span class="c">-- canvases clamp at the edges by default</span>
+  temp = love.graphics.newCanvas()
+  blur = love.graphics.newShader(blurcode)
+end
+
+function love.keypressed(key)
+  if key == "up" then radius = math.min(radius + 1, 24) end
+  if key == "down" then radius = math.max(radius - 1, 0) end
+  if key == "g" then gauss = 1 - gauss end
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  love.graphics.setCanvas(scene)
+  drawScene(w, h)
+  love.graphics.setColor(1, 1, 1)
+  blur:send("u_radius", radius)
+  blur:send("u_gauss", gauss)
+  love.graphics.setShader(blur)
+<span class="k">  blur:send("u_dir", { 1 / w, 0 })</span>         <span class="c">-- pass 1: across, into temp</span>
+  love.graphics.setCanvas(temp)
+  love.graphics.draw(scene, 0, 0)
+<span class="k">  blur:send("u_dir", { 0, 1 / h })</span>         <span class="c">-- pass 2: down, onto the screen</span>
+  love.graphics.setCanvas()
+  love.graphics.draw(temp, 0, 0)
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_px;       // device pixels per CSS pixel
+uniform float u_radius;   // blur radius, CSS pixels
+uniform float u_taps;     // samples on each side of the centre, 1 to 8
+uniform float u_gauss;    // 1 = Gaussian weights, 0 = box weights
+uniform float u_stage;    // 0 original, 1 pass 1 only (across), 2 both passes
+
+// ---- stand-in for the frame texture. p is in screen heights, y up. ----
+vec3 scene(vec2 p) {
+  vec3 col = vec3(0.06, 0.07, 0.18);                                   // sky
+  if (length(p - vec2(0.12, 0.80)) &lt; 0.07) col = vec3(0.98, 0.95, 0.80); // moon
+  float b = floor(p.x / 0.18);                                         // building column
+  vec2 star = vec2((b + 0.2 + 0.6 * fract(b * 0.73)) * 0.18, 0.62 + 0.3 * fract(b * 0.41));
+  if (length(p - star) &lt; 0.008) col = vec3(1.0);                       // one star per column
+  float top = 0.22 + 0.28 * fract(b * 0.618 + 0.1);
+  float lx = p.x - b * 0.18 - 0.01;                                    // 0 to 0.16 across it
+  if (lx &gt; 0.0 &amp;&amp; lx &lt; 0.16 &amp;&amp; p.y &lt; top) {
+    col = vec3(0.16, 0.15, 0.20);                                      // building
+    float cx = floor(lx / 0.04);
+    float row = floor(p.y / 0.05);
+    vec2 f = vec2(fract(lx / 0.04), fract(p.y / 0.05));
+    bool lit = mod(cx + 2.0 * row + b, 3.0) &lt; 0.5;
+    if (lit &amp;&amp; row &gt; 1.5 &amp;&amp; (row + 1.0) * 0.05 &lt; top - 0.02 &amp;&amp;
+        abs(f.x - 0.5) &lt; 0.25 &amp;&amp; abs(f.y - 0.5) &lt; 0.2) col = vec3(1.0, 0.85, 0.45); // window
+  }
+  if (p.y &lt; 0.10) col = vec3(0.08, 0.08, 0.10);                        // street
+  return col;
+}
+
+vec3 frame(vec2 uv) {   // in a real pass: texture2D(u_frame, uv).rgb with clamp
+  uv = clamp(uv, 0.0, 1.0);
+  float aspect = u_resolution.x / u_resolution.y;
+  return scene(vec2(uv.x * aspect, uv.y));
+}
+
+float weight(float x, float sigma) {   // x = distance from the centre, in pixels
+  return mix(1.0, exp(-x * x / (2.0 * sigma * sigma)), u_gauss);
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left
+  if (u_stage &lt; 0.5) {
+    gl_FragColor = vec4(frame(uv), 1.0);
+    return;
+  }
+  vec2 texel = 1.0 / u_resolution;                   // one pixel, in UV units
+  float spacing = u_radius * u_px / u_taps;          // pixels between samples
+  float sigma = max(u_radius * u_px * 0.5, 0.001);
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int j = -8; j &lt;= 8; j++) {                    // rows (only row 0 for pass 1)
+    float fy = float(j);
+    if (abs(fy) &lt;= u_taps &amp;&amp; (u_stage &gt; 1.5 || j == 0)) {
+      float wy = weight(fy * spacing, sigma);
+      for (int i = -8; i &lt;= 8; i++) {                // samples across
+        float fx = float(i);
+        if (abs(fx) &lt;= u_taps) {
+          float w = weight(fx * spacing, sigma) * wy;
+          sum += frame(uv + vec2(fx, fy) * spacing * texel) * w;
+          total += w;
+        }
+      }
+    }
+  }
+  gl_FragColor = vec4(sum / total, 1.0);             // divide so the weights sum to 1
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4. One pass of the blur. Use it twice: a full-screen ColorRect with
+// direction (1, 0), then a BackBufferCopy node (copy mode Viewport) so the
+// screen is copied again, then a second ColorRect with direction (0, 1).
+shader_type canvas_item;
+
+const int TAPS = 6;
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear;
+uniform vec2 direction = vec2(1.0, 0.0);   // (1, 0) across, (0, 1) down
+uniform float radius : hint_range(0.0, 24.0) = 12.0;   // pixels
+uniform bool gaussian = true;
+
+void fragment() {
+    float spacing = radius / float(TAPS);
+    float sigma = max(radius * 0.5, 0.001);
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int i = -TAPS; i &lt;= TAPS; i++) {
+        float x = float(i) * spacing;
+        float w = gaussian ? exp(-x * x / (2.0 * sigma * sigma)) : 1.0;
+<span class="k">        sum += texture(screen_texture, SCREEN_UV + direction * SCREEN_PIXEL_SIZE * x).rgb * w;</span>
+        total += w;
+    }
+    COLOR = vec4(sum / total, 1.0);
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline. Two Blits from a camera script:
+//   void OnRenderImage(RenderTexture src, RenderTexture dst) {
+//       var tmp = RenderTexture.GetTemporary(src.width, src.height);
+//       blur.SetVector("_Direction", new Vector4(1, 0, 0, 0));
+//       Graphics.Blit(src, tmp, blur);      // pass 1: across
+//       blur.SetVector("_Direction", new Vector4(0, 1, 0, 0));
+//       Graphics.Blit(tmp, dst, blur);      // pass 2: down
+//       RenderTexture.ReleaseTemporary(tmp);
+//   }
+Shader "GameDevDaily/Blur"
+{
+    Properties
+    {
+        _MainTex ("Frame", 2D) = "white" {}
+        _Radius ("Radius (pixels)", Range(0, 24)) = 12
+        _Gaussian ("Gaussian (1) or box (0)", Range(0, 1)) = 1
+    }
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+            #define TAPS 6
+
+            sampler2D _MainTex;
+            float4 _MainTex_TexelSize;   // x = 1 / width, y = 1 / height
+            float _Radius, _Gaussian;
+            float2 _Direction;           // set from C#
+
+            float4 frag (v2f_img i) : SV_Target
+            {
+                float spacing = _Radius / TAPS;
+                float sigma = max(_Radius * 0.5, 0.001);
+                float3 sum = 0;
+                float total = 0;
+                for (int k = -TAPS; k &lt;= TAPS; k++)
+                {
+                    float x = k * spacing;
+                    float w = lerp(1.0, exp(-x * x / (2.0 * sigma * sigma)), _Gaussian);
+<span class="k">                    sum += tex2D(_MainTex, i.uv + _Direction * _MainTex_TexelSize.xy * x).rgb * w;</span>
+                    total += w;
+                }
+                return float4(sum / total, 1);
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>The Unity tab is for the Built-in render pipeline, where Blit UVs have (0, 0) at the bottom-left as in WebGL; Godot's <code>SCREEN_UV</code> starts at the top-left. Again, a symmetric blur does not care. In URP the Depth of Field Volume override has a Gaussian mode, but there is no general-purpose blur override; a custom two-pass blur needs a renderer feature that runs two full-screen passes.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Weights that do not sum to 1.</strong> Forget to divide by the total and the frame brightens or darkens with the radius.</li>
+    <li><strong>Too few samples for the radius.</strong> Samples more than a pixel or two apart skip small details, and you see sharp copies instead of a blur. Add samples, lower the radius, or blur a smaller copy of the frame.</li>
+    <li><strong>The wrong pixel size.</strong> One pixel across is <code>1 / width</code> in UV units and one pixel down is <code>1 / height</code>. Use the same number for both and the blur is stretched on a wide screen.</li>
+    <li><strong>Repeating edges.</strong> Near the border, samples leave the 0 to 1 range. With the repeat wrap mode, the top of the frame bleeds into the bottom. Clamp.</li>
+    <li><strong>Reading the texture you are writing.</strong> Pass 2 must read pass 1's output from a different texture. You cannot blur a Canvas into itself; keep two and swap between them.</li>
+    <li><strong>Blurring in gamma space.</strong> Frame textures usually store sRGB-encoded values, and averaging those makes small bright lights fade more than they would in real light. The gamma lesson in this series covers why.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>Reads are the cost, and the split is the big win: 26 instead of 169 at 6 samples per side. For a 3 × 3 blur the extra pass may cost more than it saves. On phones each pass also writes a full-screen texture to memory and reads it back, and memory traffic is the scarce resource there. The usual answers: blur a half or quarter resolution copy, which cuts the pixel count by 4 or 16, and place samples between two texels so that linear filtering averages two texels in one read.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Blurring the game behind a pause or inventory menu is common, and depth of field blurs whatever is out of focus. Unity's URP Depth of Field override offers a Gaussian mode next to a more expensive Bokeh mode. Blur is also the middle step of bloom, which is the next lesson. Many engines use cheaper approximations instead of a true Gaussian, such as the Kawase blur, which takes a few reads per pass over several passes.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Turn the LÖVE program into a pause menu blur.</p>
+  <ol>
+    <li>Add <code>local paused = false</code> and toggle it when the player presses <code>p</code>.</li>
+    <li>Add <code>local amount = 0</code>. In <code>love.update(dt)</code>, move it towards 1 while paused and towards 0 otherwise: <code>amount = amount + ((paused and 1 or 0) - amount) * math.min(dt * 10, 1)</code>.</li>
+    <li>Send <code>radius * amount</code> as <code>u_radius</code>, then draw a "Paused" label after <code>love.graphics.setShader()</code> so the text stays sharp.</li>
+  </ol>
+  <p>You are done when <code>p</code> softens the city in about a quarter of a second, the label is crisp, and pressing <code>p</code> again brings the city back into focus.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A blur reads the frame around each pixel, weights the reads, and divides by the total weight.</li>
+    <li>Box weights make bright points into squares; Gaussian weights make them round.</li>
+    <li>Box and Gaussian kernels are separable, so a row pass into a temporary texture followed by a column pass gives the same result as the full square.</li>
+    <li>That cuts the cost from (2N + 1)² reads to 2 × (2N + 1).</li>
+    <li>Keep samples about a pixel apart, clamp at the edges, and blur at lower resolution on phones.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, bloom keeps only the brightest parts of the frame, blurs them with exactly this two-pass blur, and adds them back on top so that lights glow.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>LÖVE wiki, <cite>love.graphics.newShader</cite>, <cite>love.graphics.newCanvas</cite> and <cite>Shader:send</cite>.</li>
+    <li>Godot documentation, <cite>Screen-reading shaders</cite> and <cite>BackBufferCopy</cite>.</li>
+    <li>Unity documentation, <cite>Graphics.Blit</cite> and the URP <cite>Depth of Field</cite> Volume override.</li>
+    <li>Daniel Rákos, <cite>Efficient Gaussian blur with linear sampling</cite>, for the trick of reading between two texels.</li>
+    <li>Masaki Kawase, <cite>Frame Buffer Postprocessing Effects in DOUBLE-S.T.E.A.L (Wreckless)</cite>, GDC 2003, the origin of the Kawase blur.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform float u_px;       // device pixels per CSS pixel",
+    "uniform float u_radius;   // blur radius, CSS pixels",
+    "uniform float u_taps;     // samples on each side of the centre, 1 to 8",
+    "uniform float u_gauss;    // 1 = Gaussian weights, 0 = box weights",
+    "uniform float u_stage;    // 0 original, 1 pass 1 only (across), 2 both passes",
+    "",
+    "// ---- stand-in for the frame texture. p is in screen heights, y up. ----",
+    "vec3 scene(vec2 p) {",
+    "  vec3 col = vec3(0.06, 0.07, 0.18);                                   // sky",
+    "  if (length(p - vec2(0.12, 0.80)) < 0.07) col = vec3(0.98, 0.95, 0.80); // moon",
+    "  float b = floor(p.x / 0.18);                                         // building column",
+    "  vec2 star = vec2((b + 0.2 + 0.6 * fract(b * 0.73)) * 0.18, 0.62 + 0.3 * fract(b * 0.41));",
+    "  if (length(p - star) < 0.008) col = vec3(1.0);                       // one star per column",
+    "  float top = 0.22 + 0.28 * fract(b * 0.618 + 0.1);",
+    "  float lx = p.x - b * 0.18 - 0.01;                                    // 0 to 0.16 across it",
+    "  if (lx > 0.0 && lx < 0.16 && p.y < top) {",
+    "    col = vec3(0.16, 0.15, 0.20);                                      // building",
+    "    float cx = floor(lx / 0.04);",
+    "    float row = floor(p.y / 0.05);",
+    "    vec2 f = vec2(fract(lx / 0.04), fract(p.y / 0.05));",
+    "    bool lit = mod(cx + 2.0 * row + b, 3.0) < 0.5;",
+    "    if (lit && row > 1.5 && (row + 1.0) * 0.05 < top - 0.02 &&",
+    "        abs(f.x - 0.5) < 0.25 && abs(f.y - 0.5) < 0.2) col = vec3(1.0, 0.85, 0.45); // window",
+    "  }",
+    "  if (p.y < 0.10) col = vec3(0.08, 0.08, 0.10);                        // street",
+    "  return col;",
+    "}",
+    "",
+    "vec3 frame(vec2 uv) {   // in a real pass: texture2D(u_frame, uv).rgb with clamp",
+    "  uv = clamp(uv, 0.0, 1.0);",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "  return scene(vec2(uv.x * aspect, uv.y));",
+    "}",
+    "",
+    "float weight(float x, float sigma) {   // x = distance from the centre, in pixels",
+    "  return mix(1.0, exp(-x * x / (2.0 * sigma * sigma)), u_gauss);",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left",
+    "  if (u_stage < 0.5) {",
+    "    gl_FragColor = vec4(frame(uv), 1.0);",
+    "    return;",
+    "  }",
+    "  vec2 texel = 1.0 / u_resolution;                   // one pixel, in UV units",
+    "  float spacing = u_radius * u_px / u_taps;          // pixels between samples",
+    "  float sigma = max(u_radius * u_px * 0.5, 0.001);",
+    "  vec3 sum = vec3(0.0);",
+    "  float total = 0.0;",
+    "  for (int j = -8; j <= 8; j++) {                    // rows (only row 0 for pass 1)",
+    "    float fy = float(j);",
+    "    if (abs(fy) <= u_taps && (u_stage > 1.5 || j == 0)) {",
+    "      float wy = weight(fy * spacing, sigma);",
+    "      for (int i = -8; i <= 8; i++) {                // samples across",
+    "        float fx = float(i);",
+    "        if (abs(fx) <= u_taps) {",
+    "          float w = weight(fx * spacing, sigma) * wy;",
+    "          sum += frame(uv + vec2(fx, fy) * spacing * texel) * w;",
+    "          total += w;",
+    "        }",
+    "      }",
+    "    }",
+    "  }",
+    "  gl_FragColor = vec4(sum / total, 1.0);             // divide so the weights sum to 1",
+    "}"
+  ].join("\n");
+
+  var handle = null;
+  var chart = null;
+
+  var ui = DemoKit.controls('[data-demo="blur"]');
+  var reads = null;
+  var gapOut = null;
+  function changed() {
+    var n = taps.value;
+    var side = 2 * n + 1;
+    if (reads) reads.set('one pass ' + side * side + ', two passes ' + 2 * side);
+    if (gapOut) gapOut.set((radius.value / n).toFixed(1) + ' px');
+    if (handle) handle.redraw();
+    if (chart) chart.redraw();
+  }
+  var radius = ui.slider({ label: 'Radius', min: 0, max: 24, step: 1, value: 12, unit: ' px', onInput: changed });
+  var taps = ui.slider({ label: 'Samples per side', min: 1, max: 8, step: 1, value: 6, onInput: changed });
+  var weights = ui.select({
+    label: 'Weights',
+    options: [
+      { value: 'gauss', label: 'Gaussian' },
+      { value: 'box', label: 'Box (all equal)' }
+    ],
+    value: 'gauss',
+    onChange: changed
+  });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Original frame' },
+      { value: '1', label: '2. Pass 1: across only' },
+      { value: '2', label: '3. Both passes (final)' }
+    ],
+    value: '2',
+    onChange: changed
+  });
+  reads = ui.readout({ label: 'Reads per pixel' });
+  gapOut = ui.readout({ label: 'Gap between samples' });
+
+  handle = DemoKit.shader('#blur-shader', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 260,
+    maxHeight: 380,
+    animate: false,
+    label: 'A live fragment shader showing a night city: a dark blue sky with a pale moon and small white stars, dark buildings with lit yellow windows, and a dark street. Controls set the blur radius, the number of samples on each side, Gaussian or box weights, and a stage that shows the original frame, the frame blurred across only, or blurred across and down.',
+    uniforms: {
+      u_px: function (s) { return s.dpr || 1; },
+      u_radius: function () { return radius.value; },
+      u_taps: function () { return taps.value; },
+      u_gauss: function () { return weights.value === 'gauss' ? 1 : 0; },
+      u_stage: function () { return Number(stage.value); }
+    }
+  });
+
+  // The same weights as the shader, for one row, divided by their total.
+  function rowWeights() {
+    var n = taps.value;
+    var r = radius.value;
+    var spacing = r / n;
+    var sigma = Math.max(r * 0.5, 0.001);
+    var list = [];
+    var total = 0;
+    for (var i = -n; i <= n; i++) {
+      var x = i * spacing;
+      var w = weights.value === 'gauss' ? Math.exp(-x * x / (2 * sigma * sigma)) : 1;
+      list.push({ x: x, w: w });
+      total += w;
+    }
+    for (var k = 0; k < list.length; k++) list[k].w = list[k].w / total;
+    return { list: list, spacing: spacing };
+  }
+
+  chart = DemoKit.canvas('#blur-weights', {
+    height: 170,
+    animate: false,
+    label: 'A bar chart of the blur weights for one row of samples, plotted against distance from the centre pixel, from minus 24 to plus 24 pixels.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var pad = 18;
+      var base = s.height - 34;
+      var topY = 34;
+      var mid = s.width / 2;
+      var scale = (s.width / 2 - pad) / 25;   // canvas pixels per pixel of offset
+      var data = rowWeights();
+      var list = data.list;
+      var maxW = 0;
+      for (var i = 0; i < list.length; i++) maxW = Math.max(maxW, list[i].w);
+
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = c.ink2;
+      ctx.textAlign = 'left';
+      ctx.fillText('One row of weights (sum = 1)', pad, 20);
+
+      // axis and ticks
+      ctx.strokeStyle = c.ink3;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pad, base + 0.5);
+      ctx.lineTo(s.width - pad, base + 0.5);
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = c.ink3;
+      var ticks = [-24, -12, 0, 12, 24];
+      for (var t = 0; t < ticks.length; t++) {
+        var tx = mid + ticks[t] * scale;
+        ctx.beginPath();
+        ctx.moveTo(tx + 0.5, base);
+        ctx.lineTo(tx + 0.5, base + 5);
+        ctx.stroke();
+        var label = ticks[t] === 0 ? '0' : (ticks[t] > 0 ? '+' : '−') + Math.abs(ticks[t]);
+        ctx.fillText(label, tx, base + 18);
+      }
+      ctx.fillText('px from the centre', mid, base + 31 > s.height - 2 ? s.height - 2 : base + 31);
+
+      ctx.fillStyle = c.topic;
+      if (radius.value === 0) {
+        // every sample lands on the centre pixel: one bar holding all the weight
+        ctx.fillRect(mid - 3, topY, 6, base - topY);
+        ctx.fillStyle = c.ink2;
+        ctx.textAlign = 'right';
+        ctx.fillText('all at the centre', s.width - pad, 20);
+        return;
+      }
+      var barW = Math.max(2, Math.min(data.spacing * scale * 0.6, 12));
+      for (var k = 0; k < list.length; k++) {
+        var h = (list[k].w / maxW) * (base - topY);
+        var bx = mid + list[k].x * scale;
+        ctx.fillRect(bx - barW / 2, base - h, barW, h);
+      }
+      ctx.fillStyle = c.ink2;
+      ctx.textAlign = 'right';
+      ctx.fillText('centre ' + list[taps.value].w.toFixed(3), s.width - pad, 20);
+    }
+  });
+
+  changed();
+})();
+</script>
+</body>
+</html>
