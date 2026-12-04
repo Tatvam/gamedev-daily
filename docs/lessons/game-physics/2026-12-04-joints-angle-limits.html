@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joints and angle limits · Game Dev Daily</title>
+<meta name="description" content="How bars that share a point form a hinge, how to measure the bend at that hinge, and how clamping it stops elbows, tails and chains folding backwards.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-12-04">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Joints and angle limits</h1>
+  <p class="lede">How bars that share a point form a hinge, how to measure the bend at that hinge, and how clamping it stops elbows, tails and chains folding backwards.</p>
+</header>
+
+<section data-section="hook">
+  <p>A boss has a tail built from a chain of bars. It looks great until the player knocks it hard: the tail folds back on itself like a paper clip. On a ragdoll the same bug bends a knee forwards.</p>
+  <p>The bars are joined correctly. What is missing is a rule for how far each joint may bend.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A pin joint is a shared point</h2>
+  <p>A <dfn>joint</dfn> is a rule that ties two bodies together. The simplest one is the <dfn>pin joint</dfn>: a point on body A and a point on body B must stay in the same place, and the bodies may turn freely around it. In 2D a pin and a hinge are the same thing. Box2D calls it a revolute joint.</p>
+  <p>You already built one: in the rope lesson, two bars that share an end point are pinned there. What the rope never had is a limit on the angle between neighbours.</p>
+
+  <h3>Measuring the bend</h3>
+  <p>Call the bar that leads into the joint the <dfn>parent</dfn> and the bar that leads out the <dfn>child</dfn>. The <dfn>bend</dfn> is the angle you must turn the parent's direction by to point along the child. Zero means the two bars are in a straight line.</p>
+<pre><code>bend = math.atan2(ax * by - ay * bx, ax * bx + ay * by)</code></pre>
+  <p>In words: the cross product of the parent <code>a</code> and the child <code>b</code> gives the sine side of the angle, the dot product gives the cosine side, and <code>atan2</code> turns the pair into an angle between -180 and +180 degrees.</p>
+  <p>Check the sign once, because screen y points down. A parent pointing right, <code>a = (1, 0)</code>, and a child pointing down, <code>b = (0, 1)</code>, give <code>atan2(1, 0)</code> = +90 degrees. Turning from right to down on screen is clockwise, so, as in the last lesson, positive means clockwise.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 280" role="img" aria-label="A horizontal parent bar ends at a joint. A shaded wedge from minus 45 to plus 45 degrees shows the allowed directions for the child bar. A dashed red child bar bends 80 degrees, outside the wedge. A green child bar lies on the plus 45 degree edge, where the clamp puts it. On the right, the three lines of the rule.">
+      <path class="d-accent-soft" d="M200 130 L284.9 45.1 A120 120 0 0 1 284.9 214.9 Z"/>
+      <path class="d-dash" d="M200 130 H326"/>
+      <text class="d-muted" x="334" y="134">0° straight</text>
+      <path class="d-stroke" d="M40 130 H200" stroke-width="5" stroke-linecap="round"/>
+      <text class="d-text" x="60" y="116">parent bar</text>
+      <path class="d-bad" d="M200 130 L220.8 248.2" stroke-dasharray="6 5"/>
+      <text class="d-text" x="210" y="270" text-anchor="end">before: bend 80°</text>
+      <path class="d-good" d="M200 130 L284.9 214.9" stroke-width="4" stroke-linecap="round"/>
+      <path class="d-accent" d="M236 130 A36 36 0 0 1 206.3 165.5"/>
+      <text class="d-label" x="216" y="186">θ</text>
+      <circle class="d-accent-fill" cx="200" cy="130" r="5"/>
+      <text class="d-muted" x="190" y="152" text-anchor="end">joint</text>
+      <text class="d-label" x="294" y="48">min −45°</text>
+      <text class="d-label" x="294" y="222">max +45°</text>
+      <text class="d-muted" x="294" y="240">after the clamp</text>
+      <text class="d-mono" x="420" y="60">bend = atan2(cross, dot)</text>
+      <text class="d-mono" x="420" y="86">allowed = clamp(bend,</text>
+      <text class="d-mono" x="420" y="104">          min, max)</text>
+      <text class="d-mono" x="420" y="130">fix = bend - allowed</text>
+      <text class="d-muted" x="420" y="170">turn the bars by fix,</text>
+      <text class="d-muted" x="420" y="188">split by inverse mass</text>
+    </svg>
+    <figcaption>The wedge is every direction the child may point. A child outside it (red, 80 degrees) is turned back to the nearest edge (green, 45 degrees). The joint itself does not move.</figcaption>
+  </figure>
+
+  <h2>The fix: clamp the bend, then turn the bars</h2>
+  <p>An <dfn>angle limit</dfn> is a pair of numbers, a minimum and a maximum bend. Each solver pass does three things at every joint:</p>
+  <ol>
+    <li>Measure the bend.</li>
+    <li>Clamp it into the range: <code>allowed = clamp(bend, min, max)</code>. In words: the nearest bend that the limit permits.</li>
+    <li>Work out <code>fix = bend - allowed</code>, which is zero inside the range, and turn the bars around the joint until the fix is used up.</li>
+  </ol>
+  <p>Turning the parent by <code>+fix</code> or the child by <code>-fix</code> both reduce the bend by <code>fix</code>. Share it by inverse mass <code>w</code>, as the distance constraint does, so a pinned end (<code>w = 0</code>) never moves. Turning a bar around the joint moves only its far end, so its length stays exact.</p>
+
+  <h3>One step by hand</h3>
+  <p>The joint is at (100, 100). The parent is <code>a = (40, 0)</code>, the child is <code>b = (0, 40)</code>, both ends have <code>w = 1</code>, and the limits are -45 and +45 degrees.</p>
+  <ul>
+    <li>Bend: <code>atan2(40 * 40 - 0, 0 + 0)</code> = 90 degrees.</li>
+    <li>Allowed: 45 degrees, so the fix is 45 degrees, 22.5 for each bar.</li>
+    <li>The parent turns by +22.5 to <code>(36.96, 15.31)</code>, so its far end moves from (60, 100) to (63.04, 84.69).</li>
+    <li>The child turns by -22.5 to <code>(15.31, 36.96)</code>, so its far end moves from (100, 140) to (115.31, 136.96).</li>
+  </ul>
+  <p>Measure again and the new directions are 22.5 and 67.5 degrees: a bend of exactly 45, and both bars still 40 long.</p>
+
+  <div class="callout">
+    <p class="callout-title">Game answer, not textbook answer</p>
+    <p>A rigid body engine such as Box2D enforces limits with impulses on angular velocity. The version here moves positions and lets Verlet work out the velocity. It is not exact: the joint stays put while the bars swing, which a real body would not do. But it is stable and short, and for tails, chains and ragdolls players cannot tell.</p>
+  </div>
+
+  <h3>Why passes matter again</h3>
+  <p>Fixing one joint moves the far ends of its bars, which upsets the neighbouring bars and joints. As with ropes, run the distance constraints and the limits together, several times per step.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Limits start switched off. Press Flick the tip a few times, or drag the tip up and over the top: the chain curls into tight hooks and joints go red, bent outside their shaded wedge. Now switch Joint limits on and repeat.</p>
+  <p>Then set the minimum to 0 and the maximum to 120: every joint can only curl clockwise, like a finger.</p>
+
+  <figure class="demo" data-demo="joint-limits">
+    <canvas id="joint-limits"></canvas>
+    <figcaption>Each wedge is where the child bar may point. If you drag a point where the limits cannot follow, the passes cannot satisfy every rule and a joint goes red until you let go. Keyboard: focus the canvas, arrow keys move the tip, Space flicks it, L toggles limits.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The demo's chain as a LÖVE program, with the same numbers: five bars of 52 px, gravity 1000 px/s², a 1/60 s step and 10 passes. Hold the left mouse button to drag the tip; L toggles limits.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local G = 1000                     <span class="c">-- gravity, px/s^2 (screen y points down)</span>
+local STEP = 1 / 60                <span class="c">-- fixed step, seconds</span>
+local ITERATIONS = 10              <span class="c">-- constraint passes per step</span>
+local BARS = 5
+local BAR_LENGTH = 52              <span class="c">-- px</span>
+local MIN_ANGLE = math.rad(-45)    <span class="c">-- most a joint may bend anticlockwise</span>
+local MAX_ANGLE = math.rad(45)     <span class="c">-- most a joint may bend clockwise</span>
+local DAMPING = 0.995              <span class="c">-- share of velocity kept per step</span>
+local points, accumulator, limitsOn = {}, 0, true
+
+for i = 0, BARS do                 <span class="c">-- start sideways so it swings down</span>
+  local x, y = 400 + i * BAR_LENGTH, 60
+  points[i + 1] = { x = x, y = y, px = x, py = y, w = 1 }
+end
+points[1].w = 0                    <span class="c">-- the first point is pinned</span>
+
+local function keepLength(a, b)
+  local dx, dy = b.x - a.x, b.y - a.y
+  local d = math.sqrt(dx * dx + dy * dy)
+  local wsum = a.w + b.w
+  if d &lt; 1e-6 or wsum == 0 then return end
+  local k = (d - BAR_LENGTH) / d / wsum
+  a.x, a.y = a.x + dx * k * a.w, a.y + dy * k * a.w
+  b.x, b.y = b.x - dx * k * b.w, b.y - dy * k * b.w
+end
+
+local function rotate(x, y, angle)
+  local c, s = math.cos(angle), math.sin(angle)
+  return x * c - y * s, x * s + y * c
+end
+
+<span class="c">-- a is before the joint j, b is after it</span>
+local function limitJoint(a, j, b)
+  local ax, ay = j.x - a.x, j.y - a.y      <span class="c">-- parent bar, into the joint</span>
+  local bx, by = b.x - j.x, b.y - j.y      <span class="c">-- child bar, out of the joint</span>
+<span class="k">  local bend = math.atan2(ax * by - ay * bx, ax * bx + ay * by)
+  local allowed = math.max(MIN_ANGLE, math.min(MAX_ANGLE, bend))
+  local fix = bend - allowed               <span class="c">-- 0 inside the limits</span></span>
+  local wsum = a.w + b.w
+  if fix == 0 or wsum == 0 then return end
+<span class="k">  ax, ay = rotate(ax, ay, fix * a.w / wsum)     <span class="c">-- parent turns towards the child</span>
+  bx, by = rotate(bx, by, -fix * b.w / wsum)    <span class="c">-- child turns towards the parent</span></span>
+  a.x, a.y = j.x - ax, j.y - ay
+  b.x, b.y = j.x + bx, j.y + by
+end
+
+local function step(h)
+  for _, p in ipairs(points) do
+    if p.w &gt; 0 then                         <span class="c">-- Verlet: coast, then fall</span>
+      local vx, vy = (p.x - p.px) * DAMPING, (p.y - p.py) * DAMPING
+      p.px, p.py = p.x, p.y
+      p.x, p.y = p.x + vx, p.y + vy + G * h * h
+    end
+  end
+<span class="k">  for i = 1, ITERATIONS do
+    for j = 1, BARS do keepLength(points[j], points[j + 1]) end
+    if limitsOn then
+      for j = 2, BARS do limitJoint(points[j - 1], points[j], points[j + 1]) end
+    end
+  end</span>
+end
+
+function love.update(dt)
+  local tip = points[#points]
+  tip.w = love.mouse.isDown(1) and 0 or 1   <span class="c">-- a held point follows the mouse</span>
+  if tip.w == 0 then
+    tip.x, tip.y = love.mouse.getPosition()
+    tip.px, tip.py = tip.x, tip.y
+  end
+  accumulator = accumulator + math.min(dt, 0.25)
+  while accumulator &gt;= STEP do
+    step(STEP)
+    accumulator = accumulator - STEP
+  end
+end
+
+function love.keypressed(key)
+  if key == "l" then limitsOn = not limitsOn end
+end
+
+function love.draw()
+  for j = 1, BARS do
+    local a, b = points[j], points[j + 1]
+    love.graphics.line(a.x, a.y, b.x, b.y)
+  end
+end</code></pre>
+  </div>
+
+  <h3>In the engines</h3>
+  <p>With rigid bodies you do not write the solver yourself; you add a joint and switch its limits on.</p>
+  <ul>
+    <li><strong>LÖVE</strong> wraps Box2D in <code>love.physics</code>. <code>love.physics.newRevoluteJoint</code> pins two bodies, and <code>RevoluteJoint:setLimits(lower, upper)</code> with <code>RevoluteJoint:setLimitsEnabled(true)</code> adds the range, in radians.</li>
+    <li><strong>Unity</strong>: <code>HingeJoint2D</code> pins two <code>Rigidbody2D</code> bodies. Tick <code>Use Limits</code> and set the lower and upper angle, in degrees.</li>
+    <li><strong>Godot</strong>: <code>PinJoint2D</code> joins two bodies at a point. Recent Godot 4 releases give it an optional angular limit; older versions have none, so check the class reference for the version you use.</li>
+  </ul>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Subtracting world angles.</strong> Working out <code>angleOfChild - angleOfParent</code> from two separate <code>atan2</code> calls breaks at the wrap: 170 and -170 degrees are 20 degrees apart, but the subtraction says 340, and the solver whips the bar all the way round. Measuring with the cross and dot product of the two bars always gives the short way.</li>
+    <li><strong>Degrees and radians.</strong> Box2D and LÖVE take radians, Unity's hinge limits take degrees, and <code>math.atan2</code> returns radians. A limit of 45 read as radians is more than seven full turns, which is no limit at all.</li>
+    <li><strong>A minimum above the maximum, or no gap at all.</strong> If there is no allowed bend, or only one, every pass fights the distance constraints and the chain shivers. If you want two bars welded, use a weld or fixed joint, or make them one body.</li>
+    <li><strong>Limits do not stop self-collision.</strong> A long chain with 45 degree limits can still curl round and cross itself.</li>
+    <li><strong>Hard stops feel mechanical.</strong> For characters, applying only part of the fix each pass gives a softer end stop.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Box2D's revolute joint has a lower and upper angle and a flag to enable the limit; LÖVE and Unity expose the same idea as shown above. Ragdolls are typically built from bodies joined this way, with knees and elbows limited so they cannot bend backwards.</p>
+  <p>Thomas Jakobsen's paper on the character physics of <cite>Hitman: Codename 47</cite> describes ragdolls made from Verlet particles and stick constraints, the same family of method as this lesson.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Build a two-bar leg with the code above and <code>BARS = 2</code>: a pinned hip, a knee and a foot. Limit the knee to 0 and 140 degrees and drag the foot around in a circle.</p>
+  <p>You are done when the knee never bends the wrong way, and when printing the bend after each step never shows it more than one degree outside the range while you are not dragging.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>In 2D a pin joint and a hinge are the same thing: two bodies share a point and may turn around it.</li>
+    <li>Measure the bend with <code>atan2(cross, dot)</code> of the two bars. It is signed, never wraps, and is zero when they are in line.</li>
+    <li>Clamp the bend into the range, and turn the bars around the joint by the difference, split by inverse mass.</li>
+    <li>Run the limits inside the same passes as the distance constraints so both stay satisfied.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>The next lesson puts limited joints together into a whole stick figure and drops it: ragdoll basics.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Thomas Jakobsen, <cite>Advanced Character Physics</cite> (Game Developers Conference, 2001). Verlet particles, stick constraints solved by relaxation, and ragdolls.</li>
+    <li>Erin Catto, <cite>Box2D documentation</cite>, the section on the revolute joint. Describes the joint angle, its limits and its motor.</li>
+    <li>Matthias Müller, Bruno Heidelberger, Marcus Hennix and John Ratcliff, <cite>Position Based Dynamics</cite> (Journal of Visual Communication and Image Representation, 2007). The general form of solving constraints, including angle-like constraints, by moving positions.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var G = 1000;           // gravity, px/s^2, screen y points down
+  var STEP = 1 / 60;      // fixed step, seconds
+  var MAX_FRAME = 0.25;   // never simulate more than this per frame
+  var ITERATIONS = 10;    // constraint passes per step
+  var DAMPING = 0.995;    // share of velocity kept per step
+  var TOTAL = 260;        // chain length at full width, px
+  var GRAB = 34;          // how close a press must be to grab a point
+  var KEY_SPEED = 260;    // px/s when moving the tip with the arrow keys
+  var FLICK = 900;        // px/s given to the tip by a flick
+  var DEG = Math.PI / 180;
+
+  var W = 640, H = 360;
+  var points = [];
+  var barLength = 52;
+  var accumulator = 0;
+  var held = null, targetX = 0, targetY = 0, keyHold = false;
+  var flickSide = 1;
+  var outCount = 0, worst = 0;
+
+  var ui = DemoKit.controls('[data-demo="joint-limits"]');
+  var limits = ui.toggle({ label: 'Joint limits', value: false });
+  var minS = ui.slider({ label: 'Minimum angle', min: -180, max: 0, step: 5, value: -45, unit: '°' });
+  var maxS = ui.slider({ label: 'Maximum angle', min: 0, max: 180, step: 5, value: 45, unit: '°' });
+  var bars = ui.slider({ label: 'Bars', min: 2, max: 8, step: 1, value: 5, onInput: function () { build(); } });
+  var debug = ui.toggle({ label: 'Show debug drawing', value: true });
+  ui.button({ label: 'Flick the tip', onClick: function () { flick(); } });
+  ui.button({ label: 'Reset', onClick: function () { build(); } });
+  var outRead = ui.readout({ label: 'Joints past their limits' });
+
+  function build() {
+    var n = bars.value;
+    var total = Math.min(TOTAL, W * 0.46, H - 90);
+    barLength = total / n;
+    var ax = W * 0.5, ay = 60;
+    points = [];
+    for (var i = 0; i <= n; i++) {
+      var x = ax + i * barLength, y = ay;
+      points.push({ x: x, y: y, px: x, py: y, w: 1 });
+    }
+    points[0].w = 0;
+    held = null;
+    keyHold = false;
+    accumulator = 0;
+    flickSide = 1;
+    measure();
+  }
+
+  // Move both ends along the bar, each by its share of the error.
+  function keepLength(a, b) {
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var d = Math.sqrt(dx * dx + dy * dy);
+    var wsum = a.w + b.w;
+    if (d < 1e-6 || wsum === 0) return;
+    var k = (d - barLength) / d / wsum;
+    a.x += dx * k * a.w; a.y += dy * k * a.w;
+    b.x -= dx * k * b.w; b.y -= dy * k * b.w;
+  }
+
+  function bendAt(a, j, b) {
+    var ax = j.x - a.x, ay = j.y - a.y;
+    var bx = b.x - j.x, by = b.y - j.y;
+    return Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  }
+
+  // Clamp the bend at joint j, turning the parent and child bars around j.
+  function limitJoint(a, j, b, lo, hi) {
+    var ax = j.x - a.x, ay = j.y - a.y;
+    var bx = b.x - j.x, by = b.y - j.y;
+    var bend = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+    var allowed = Math.max(lo, Math.min(hi, bend));
+    var fix = bend - allowed;
+    var wsum = a.w + b.w;
+    if (fix === 0 || wsum === 0) return;
+    var ta = fix * a.w / wsum, tb = -fix * b.w / wsum;
+    var c = Math.cos(ta), s = Math.sin(ta);
+    var nax = ax * c - ay * s, nay = ax * s + ay * c;
+    c = Math.cos(tb); s = Math.sin(tb);
+    var nbx = bx * c - by * s, nby = bx * s + by * c;
+    a.x = j.x - nax; a.y = j.y - nay;
+    b.x = j.x + nbx; b.y = j.y + nby;
+  }
+
+  function step(h) {
+    var i, p;
+    for (i = 0; i < points.length; i++) {
+      p = points[i];
+      if (i === 0) continue;
+      p.w = (p === held) ? 0 : 1;
+      if (p === held) {
+        p.x = targetX; p.y = targetY;
+        p.px = p.x; p.py = p.y;
+      } else {
+        var vx = (p.x - p.px) * DAMPING, vy = (p.y - p.py) * DAMPING;
+        p.px = p.x; p.py = p.y;
+        p.x += vx;
+        p.y += vy + G * h * h;
+      }
+    }
+    var lo = minS.value * DEG, hi = maxS.value * DEG;
+    var n = points.length - 1;
+    for (var it = 0; it < ITERATIONS; it++) {
+      for (i = 0; i < n; i++) keepLength(points[i], points[i + 1]);
+      if (limits.value) {
+        for (i = 1; i < n; i++) limitJoint(points[i - 1], points[i], points[i + 1], lo, hi);
+      }
+    }
+    measure();
+  }
+
+  function measure() {
+    var lo = minS.value * DEG, hi = maxS.value * DEG;
+    outCount = 0; worst = 0;
+    for (var i = 1; i < points.length - 1; i++) {
+      var bend = bendAt(points[i - 1], points[i], points[i + 1]);
+      var past = Math.abs(bend - Math.max(lo, Math.min(hi, bend)));
+      if (past > DEG) outCount += 1;
+      if (past > worst) worst = past;
+    }
+    var joints = Math.max(0, points.length - 2);
+    outRead.set(outCount + ' of ' + joints + (outCount ? ', worst by ' + Math.round(worst / DEG) + '°' : ''));
+  }
+
+  function flick() {
+    if (points.length < 2) return;
+    var tip = points[points.length - 1], prev = points[points.length - 2];
+    var dx = tip.x - prev.x, dy = tip.y - prev.y;
+    var d = Math.sqrt(dx * dx + dy * dy) || 1;
+    // At right angles to the last bar, alternating sides so repeated flicks build a swing.
+    var speed = FLICK * STEP * flickSide;
+    tip.px = tip.x + (dy / d) * speed;
+    tip.py = tip.y - (dx / d) * speed;
+    flickSide = -flickSide;
+  }
+
+  function nearest(x, y) {
+    var best = null, bestD = GRAB * GRAB;
+    for (var i = 1; i < points.length; i++) {
+      var dx = points[i].x - x, dy = points[i].y - y;
+      var d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = points[i]; }
+    }
+    return best;
+  }
+
+  function arrowDir(keys) {
+    var x = 0, y = 0;
+    if (keys.has('arrowleft')) x -= 1;
+    if (keys.has('arrowright')) x += 1;
+    if (keys.has('arrowup')) y -= 1;
+    if (keys.has('arrowdown')) y += 1;
+    return { x: x, y: y, any: keys.has('arrowleft') || keys.has('arrowright') || keys.has('arrowup') || keys.has('arrowdown') };
+  }
+
+  function sameSize(s) { return Math.abs(s.width - W) < 0.5 && Math.abs(s.height - H) < 0.5; }
+
+  build();
+
+  DemoKit.canvas('#joint-limits', {
+    height: 360,
+    drag: true,
+    keys: true,
+    label: 'A chain of bars hanging from a pinned point. Drag any joint to move it. With joint limits off the chain folds into tight hooks; with limits on each joint stays inside its allowed wedge.',
+    onResize: function (s) { W = s.width; H = s.height; build(); },
+    onDown: function (p) {
+      held = nearest(p.x, p.y);
+      if (held) { targetX = p.x; targetY = p.y; keyHold = false; }
+    },
+    onMove: function (p) {
+      if (held && !keyHold) { targetX = p.x; targetY = p.y; }
+    },
+    onUp: function () {
+      if (!keyHold) held = null;
+    },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === ' ' || key === 'space') flick();
+      if (key === 'l') limits.set(!limits.value);
+    },
+    update: function (dt, s) {
+      if (!sameSize(s)) { W = s.width; H = s.height; build(); }
+      var dir = arrowDir(s.keys);
+      var tip = points[points.length - 1];
+      if (dir.any) {
+        if (!keyHold) { keyHold = true; held = tip; targetX = tip.x; targetY = tip.y; }
+        targetX = DemoKit.clamp(targetX + dir.x * KEY_SPEED * dt, 8, W - 8);
+        targetY = DemoKit.clamp(targetY + dir.y * KEY_SPEED * dt, 8, H - 8);
+      } else if (keyHold) {
+        keyHold = false;
+        held = null;
+      }
+      accumulator += Math.min(dt, MAX_FRAME);
+      var guard = 0;
+      while (accumulator >= STEP && guard < 20) {
+        step(STEP);
+        accumulator -= STEP;
+        guard += 1;
+      }
+      if (guard === 20) accumulator = 0;
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var lo = minS.value * DEG, hi = maxS.value * DEG;
+      var i, a, j, b;
+      var n = points.length - 1;
+
+      ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.ink3;
+      ctx.fillText(s.width > 480 ? 'Drag any joint. Limits are ' + (limits.value ? 'on.' : 'off.') : 'Limits ' + (limits.value ? 'on' : 'off'), 12, 22);
+
+      // Allowed wedges, drawn under the bars.
+      if (debug.value) {
+        var r = Math.min(36, barLength * 0.75);
+        for (i = 1; i < n; i++) {
+          a = points[i - 1]; j = points[i];
+          var phi = Math.atan2(j.y - a.y, j.x - a.x);
+          ctx.globalAlpha = 0.2;
+          ctx.fillStyle = c.topic;
+          ctx.beginPath();
+          ctx.moveTo(j.x, j.y);
+          ctx.arc(j.x, j.y, r, phi + lo, phi + hi, false);
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = c.ink3;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo(j.x, j.y);
+          ctx.lineTo(j.x + Math.cos(phi) * r, j.y + Math.sin(phi) * r);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // Bars.
+      ctx.strokeStyle = c.ink2;
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      for (i = 0; i < n; i++) {
+        ctx.beginPath();
+        ctx.moveTo(points[i].x, points[i].y);
+        ctx.lineTo(points[i + 1].x, points[i + 1].y);
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+
+      // Joints, red when past the limit.
+      for (i = 1; i < n; i++) {
+        a = points[i - 1]; j = points[i]; b = points[i + 1];
+        var bend = bendAt(a, j, b);
+        var past = Math.abs(bend - Math.max(lo, Math.min(hi, bend))) > DEG;
+        ctx.fillStyle = past ? c.bad : c.topic;
+        ctx.beginPath();
+        ctx.arc(j.x, j.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        if (debug.value && s.width > 420) {
+          ctx.fillStyle = past ? c.bad : c.ink2;
+          ctx.textAlign = 'left';
+          ctx.fillText(Math.round(bend / DEG) + '°', j.x + 9, j.y - 8);
+        }
+      }
+
+      // Pinned anchor and free tip.
+      var p0 = points[0];
+      ctx.fillStyle = c.ink;
+      ctx.fillRect(p0.x - 6, p0.y - 6, 12, 12);
+      var tip = points[n];
+      ctx.fillStyle = c.topic;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (held) {
+        ctx.strokeStyle = c.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(held.x, held.y, 12, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

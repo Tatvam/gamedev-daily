@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collision layers and masks: who is allowed to touch whom · Game Dev Daily</title>
+<meta name="description" content="How layer and mask bits decide which objects collide, with Godot's per-object layers and masks and Unity's layer collision matrix.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-04">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+<style>
+  .matrix-wrap {
+    padding: 12px 16px 6px;
+    border-top: 1px solid var(--line);
+    overflow-x: auto;
+  }
+  .matrix-title { margin: 0 0 8px; font-size: 0.875rem; line-height: 1.45; color: var(--ink-2); }
+  .matrix { width: auto; margin: 0 0 6px; font-size: 0.8125rem; }
+  .matrix th, .matrix td { padding: 5px 7px; text-align: center; vertical-align: middle; border-bottom: 1px solid var(--line); }
+  .matrix th { text-transform: none; letter-spacing: 0; color: var(--ink); font-size: 0.8125rem; font-weight: 600; }
+  .matrix th[scope="row"] { text-align: left; }
+  .matrix .bits { display: block; font-family: var(--font-mono); font-weight: 400; font-size: 0.75rem; color: var(--ink-3); }
+  .matrix .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: baseline; }
+  .matrix input { width: 22px; height: 22px; margin: 0; accent-color: var(--topic); cursor: pointer; }
+</style>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Collision layers and masks: who is allowed to touch whom</h1>
+  <p class="lede">How layer and mask bits decide which objects collide, with Godot's per-object layers and masks and Unity's layer collision matrix.</p>
+</header>
+
+<section data-section="hook">
+  <p>You fire your first bullet and it explodes inside your own ship. You fix that, and now enemies get stuck on the coins they walk over, and the enemies' own bullets knock them backwards. Every one of these bugs has the same cure, and it is not more <code>if</code> statements in your collision callbacks. It is a few bits set before the physics engine ever looks at the shapes.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Groups, and which groups each one cares about</h2>
+  <p>A physics engine could test every pair of shapes and let your code throw away unwanted contacts, but by then those contacts have already pushed things around. Instead, engines let you sort objects into groups and declare which groups interact, so unwanted pairs are never resolved at all.</p>
+  <p>A <dfn>collision layer</dfn> is one of those groups. Engines offer 32 of them, because 32 layers fit in the bits of one 32-bit integer: layer 1 is bit value 1, layer 2 is 2, layer 3 is 4, layer 4 is 8, and so on. An object's layer field is that integer with a bit set for each layer it belongs to.</p>
+  <p>A <dfn>collision mask</dfn> is a second integer of the same shape, saying which layers the object <em>looks at</em>. Godot's documentation calls this the layers an object scans. Checking whether object A cares about object B is then one bitwise AND, an operation that keeps only the bits set in both numbers:</p>
+<pre><code>local aCaresAboutB = bit.band(a.mask, b.layer) ~= 0</code></pre>
+  <p>Here are the four groups used in the demo below. Bits are written with layer 1 on the right.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 220" role="img" aria-label="A table of four kinds, Player, Enemy, Bullet and Pickup, each with a 4 bit layer and a 4 bit mask. On the right, two worked examples: bullet mask AND enemy layer gives 0010, which is not zero, so the bullet reacts; bullet mask AND player layer gives 0000, so they pass through.">
+      <text class="d-muted" x="158" y="22" text-anchor="middle">layer bits</text>
+      <text class="d-muted" x="288" y="22" text-anchor="middle">mask bits</text>
+      <g text-anchor="middle">
+        <text class="d-muted" x="122" y="44">8</text><text class="d-muted" x="146" y="44">4</text>
+        <text class="d-muted" x="170" y="44">2</text><text class="d-muted" x="194" y="44">1</text>
+        <text class="d-muted" x="252" y="44">8</text><text class="d-muted" x="276" y="44">4</text>
+        <text class="d-muted" x="300" y="44">2</text><text class="d-muted" x="324" y="44">1</text>
+      </g>
+      <g>
+        <text class="d-text" x="20" y="74">Player</text>
+        <text class="d-text" x="20" y="110">Enemy</text>
+        <text class="d-text" x="20" y="146">Bullet</text>
+        <text class="d-text" x="20" y="182">Pickup</text>
+      </g>
+      <!-- Player: layer 0001, mask 1010 -->
+      <rect class="d-box" x="112" y="56" width="20" height="26"/><rect class="d-box" x="136" y="56" width="20" height="26"/>
+      <rect class="d-box" x="160" y="56" width="20" height="26"/><rect class="d-accent-soft" x="184" y="56" width="20" height="26"/>
+      <rect class="d-accent-soft" x="242" y="56" width="20" height="26"/><rect class="d-box" x="266" y="56" width="20" height="26"/>
+      <rect class="d-accent-soft" x="290" y="56" width="20" height="26"/><rect class="d-box" x="314" y="56" width="20" height="26"/>
+      <!-- Enemy: layer 0010, mask 0101 -->
+      <rect class="d-box" x="112" y="92" width="20" height="26"/><rect class="d-box" x="136" y="92" width="20" height="26"/>
+      <rect class="d-accent-soft" x="160" y="92" width="20" height="26"/><rect class="d-box" x="184" y="92" width="20" height="26"/>
+      <rect class="d-box" x="242" y="92" width="20" height="26"/><rect class="d-accent-soft" x="266" y="92" width="20" height="26"/>
+      <rect class="d-box" x="290" y="92" width="20" height="26"/><rect class="d-accent-soft" x="314" y="92" width="20" height="26"/>
+      <!-- Bullet: layer 0100, mask 0010 -->
+      <rect class="d-box" x="112" y="128" width="20" height="26"/><rect class="d-accent-soft" x="136" y="128" width="20" height="26"/>
+      <rect class="d-box" x="160" y="128" width="20" height="26"/><rect class="d-box" x="184" y="128" width="20" height="26"/>
+      <rect class="d-box" x="242" y="128" width="20" height="26"/><rect class="d-box" x="266" y="128" width="20" height="26"/>
+      <rect class="d-accent-soft" x="290" y="128" width="20" height="26"/><rect class="d-box" x="314" y="128" width="20" height="26"/>
+      <!-- Pickup: layer 1000, mask 0001 -->
+      <rect class="d-accent-soft" x="112" y="164" width="20" height="26"/><rect class="d-box" x="136" y="164" width="20" height="26"/>
+      <rect class="d-box" x="160" y="164" width="20" height="26"/><rect class="d-box" x="184" y="164" width="20" height="26"/>
+      <rect class="d-box" x="242" y="164" width="20" height="26"/><rect class="d-box" x="266" y="164" width="20" height="26"/>
+      <rect class="d-box" x="290" y="164" width="20" height="26"/><rect class="d-accent-soft" x="314" y="164" width="20" height="26"/>
+      <g text-anchor="middle">
+        <text class="d-mono" x="122" y="73">0</text><text class="d-mono" x="146" y="73">0</text><text class="d-mono" x="170" y="73">0</text><text class="d-mono" x="194" y="73">1</text>
+        <text class="d-mono" x="252" y="73">1</text><text class="d-mono" x="276" y="73">0</text><text class="d-mono" x="300" y="73">1</text><text class="d-mono" x="324" y="73">0</text>
+        <text class="d-mono" x="122" y="109">0</text><text class="d-mono" x="146" y="109">0</text><text class="d-mono" x="170" y="109">1</text><text class="d-mono" x="194" y="109">0</text>
+        <text class="d-mono" x="252" y="109">0</text><text class="d-mono" x="276" y="109">1</text><text class="d-mono" x="300" y="109">0</text><text class="d-mono" x="324" y="109">1</text>
+        <text class="d-mono" x="122" y="145">0</text><text class="d-mono" x="146" y="145">1</text><text class="d-mono" x="170" y="145">0</text><text class="d-mono" x="194" y="145">0</text>
+        <text class="d-mono" x="252" y="145">0</text><text class="d-mono" x="276" y="145">0</text><text class="d-mono" x="300" y="145">1</text><text class="d-mono" x="324" y="145">0</text>
+        <text class="d-mono" x="122" y="181">1</text><text class="d-mono" x="146" y="181">0</text><text class="d-mono" x="170" y="181">0</text><text class="d-mono" x="194" y="181">0</text>
+        <text class="d-mono" x="252" y="181">0</text><text class="d-mono" x="276" y="181">0</text><text class="d-mono" x="300" y="181">0</text><text class="d-mono" x="324" y="181">1</text>
+      </g>
+      <path class="d-thin" d="M362 30 V200"/>
+      <text class="d-label" x="380" y="40">Bullet against enemy</text>
+      <text class="d-mono" x="384" y="64">0010</text><text class="d-muted" x="430" y="64">bullet mask</text>
+      <text class="d-mono" x="370" y="82">&amp;</text>
+      <text class="d-mono" x="384" y="82">0010</text><text class="d-muted" x="430" y="82">enemy layer</text>
+      <path class="d-stroke" d="M370 90 H420"/>
+      <text class="d-mono" x="384" y="106">0010</text><text class="d-text" x="430" y="106">not zero: bullet reacts</text>
+      <text class="d-label" x="380" y="140">Bullet against player</text>
+      <text class="d-mono" x="384" y="164">0010</text><text class="d-muted" x="430" y="164">bullet mask</text>
+      <text class="d-mono" x="370" y="182">&amp;</text>
+      <text class="d-mono" x="384" y="182">0001</text><text class="d-muted" x="430" y="182">player layer</text>
+      <path class="d-stroke" d="M370 190 H420"/>
+      <text class="d-mono" x="384" y="212">0000</text><text class="d-text" x="430" y="212">zero: no contact</text>
+    </svg>
+    <figcaption>Each kind sits on one layer and scans a few others. One AND per pair answers "does A care about B?". The player's own bullets never touch the player because neither scans the other's layer.</figcaption>
+  </figure>
+
+  <h3>One question, asked from both sides</h3>
+  <p>Every pair has two questions: does A care about B, and does B care about A? Engines differ in how they combine the answers, and this is where most layer confusion comes from.</p>
+  <p><strong>Godot 4</strong> stores a layer field and a mask field on every collision object (<code>collision_layer</code> and <code>collision_mask</code>), and an object can sit on several layers at once. Its documentation states the rule one-sidedly: an object can only detect a contact with another if the other is on a layer it scans. If only one side scans, that side is the one affected. A character moving with <code>move_and_slide</code> stops at anything on a layer in its mask and ignores the rest, whatever the other object's mask says. An <code>Area2D</code> reports bodies on the layers it scans.</p>
+  <p><strong>Unity</strong> moves the rule out of the objects. A GameObject has exactly one layer, a number from 0 to 31 stored in <code>gameObject.layer</code>. Whether two layers collide is a single tick box in the <dfn>layer collision matrix</dfn>, a project-wide table found in the Physics 2D project settings (and a separate one in the 3D Physics settings). There is one box per pair of layers, so the answer is always the same in both directions.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 200" role="img" aria-label="Left: in Godot a bullet and an enemy each carry their own layer and mask, with arrows both ways between them. Right: in Unity a bullet and an enemy each carry only a layer, and both point to one project-wide collision matrix.">
+      <text class="d-label" x="20" y="24">Godot: each object carries the rule</text>
+      <rect class="d-box" x="20" y="44" width="120" height="74" rx="6"/>
+      <text class="d-text" x="80" y="66" text-anchor="middle">Bullet</text>
+      <text class="d-mono" x="80" y="88" text-anchor="middle">layer 0100</text>
+      <text class="d-mono" x="80" y="106" text-anchor="middle">mask  0010</text>
+      <rect class="d-box" x="200" y="44" width="120" height="74" rx="6"/>
+      <text class="d-text" x="260" y="66" text-anchor="middle">Enemy</text>
+      <text class="d-mono" x="260" y="88" text-anchor="middle">layer 0010</text>
+      <text class="d-mono" x="260" y="106" text-anchor="middle">mask  0101</text>
+      <path class="d-accent" d="M144 70 H192 M186 65 L192 70 L186 75"/>
+      <path class="d-accent" d="M196 96 H148 M154 91 L148 96 L154 101"/>
+      <text class="d-muted" x="20" y="146">Each side checks its own mask</text>
+      <text class="d-muted" x="20" y="164">against the other's layer.</text>
+      <text class="d-muted" x="20" y="182">The two answers can differ.</text>
+
+      <path class="d-thin" d="M340 20 V190"/>
+      <text class="d-label" x="356" y="24">Unity: one table for the project</text>
+      <rect class="d-box" x="356" y="44" width="110" height="46" rx="6"/>
+      <text class="d-text" x="411" y="63" text-anchor="middle">Bullet</text>
+      <text class="d-muted" x="411" y="81" text-anchor="middle">layer Bullet</text>
+      <rect class="d-box" x="356" y="108" width="110" height="46" rx="6"/>
+      <text class="d-text" x="411" y="127" text-anchor="middle">Enemy</text>
+      <text class="d-muted" x="411" y="145" text-anchor="middle">layer Enemy</text>
+      <path class="d-accent" d="M470 67 H508 M502 62 L508 67 L502 72"/>
+      <path class="d-accent" d="M470 131 H508 M502 126 L508 131 L502 136"/>
+      <rect class="d-fill" x="512" y="44" width="116" height="110" rx="6"/>
+      <text class="d-text" x="570" y="64" text-anchor="middle">Matrix</text>
+      <rect class="d-box" x="540" y="76" width="18" height="18"/>
+      <rect class="d-box" x="540" y="98" width="18" height="18"/><rect class="d-box" x="562" y="98" width="18" height="18"/>
+      <rect class="d-box" x="540" y="120" width="18" height="18"/><rect class="d-box" x="562" y="120" width="18" height="18"/><rect class="d-box" x="584" y="120" width="18" height="18"/>
+      <path class="d-accent" d="M544 108 L548 112 L555 102 M566 130 L570 134 L577 124"/>
+      <text class="d-muted" x="356" y="182">One tick per pair, the same both ways.</text>
+    </svg>
+    <figcaption>Where the rule lives. In Godot the mask travels with the object, so two scenes can set up the same pair differently. In Unity the object only names its layer, and the project decides.</figcaption>
+  </figure>
+
+  <p>Neither design is better. Godot's version is flexible and local: you can read an object's behaviour from its own inspector, and a one-way rule (an enemy that blocks the player but is not pushed by it) is just a missing bit. Unity's version is easy to audit: every rule in the project is in one table, but an object that needs two roles, say a body that blocks walls and a hurtbox that only bullets hit, must be split into child objects on different layers.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Name your layers before you need more than two, in the editor's layer names settings. Bit 3 means nothing to the next person; "Bullet" does.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Players, enemies, bullets and pickups bounce around an arena. The table under the canvas is the only thing deciding who touches whom. Start in <strong>Pair matrix</strong> mode and tick Bullet against Player: your bullets now knock you around. Then switch to <strong>Layer and mask</strong>, reset the rules, and untick the box where Enemy scans Player. Drag the player (or click the canvas and use the arrow keys) into an enemy: the player bounces off, the enemy carries on as if nothing happened.</p>
+
+  <figure class="demo wide" data-demo="layer-matrix">
+    <canvas id="layer-matrix"></canvas>
+    <figcaption>A ring flashes around each object that reacted to a contact. The walls bounce everything. The model leaves out mass (a two-way contact splits the push equally), real shapes and triggers.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua is the demo's model with the same layers, masks, sizes and speeds. <code>detects</code> is the whole idea; the rest is bouncing. LuaJIT, which LÖVE uses, provides bitwise operations through its built-in <code>bit</code> module. This version draws every kind as a circle and runs one step per frame.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Collision layers and masks: the masks decide who reacts to whom.</span>
+local bit = require("bit")                          <span class="c">-- LuaJIT bit library, part of LÖVE</span>
+
+local PLAYER, ENEMY, BULLET, PICKUP = 1, 2, 4, 8    <span class="c">-- layer bits 0001 0010 0100 1000</span>
+local W, H = 640, 300
+
+local KINDS = {   <span class="c">-- mask = the layers this kind scans</span>
+  { layer = PLAYER, mask = ENEMY + PICKUP,  r = 14, speed = 70,  count = 1, color = { 0.2, 0.45, 0.85 } },
+  { layer = ENEMY,  mask = PLAYER + BULLET, r = 12, speed = 55,  count = 3, color = { 0.8, 0.25, 0.2 } },
+  { layer = BULLET, mask = ENEMY,           r = 5,  speed = 160, count = 4, color = { 0.9, 0.6, 0.1 } },
+  { layer = PICKUP, mask = PLAYER,          r = 8,  speed = 25,  count = 3, color = { 0.2, 0.6, 0.3 } },
+}
+local objects = {}
+
+local function detects(a, b)                        <span class="c">-- is b on a layer that a scans?</span>
+<span class="k">  return bit.band(a.kind.mask, b.kind.layer) ~= 0</span>
+end
+
+local function react(o, nx, ny, push)               <span class="c">-- (nx, ny) points away from the other</span>
+  o.x = o.x + nx * push
+  o.y = o.y + ny * push
+  local along = o.vx * nx + o.vy * ny
+  if along &lt; 0 then                                 <span class="c">-- moving into it: bounce</span>
+    o.vx = o.vx - 2 * along * nx
+    o.vy = o.vy - 2 * along * ny
+  end
+  o.flash = 0.25
+end
+
+function love.load()
+  love.window.setMode(W, H)
+  love.math.setRandomSeed(7)
+  for _, kind in ipairs(KINDS) do
+    for n = 1, kind.count do
+      local angle = love.math.random() * 2 * math.pi
+      table.insert(objects, { kind = kind, flash = 0,
+        x = love.math.random(20, W - 20), y = love.math.random(20, H - 20),
+        vx = math.cos(angle) * kind.speed, vy = math.sin(angle) * kind.speed })
+    end
+  end
+end
+
+function love.update(dt)
+  for _, o in ipairs(objects) do
+    local r = o.kind.r
+    o.x = o.x + o.vx * dt
+    o.y = o.y + o.vy * dt
+    if o.x &lt; r then o.x, o.vx = r, math.abs(o.vx) end
+    if o.x &gt; W - r then o.x, o.vx = W - r, -math.abs(o.vx) end
+    if o.y &lt; r then o.y, o.vy = r, math.abs(o.vy) end
+    if o.y &gt; H - r then o.y, o.vy = H - r, -math.abs(o.vy) end
+    o.flash = math.max(0, o.flash - dt)
+  end
+  for i = 1, #objects - 1 do
+    for j = i + 1, #objects do
+      local a, b = objects[i], objects[j]
+      local dx, dy = a.x - b.x, a.y - b.y
+      local dist = math.sqrt(dx * dx + dy * dy)
+      local overlap = a.kind.r + b.kind.r - dist
+      if overlap &gt; 0 and dist &gt; 0 then
+<span class="k">        local aReacts, bReacts = detects(a, b), detects(b, a)</span>
+        local push = overlap
+        if aReacts and bReacts then push = overlap / 2 end   <span class="c">-- share the push</span>
+        if aReacts then react(a, dx / dist, dy / dist, push) end
+        if bReacts then react(b, -dx / dist, -dy / dist, push) end
+      end
+    end
+  end
+end
+
+function love.draw()
+  for _, o in ipairs(objects) do
+    love.graphics.setColor(unpack(o.kind.color))
+    love.graphics.circle("fill", o.x, o.y, o.kind.r)
+    if o.flash &gt; 0 then
+      love.graphics.setColor(1, 1, 1)
+      love.graphics.circle("line", o.x, o.y, o.kind.r + 4)
+    end
+  end
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. New scene, Node2D root, attach this script and run.</span>
+<span class="c"># Layers are numbered 1 to 32 in the inspector and in the *_value functions.</span>
+<span class="c"># Name them in Project Settings &gt; Layer Names &gt; 2D Physics.</span>
+extends Node2D
+
+const PLAYER := 1
+const ENEMY := 2
+const BULLET := 3
+const PICKUP := 4
+
+func setup(body: CollisionObject2D, layer: int, scans: Array) -&gt; void:
+    body.collision_layer = 0        <span class="c"># new objects start on layer 1, scanning layer 1</span>
+    body.collision_mask = 0
+    body.set_collision_layer_value(layer, true)
+    for other in scans:
+<span class="k">        body.set_collision_mask_value(other, true)</span>
+
+func _ready() -&gt; void:
+    var bullet := Area2D.new()
+    setup(bullet, BULLET, [ENEMY])
+    add_child(bullet)
+    print("bullet layer ", bullet.collision_layer, " mask ", bullet.collision_mask)  <span class="c"># 4 and 2</span>
+
+    <span class="c"># The same thing with raw bits: layer n is the bit value 1 &lt;&lt; (n - 1).</span>
+    var enemy := CharacterBody2D.new()
+<span class="k">    enemy.collision_layer = 1 &lt;&lt; (ENEMY - 1)                           # 0010</span>
+<span class="k">    enemy.collision_mask = (1 &lt;&lt; (PLAYER - 1)) | (1 &lt;&lt; (BULLET - 1))   # 0101</span>
+    add_child(enemy)
+    print("enemy layer ", enemy.collision_layer, " mask ", enemy.collision_mask)    <span class="c"># 2 and 5</span>
+
+func _physics_process(_delta: float) -&gt; void:
+    <span class="c"># Queries take a mask too. This ray only sees objects on the Enemy layer.</span>
+    var query := PhysicsRayQueryParameters2D.create(Vector2.ZERO, Vector2(500, 0), 1 &lt;&lt; (ENEMY - 1))
+    var hit := get_world_2d().direct_space_state.intersect_ray(query)
+    if not hit.is_empty():
+        print("ray hit ", hit.collider)</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 or 2022 LTS. First add user layers named Player, Enemy, Bullet and Pickup</span>
+<span class="c">// in Project Settings &gt; Tags and Layers. Add this to an empty GameObject and press Play.</span>
+using UnityEngine;
+
+public class LayerRules : MonoBehaviour
+{
+    void Awake()
+    {
+        int player = LayerMask.NameToLayer("Player");   <span class="c">// -1 if the name does not exist</span>
+        int enemy = LayerMask.NameToLayer("Enemy");
+        int bullet = LayerMask.NameToLayer("Bullet");
+        int pickup = LayerMask.NameToLayer("Pickup");
+        if (player &lt; 0 || enemy &lt; 0 || bullet &lt; 0 || pickup &lt; 0)
+        {
+            Debug.LogError("Create the four layers first.");
+            return;
+        }
+
+        <span class="c">// The demo's default rules, set from code. The Layer Collision Matrix in</span>
+        <span class="c">// Project Settings &gt; Physics 2D holds the same ticks without any code.</span>
+        int[] layers = { player, enemy, bullet, pickup };
+        foreach (int a in layers)
+            foreach (int b in layers)
+                Physics2D.IgnoreLayerCollision(a, b, true);
+<span class="k">        Physics2D.IgnoreLayerCollision(player, enemy, false);
+        Physics2D.IgnoreLayerCollision(enemy, bullet, false);
+        Physics2D.IgnoreLayerCollision(player, pickup, false);</span>
+
+        gameObject.layer = bullet;                      <span class="c">// exactly one layer per GameObject</span>
+
+        <span class="c">// A LayerMask is the same kind of bit field: bit n is layer n.</span>
+        int enemyMask = LayerMask.GetMask("Enemy");     <span class="c">// equals 1 &lt;&lt; enemy</span>
+        RaycastHit2D hit = Physics2D.Raycast(transform.position, Vector2.right, 10f, enemyMask);
+        Debug.Log(hit.collider != null ? "ray hit " + hit.collider.name : "ray hit nothing");
+    }
+}</code></pre>
+  </div>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Swapping layer and mask.</strong> "The bullet should hit enemies" means the bullet is <em>on</em> the Bullet layer and <em>scans</em> Enemy. Putting the bullet on the Enemy layer makes enemies' bullets and enemies indistinguishable to everything else.</li>
+    <li><strong>Forgetting the default.</strong> In Godot every new collision object is on layer 1 and scans layer 1, so everything collides with everything until you change it. In Unity everything starts on the Default layer, which collides with itself.</li>
+    <li><strong>Setting only one side in Godot.</strong> If the player scans Enemy but the enemy does not scan Player, the player is pushed and the enemy is not, as the demo shows. That is useful when it is on purpose and baffling when it is not.</li>
+    <li><strong>Running out of roles on one Unity object.</strong> A GameObject has one layer, and in Unity the same layers also drive camera culling masks and some lighting settings. Split extra roles into child objects with their own colliders and layers.</li>
+    <li><strong>A ray that hits its own shooter.</strong> Raycasts and shape queries take a mask; pass one. Unity 2D also has a Queries Start In Colliders setting in Physics 2D that decides whether a ray starting inside a collider hits it. In Godot you can exclude specific objects from a query.</li>
+    <li><strong>Filtering in the collision callback instead.</strong> By the time your callback runs, the solver may already have pushed both objects. Layer filtering rejects the pair before the exact shape test.</li>
+    <li><strong>Off-by-one layer numbers.</strong> Godot counts layers from 1, so layer 3 is bit value 4. Unity counts from 0, and layer <code>n</code> is <code>1 &lt;&lt; n</code>. Passing a layer index where a mask is expected is a silent bug. Name constants once and build masks from them.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>The idea predates both engines. Box2D, the open source 2D physics library by Erin Catto, gives every shape a collision filter with category bits (its name for layer) and mask bits. Two shapes in Box2D collide only when <em>both</em> agree: each one's mask must contain the other's category. That is a third way to combine the two answers, stricter than Godot's one-sided rule. Unity's 2D physics is built on Box2D, but presents filtering as the per-pair matrix.</p>
+  <p>Exceptions for single pairs exist too: Godot's physics bodies have <code>add_collision_exception_with</code>, and Unity has <code>Physics2D.IgnoreCollision</code> for two specific colliders. They are the tool for "this bullet must not hit the ship that fired it" when the ship and its target share a layer.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>In your current project, write down every layer you use and fill in a 4 by 4 (or larger) table of who should touch whom, before you open the editor. Then set it up: layer names first, then the masks in Godot or the matrix in Unity. Finally, find one raycast or overlap query in your code that has no mask and give it one.</p>
+  <p>You are done when your table and the editor agree, and you can point to one pair that is deliberately one-way (Godot) or deliberately split into a child object (Unity).</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A layer is a group an object belongs to; a mask is the set of groups it looks at. Both are bit fields, and checking them is one AND.</li>
+    <li>Godot stores a layer and a mask on every object, and each side decides for itself, so contacts can be one-way.</li>
+    <li>Unity gives each GameObject one layer and keeps the rules in a project-wide matrix with one symmetric tick per pair.</li>
+    <li>Filter with layers rather than in collision callbacks: unwanted pairs are dropped before they cost anything or push anything.</li>
+    <li>Queries such as raycasts take the same masks. Name your layers and build masks from named constants.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we look at the physics step itself, <code>_physics_process</code> in Godot and <code>FixedUpdate</code> in Unity, and why physics code that runs per frame instead causes jitter.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine documentation, <cite>Physics introduction</cite>, the section on collision layers and masks, and the class reference for <cite>CollisionObject2D</cite>.</li>
+    <li>Unity Manual, <cite>Layers</cite> and <cite>Layer-based collision detection</cite>, and the scripting reference for <cite>Physics2D.IgnoreLayerCollision</cite> and <cite>LayerMask</cite>.</li>
+    <li>Erin Catto, <cite>Box2D documentation</cite>, the section on collision filtering.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // The same kinds, sizes and speeds as the Lua.
+  var KINDS = [
+    { name: 'Player', letter: 'P', r: 14, speed: 70, count: 1 },
+    { name: 'Enemy', letter: 'E', r: 12, speed: 55, count: 3 },
+    { name: 'Bullet', letter: '', r: 5, speed: 160, count: 4 },
+    { name: 'Pickup', letter: '', r: 8, speed: 25, count: 3 }
+  ];
+  // DEFAULT[i][j] is 1 when layer i scans layer j. Row i is layer i's mask.
+  var DEFAULT = [
+    [0, 1, 0, 1],   // Player scans Enemy, Pickup  -> 1010
+    [1, 0, 1, 0],   // Enemy scans Player, Bullet  -> 0101
+    [0, 1, 0, 0],   // Bullet scans Enemy          -> 0010
+    [1, 0, 0, 0]    // Pickup scans Player         -> 0001
+  ];
+  var scans = [];
+  var masks = [0, 0, 0, 0];
+
+  function updateMasks() {
+    for (var i = 0; i < 4; i++) {
+      var m = 0;
+      for (var j = 0; j < 4; j++) if (scans[i][j]) m |= (1 << j);
+      masks[i] = m;
+    }
+  }
+  function setDefault() {
+    scans = DEFAULT.map(function (row) { return row.slice(); });
+    updateMasks();
+  }
+  function symmetrize() {
+    for (var i = 0; i < 4; i++) {
+      for (var j = 0; j < i; j++) {
+        var v = scans[i][j] || scans[j][i] ? 1 : 0;
+        scans[i][j] = v;
+        scans[j][i] = v;
+      }
+    }
+    updateMasks();
+  }
+  function bits(v) {
+    var out = '';
+    for (var j = 3; j >= 0; j--) out += (v >> j) & 1;
+    return out;
+  }
+  function detects(a, b) {
+    return (masks[a.kind] & (1 << b.kind)) !== 0;
+  }
+  setDefault();
+
+  var objects = [];
+  var touching = {};
+  var W = 0, H = 0;
+  var dragging = false;
+  var bounced = 0, passed = 0;
+  var lastText = 'none yet';
+
+  function spawn() {
+    var rng = DemoKit.rng(7);
+    objects = [];
+    touching = {};
+    bounced = 0;
+    passed = 0;
+    lastText = 'none yet';
+    KINDS.forEach(function (k, ki) {
+      for (var n = 0; n < k.count; n++) {
+        var angle = rng() * Math.PI * 2;
+        objects.push({
+          kind: ki, r: k.r, flash: 0,
+          x: 20 + rng() * Math.max(1, W - 40),
+          y: 40 + rng() * Math.max(1, H - 60),
+          vx: Math.cos(angle) * k.speed,
+          vy: Math.sin(angle) * k.speed
+        });
+      }
+    });
+  }
+
+  function react(o, nx, ny, push) {
+    o.x += nx * push;
+    o.y += ny * push;
+    var along = o.vx * nx + o.vy * ny;
+    if (along < 0) {
+      o.vx -= 2 * along * nx;
+      o.vy -= 2 * along * ny;
+    }
+    o.flash = 0.25;
+  }
+
+  function describe(a, b, aR, bR) {
+    var A = KINDS[a.kind].name, B = KINDS[b.kind].name;
+    if (aR && bR) return A + ' and ' + B + ': both react';
+    if (aR) return A + ' reacts, ' + B + ' does not scan ' + A;
+    if (bR) return B + ' reacts, ' + A + ' does not scan ' + B;
+    return A + ' and ' + B + ' pass through';
+  }
+
+  function step(dt) {
+    var i, j;
+    for (i = 0; i < objects.length; i++) {
+      var o = objects[i];
+      o.x += o.vx * dt;
+      o.y += o.vy * dt;
+      if (o.x < o.r) { o.x = o.r; o.vx = Math.abs(o.vx); }
+      if (o.x > W - o.r) { o.x = W - o.r; o.vx = -Math.abs(o.vx); }
+      if (o.y < o.r) { o.y = o.r; o.vy = Math.abs(o.vy); }
+      if (o.y > H - o.r) { o.y = H - o.r; o.vy = -Math.abs(o.vy); }
+      o.flash = Math.max(0, o.flash - dt);
+    }
+    var now = {};
+    for (i = 0; i < objects.length - 1; i++) {
+      for (j = i + 1; j < objects.length; j++) {
+        var a = objects[i], b = objects[j];
+        var dx = a.x - b.x, dy = a.y - b.y;
+        var dist = Math.sqrt(dx * dx + dy * dy);
+        var overlap = a.r + b.r - dist;
+        if (overlap > 0 && dist > 0) {
+          var aR = detects(a, b), bR = detects(b, a);
+          var push = (aR && bR) ? overlap / 2 : overlap;
+          if (aR) react(a, dx / dist, dy / dist, push);
+          if (bR) react(b, -dx / dist, -dy / dist, push);
+          var key = i + ',' + j;
+          now[key] = true;
+          if (!touching[key]) {
+            if (aR || bR) bounced++; else passed++;
+            lastText = describe(a, b, aR, bR);
+          }
+        }
+      }
+    }
+    touching = now;
+  }
+
+  // ---- Controls -------------------------------------------------------------------------
+  var figure = document.querySelector('[data-demo="layer-matrix"]');
+  var ui = DemoKit.controls(figure);
+  var mode = ui.select({
+    label: 'Rules stored as',
+    options: [
+      { value: 'pair', label: 'Pair matrix (Unity style)' },
+      { value: 'mask', label: 'Layer and mask (Godot style)' }
+    ],
+    value: 'pair',
+    onChange: function (v) {
+      if (v === 'pair') symmetrize();
+      renderMatrix();
+      if (handle) handle.redraw();
+    }
+  });
+  ui.button({ label: 'Default rules', onClick: function () { setDefault(); renderMatrix(); } });
+  ui.button({
+    label: 'Restart scene',
+    onClick: function () { spawn(); if (handle) handle.redraw(); }
+  });
+  var lastOut = ui.readout({ label: 'Last new contact' });
+  var countOut = ui.readout({ label: 'Contacts' });
+
+  var wrap = document.createElement('div');
+  wrap.className = 'matrix-wrap';
+  var title = document.createElement('p');
+  title.className = 'matrix-title';
+  var table = document.createElement('table');
+  table.className = 'matrix';
+  wrap.appendChild(title);
+  wrap.appendChild(table);
+  figure.insertBefore(wrap, ui.el);
+
+  var colorVars = ['--topic', '--bad', '--warn', '--good'];
+
+  function headCell(tag, text, sub, kind, scope) {
+    var cell = document.createElement(tag);
+    if (scope) cell.setAttribute('scope', scope);
+    var dot = document.createElement('span');
+    dot.className = 'swatch';
+    dot.style.background = 'var(' + colorVars[kind] + ')';
+    cell.appendChild(dot);
+    cell.appendChild(document.createTextNode(text));
+    if (sub) {
+      var s = document.createElement('span');
+      s.className = 'bits';
+      s.textContent = sub;
+      cell.appendChild(s);
+    }
+    return cell;
+  }
+
+  function renderMatrix(focusId) {
+    var pair = mode.value === 'pair';
+    title.textContent = pair
+      ? 'Ticked pairs collide. One box per pair of layers, the same both ways.'
+      : 'Each row is that layer’s mask: tick the layers it scans. Only the side that scans reacts.';
+    while (table.firstChild) table.removeChild(table.firstChild);
+    var head = document.createElement('tr');
+    var corner = document.createElement('th');
+    corner.textContent = pair ? '' : 'scans →';
+    head.appendChild(corner);
+    for (var j = 0; j < 4; j++) head.appendChild(headCell('th', KINDS[j].name, 'layer ' + bits(1 << j), j, 'col'));
+    table.appendChild(head);
+    for (var i = 0; i < 4; i++) {
+      var row = document.createElement('tr');
+      row.appendChild(headCell('th', KINDS[i].name, pair ? '' : 'mask ' + bits(masks[i]), i, 'row'));
+      for (var k = 0; k < 4; k++) {
+        var td = document.createElement('td');
+        if (!pair || k <= i) td.appendChild(makeBox(i, k, pair));
+        row.appendChild(td);
+      }
+      table.appendChild(row);
+    }
+    if (focusId) {
+      var again = document.getElementById(focusId);
+      if (again) again.focus();
+    }
+  }
+
+  function makeBox(i, k, pair) {
+    var box = document.createElement('input');
+    box.type = 'checkbox';
+    box.id = 'lm-' + i + '-' + k;
+    box.checked = !!scans[i][k];
+    box.setAttribute('aria-label', pair
+      ? KINDS[i].name + ' and ' + KINDS[k].name + ' collide'
+      : KINDS[i].name + ' scans ' + KINDS[k].name);
+    box.addEventListener('change', function () {
+      var v = box.checked ? 1 : 0;
+      scans[i][k] = v;
+      if (pair) scans[k][i] = v;
+      updateMasks();
+      renderMatrix(box.id);
+    });
+    return box;
+  }
+
+  renderMatrix();
+
+  // ---- Canvas -----------------------------------------------------------------------------
+  function drawShape(ctx, kind, x, y, r, fill) {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    if (kind === 3) {
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r, y);
+      ctx.closePath();
+    } else {
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+
+  function clampAll() {
+    objects.forEach(function (o) {
+      o.x = DemoKit.clamp(o.x, o.r, Math.max(o.r, W - o.r));
+      o.y = DemoKit.clamp(o.y, o.r, Math.max(o.r, H - o.r));
+    });
+  }
+
+  var handle = DemoKit.canvas('#layer-matrix', {
+    height: 320,
+    drag: true,
+    keys: true,
+    label: 'Players, enemies, bullets and pickups bouncing in an arena. The collision table below the canvas decides which of them bounce off each other.',
+    onResize: function (s) {
+      W = s.width;
+      H = s.height;
+      if (!objects.length) spawn(); else clampAll();
+    },
+    onDown: function (p) {
+      var pl = objects[0];
+      if (!pl) return;
+      var dx = p.x - pl.x, dy = p.y - pl.y;
+      if (dx * dx + dy * dy <= (pl.r + 14) * (pl.r + 14)) dragging = true;
+    },
+    onMove: function (p) {
+      if (!dragging || !objects[0]) return;
+      objects[0].x = DemoKit.clamp(p.x, 14, Math.max(14, W - 14));
+      objects[0].y = DemoKit.clamp(p.y, 14, Math.max(14, H - 14));
+    },
+    onUp: function () { dragging = false; },
+    update: function (dt, s) {
+      if (W !== s.width || H !== s.height) { W = s.width; H = s.height; clampAll(); }
+      if (!objects.length) spawn();
+      var pl = objects[0];
+      var kx = (s.keys.has('arrowright') ? 1 : 0) - (s.keys.has('arrowleft') ? 1 : 0);
+      var ky = (s.keys.has('arrowdown') ? 1 : 0) - (s.keys.has('arrowup') ? 1 : 0);
+      if (kx || ky) {
+        var len = Math.sqrt(kx * kx + ky * ky);
+        pl.vx = kx / len * KINDS[0].speed;
+        pl.vy = ky / len * KINDS[0].speed;
+      }
+      var n = Math.max(1, Math.ceil(dt * 120));
+      for (var k = 0; k < n; k++) {
+        if (dragging) { pl.x = DemoKit.clamp(s.pointer.x, 14, W - 14); pl.y = DemoKit.clamp(s.pointer.y, 14, H - 14); }
+        step(dt / n);
+      }
+      lastOut.set(lastText);
+      countOut.set(bounced + ' reacted, ' + passed + ' passed through');
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var col = [c.topic, c.bad, c.warn, c.good];
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      var lx = 10;
+      KINDS.forEach(function (k, ki) {
+        drawShape(ctx, ki, lx + 6, 14, Math.min(k.r, 6), col[ki]);
+        ctx.fillStyle = c.ink2;
+        ctx.fillText(k.name, lx + 16, 14);
+        lx += 74;
+      });
+      objects.forEach(function (o) {
+        drawShape(ctx, o.kind, o.x, o.y, o.r, col[o.kind]);
+        var letter = KINDS[o.kind].letter;
+        if (letter) {
+          ctx.fillStyle = c.surface;
+          ctx.textAlign = 'center';
+          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.fillText(letter, o.x, o.y + 1);
+        }
+        if (o.flash > 0) {
+          ctx.globalAlpha = o.flash / 0.25;
+          ctx.strokeStyle = c.ink;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(o.x, o.y, o.r + 4, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      });
+      if (dragging && objects[0]) {
+        ctx.strokeStyle = c.topic;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.arc(objects[0].x, objects[0].y, objects[0].r + 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

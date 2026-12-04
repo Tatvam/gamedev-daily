@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloom: keep the bright parts, blur them, add them back · Game Dev Daily</title>
+<meta name="description" content="Make lights glow: cut out everything brighter than a threshold, blur that with a two-pass blur at half size, and add it back on top of the frame.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-04">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Bloom: keep the bright parts, blur them, add them back</h1>
+  <p class="lede">Make lights glow: cut out everything brighter than a threshold, blur that with a two-pass blur at half size, and add it back on top of the frame.</p>
+</header>
+
+<section data-section="hook">
+  <p>A street lamp in your game is drawn as pure white, and so is the white wall beside it. On screen they look equally bright, so the lamp does not read as a light. <dfn>Bloom</dfn> fixes this: very bright pixels bleed a soft halo into their neighbours, the way a real lamp seems to glow when you look at it through a camera lens or a misty window.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Three steps: bright pass, blur, add</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. Bloom is built from three full-screen passes of such functions, each one simple:</p>
+  <ol>
+    <li><strong>Bright pass.</strong> In goes the finished frame; out comes a copy where everything below a brightness <dfn>threshold</dfn> is black and only the part above it is kept.</li>
+    <li><strong>Blur.</strong> That copy is blurred with the two-pass Gaussian blur from the previous lesson, so each bright spot spreads into a soft halo.</li>
+    <li><strong>Add.</strong> In go the original frame and the blurred copy; out comes <code>scene + bloom × intensity</code>. Adding can only brighten, so dark areas stay dark and lights gain a glow.</li>
+  </ol>
+
+  <h3>Brighter than white</h3>
+  <p>There is a catch. A normal frame stores each channel as an 8-bit number from 0 to 1. A lamp at 1.0 and a white wall at 1.0 are the same number, and no threshold can tell them apart. Bloom needs an <dfn>HDR</dfn> (high dynamic range) frame: a render target with a floating point format, usually 16 bits per channel, that keeps values above 1.</p>
+  <p>In the demo below, the lamp bulbs are 4.0, the pink neon sign is 2.5, the moon is 1.3 and the lit windows are 0.8. The screen still shows only 0 to 1, so on screen the bulb and the sign's brightest channel are both clipped to 1. The difference is kept in the frame for the bright pass to see.</p>
+
+  <h3>The bright pass</h3>
+  <p>The obvious bright pass is a cut: keep the pixel if it is over the threshold, black otherwise. That makes a light that slowly brightens pop into full glow the moment it crosses the line. A smoother rule keeps only the amount above the threshold. Measure the pixel's brightness <code>b</code> as its largest channel, and scale the colour so that its brightness becomes <code>b − threshold</code>:</p>
+<pre><code>local function brightPass(r, g, b, threshold)
+  local m = math.max(r, g, b)                              <span class="c">-- brightness</span>
+  local k = math.max(m - threshold, 0) / math.max(m, 0.0001)
+  return r * k, g * k, b * k                               <span class="c">-- same hue, dimmer</span>
+end</code></pre>
+  <p>With a threshold of 1, the bulb at 4.0 keeps 3.0, the moon at 1.3 keeps a faint 0.3, and the windows at 0.8 keep nothing. The glow fades in gradually as a light gets brighter. Scaling all three channels by the same <code>k</code> keeps the glow the same hue as the light, so pink neon glows pink.</p>
+
+  <h3>Blur at half size</h3>
+  <p>A glow only looks like a glow when it is wide, tens of pixels. Blurring that far at full resolution is expensive, so the bright pass writes into a texture at half the width and half the height. That is a quarter of the pixels, and each blur sample now covers twice the distance on screen. A halo has no fine detail to lose, so nobody sees the lower resolution. Engines go further and build the glow from a chain of copies at 1/2, 1/4, 1/8 size and smaller, blurring each and adding them up.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 232" role="img" aria-label="Five boxes in a row: scene with values above 1, bright pass keeping b minus t, blur across at half size, blur down at half size, and add, which outputs scene plus bloom times k. An arrow labelled original scene runs over the top from the scene box to the add box. Under each box a small graph shows one row of pixels: a tall spike with a dashed threshold line, then a shorter spike with only the part above the threshold, then a wide low bump, then a wider lower bump, then the original spike sitting on a soft bump.">
+      <path class="d-stroke" d="M56 70 V40 H584 V64 M578 58 L584 66 L590 58"/>
+      <text class="d-muted" x="320" y="30" text-anchor="middle">original scene</text>
+
+      <rect class="d-box" x="0" y="70" width="112" height="60" rx="8"/>
+      <text class="d-text" x="56" y="96" text-anchor="middle">Scene</text>
+      <text class="d-muted" x="56" y="116" text-anchor="middle">values above 1</text>
+      <path class="d-stroke" d="M112 100 H128 M123 95 L129 100 L123 105"/>
+
+      <rect class="d-accent-soft" x="132" y="70" width="112" height="60" rx="8"/>
+      <text class="d-text" x="188" y="96" text-anchor="middle">Bright pass</text>
+      <text class="d-muted" x="188" y="116" text-anchor="middle">keep b − t</text>
+      <path class="d-stroke" d="M244 100 H260 M255 95 L261 100 L255 105"/>
+
+      <rect class="d-accent-soft" x="264" y="70" width="112" height="60" rx="8"/>
+      <text class="d-text" x="320" y="96" text-anchor="middle">Blur across</text>
+      <text class="d-muted" x="320" y="116" text-anchor="middle">half size</text>
+      <path class="d-stroke" d="M376 100 H392 M387 95 L393 100 L387 105"/>
+
+      <rect class="d-accent-soft" x="396" y="70" width="112" height="60" rx="8"/>
+      <text class="d-text" x="452" y="96" text-anchor="middle">Blur down</text>
+      <text class="d-muted" x="452" y="116" text-anchor="middle">half size</text>
+      <path class="d-stroke" d="M508 100 H524 M519 95 L525 100 L519 105"/>
+
+      <rect class="d-box" x="528" y="70" width="112" height="60" rx="8"/>
+      <text class="d-text" x="584" y="96" text-anchor="middle">Add</text>
+      <text class="d-muted" x="584" y="116" text-anchor="middle">+ bloom × k</text>
+
+      <path class="d-thin" d="M8 206 H104 M140 206 H236 M272 206 H368 M404 206 H500 M536 206 H632"/>
+      <path class="d-dash" d="M8 194 H104 M140 194 H236"/>
+      <text class="d-muted" x="104" y="226" text-anchor="end">t = 1</text>
+      <path class="d-accent" d="M8 205 H51 V158 H61 V205 H104"/>
+      <path class="d-accent" d="M140 206 H183 V170 H193 V206 H236"/>
+      <path class="d-accent" d="M272 206 C304 206 308 186 320 186 C332 186 336 206 368 206"/>
+      <path class="d-accent" d="M404 206 C434 206 440 194 452 194 C464 194 470 206 500 206"/>
+      <path class="d-accent" d="M536 205 C566 205 572 193 579 192 V158 H589 V192 C596 193 602 205 632 205"/>
+    </svg>
+    <figcaption>The bloom pipeline. The small graphs follow one row of pixels through a lamp: the bright pass keeps only the part above the threshold, the blurs spread it into a low wide bump, and the add puts that bump under the original lamp.</figcaption>
+  </figure>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Bloom should mark things that emit light. Put the threshold just above the brightest thing that should not glow, usually 1.0, and make lights brighter than that on purpose.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Step through <em>Stage</em> from 1 to 4. At stage 2, the windows are black: at 0.8 they are below the threshold. The moon is a faint grey disc, and the bulbs and the sign are bright. Then go back to stage 4 and drag <em>Threshold</em>: at 0.75 the windows start to glow, at 1.25 the moon stops, and at 0 the whole frame turns to haze. Finally set <em>Radius</em> to 48 and watch the halos spread across the building.</p>
+
+  <figure class="demo wide" data-demo="bloom">
+    <canvas id="bloom-shader"></canvas>
+    <figcaption>A scene function stands in for an HDR frame texture. This page runs everything in one pass, so the blur reads 17 × 17 = 289 bright-pass samples per pixel; a real two-pass blur at half size gets the same look from far fewer reads.</figcaption>
+  </figure>
+
+  <figure class="demo" data-demo="bloom-slice">
+    <canvas id="bloom-slice"></canvas>
+    <figcaption>One row of pixels through a lamp at 4.0 and a window at 0.8, using the same threshold, radius and intensity as above, blurred along the row only. Everything above the dotted white line is clipped to white on screen.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>In LÖVE, draw the scene into a Canvas with the <code>rgba16f</code> format so it can hold values above 1. Vertex colours set with <code>setColor</code> are stored as 8-bit values in LÖVE 11, so a tiny <code>emit</code> shader multiplies them by a power to make bright lights. Then the bright pass draws the scene at half size, the blur from the previous lesson runs across and down, and the combine shader adds the result back while drawing to the screen. The names and numbers match the demo.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local threshold = 1.0   <span class="c">-- brightness where the glow starts</span>
+local radius = 24       <span class="c">-- blur radius, in screen pixels</span>
+local intensity = 1.0   <span class="c">-- how much of the glow is added back</span>
+local scene, half, temp, emit, bright, blur, combine
+
+local emitcode = [[
+uniform float u_power;  // 1 = normal, above 1 = brighter than white
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  return vec4(color.rgb * u_power, color.a);
+}
+]]
+
+local brightcode = [[
+uniform float u_threshold;
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec3 c = Texel(tex, texture_coords).rgb;
+  float b = max(c.r, max(c.g, c.b));
+  return vec4(c * max(b - u_threshold, 0.0) / max(b, 0.0001), 1.0);
+}
+]]
+
+local blurcode = [[
+const int TAPS = 8;
+uniform vec2 u_dir;     // one pixel across or down, in UV units
+uniform float u_radius; // pixels of the texture being blurred
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  float spacing = u_radius / float(TAPS);
+  float sigma = max(u_radius * 0.5, 0.5);
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int i = -TAPS; i &lt;= TAPS; i++) {
+    float x = float(i) * spacing;
+    float w = exp(-x * x / (2.0 * sigma * sigma));
+    sum += Texel(tex, texture_coords + u_dir * x).rgb * w;
+    total += w;
+  }
+  return vec4(sum / total, 1.0);
+}
+]]
+
+local combinecode = [[
+uniform Image u_bloom;
+uniform float u_intensity;
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec3 c = Texel(tex, texture_coords).rgb;
+<span class="k">  c += Texel(u_bloom, texture_coords).rgb * u_intensity;</span>
+  return vec4(c, 1.0);
+}
+]]
+
+local function light(r, g, b, power)
+  love.graphics.setColor(r, g, b)
+  emit:send("u_power", power)
+end
+
+local function drawScene(w, h)   <span class="c">-- sizes in screen heights, like the demo</span>
+  local cx = w / h * 0.5
+  love.graphics.clear(0.03, 0.04, 0.10)                               <span class="c">-- sky</span>
+  love.graphics.setShader(emit)
+  light(0.95, 0.95, 0.85, 1.3)
+  love.graphics.circle("fill", (cx - 0.30) * h, 0.10 * h, 0.05 * h)   <span class="c">-- moon</span>
+  light(0.10, 0.09, 0.12, 1)
+  love.graphics.rectangle("fill", (cx - 0.55) * h, 0.20 * h, 1.10 * h, 0.80 * h)
+  light(1.0, 0.8, 0.45, 0.8)                                          <span class="c">-- windows</span>
+  for i = 0, 5 do
+    if i ~= 1 and i ~= 4 then
+      local wx = cx + (i - 2.5) * 0.16
+      love.graphics.rectangle("fill", (wx - 0.035) * h, 0.305 * h, 0.07 * h, 0.09 * h)
+    end
+  end
+  light(1.0, 0.25, 0.6, 2.5)                                          <span class="c">-- neon sign</span>
+  love.graphics.setLineWidth(0.024 * h)
+  love.graphics.rectangle("line", (cx - 0.30) * h, 0.51 * h, 0.60 * h, 0.14 * h, 0.03 * h)
+  light(0.06, 0.06, 0.08, 1)
+  love.graphics.rectangle("fill", 0, 0.82 * h, w, 0.18 * h)           <span class="c">-- street</span>
+  for _, lx in ipairs({ 0.12, w / h - 0.12 }) do
+    light(0.20, 0.20, 0.22, 1)
+    love.graphics.rectangle("fill", (lx - 0.006) * h, 0.38 * h, 0.012 * h, 0.62 * h)
+    light(1.0, 0.85, 0.6, 4.0)
+    love.graphics.circle("fill", lx * h, 0.36 * h, 0.03 * h)          <span class="c">-- bulb</span>
+  end
+  love.graphics.setShader()
+end
+
+function love.load()
+  local w, h = love.graphics.getDimensions()
+  scene = love.graphics.newCanvas(w, h, { format = "rgba16f" })
+  half = love.graphics.newCanvas(math.floor(w / 2), math.floor(h / 2), { format = "rgba16f" })
+  temp = love.graphics.newCanvas(math.floor(w / 2), math.floor(h / 2), { format = "rgba16f" })
+  emit = love.graphics.newShader(emitcode)
+  bright = love.graphics.newShader(brightcode)
+  blur = love.graphics.newShader(blurcode)
+  combine = love.graphics.newShader(combinecode)
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  love.graphics.setCanvas(scene)
+  drawScene(w, h)
+  love.graphics.setColor(1, 1, 1)
+  love.graphics.setCanvas(half)                   <span class="c">-- 1. bright pass, at half size</span>
+  love.graphics.setShader(bright)
+  bright:send("u_threshold", threshold)
+<span class="k">  love.graphics.draw(scene, 0, 0, 0, 0.5, 0.5)</span>
+  love.graphics.setShader(blur)                   <span class="c">-- 2. blur across, then down</span>
+  blur:send("u_radius", radius / 2)               <span class="c">-- half-size pixels</span>
+  blur:send("u_dir", { 1 / half:getWidth(), 0 })
+  love.graphics.setCanvas(temp)
+  love.graphics.draw(half, 0, 0)
+  blur:send("u_dir", { 0, 1 / half:getHeight() })
+  love.graphics.setCanvas(half)
+  love.graphics.draw(temp, 0, 0)
+  love.graphics.setCanvas()                       <span class="c">-- 3. add the glow, to the screen</span>
+  love.graphics.setShader(combine)
+  combine:send("u_bloom", half)
+  combine:send("u_intensity", intensity)
+  love.graphics.draw(scene, 0, 0)
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_px;          // device pixels per CSS pixel
+uniform float u_threshold;   // brightness where the glow starts
+uniform float u_radius;      // blur radius, CSS pixels
+uniform float u_intensity;   // how much glow is added back
+uniform float u_stage;       // 0 scene, 1 bright pass, 2 blurred bloom, 3 final
+
+// ---- stand-in for an HDR frame. p is in screen heights, (0, 0) bottom-left, y up ----
+vec3 scene(vec2 p) {
+  float aspect = u_resolution.x / u_resolution.y;
+  float cx = aspect * 0.5;
+  vec3 col = vec3(0.03, 0.04, 0.10);                                   // sky
+  if (length(p - vec2(cx - 0.30, 0.90)) &lt; 0.05) col = vec3(0.95, 0.95, 0.85) * 1.3; // moon
+  if (abs(p.x - cx) &lt; 0.55 &amp;&amp; p.y &lt; 0.80) {
+    col = vec3(0.10, 0.09, 0.12);                                      // building
+    for (int i = 0; i &lt; 6; i++) {
+      float wx = cx + (float(i) - 2.5) * 0.16;
+      if (i != 1 &amp;&amp; i != 4 &amp;&amp; abs(p.x - wx) &lt; 0.035 &amp;&amp; abs(p.y - 0.65) &lt; 0.045)
+        col = vec3(1.0, 0.8, 0.45) * 0.8;                              // lit window
+    }
+  }
+  vec2 q = abs(p - vec2(cx, 0.42)) - vec2(0.30, 0.07) + 0.03;          // rounded box
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.03;
+  if (abs(d) &lt; 0.012) col = vec3(1.0, 0.25, 0.6) * 2.5;                // neon sign
+  if (p.y &lt; 0.18) col = vec3(0.06, 0.06, 0.08);                        // street
+  float lx = p.x &lt; cx ? 0.12 : aspect - 0.12;                          // nearest lamp
+  if (abs(p.x - lx) &lt; 0.006 &amp;&amp; p.y &lt; 0.62) col = vec3(0.20, 0.20, 0.22); // post
+  if (length(p - vec2(lx, 0.64)) &lt; 0.03) col = vec3(1.0, 0.85, 0.6) * 4.0; // bulb
+  return col;
+}
+
+vec3 frame(vec2 uv) {   // in a real pass: texture2D(u_frame, uv).rgb, clamped
+  uv = clamp(uv, 0.0, 1.0);
+  float aspect = u_resolution.x / u_resolution.y;
+  return scene(vec2(uv.x * aspect, uv.y));
+}
+
+vec3 brightPass(vec3 c) {
+  float b = max(c.r, max(c.g, c.b));                  // brightness = largest channel
+  return c * max(b - u_threshold, 0.0) / max(b, 0.0001);
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left
+  vec3 col = frame(uv);
+  if (u_stage &lt; 0.5) { gl_FragColor = vec4(col, 1.0); return; }
+  if (u_stage &lt; 1.5) { gl_FragColor = vec4(brightPass(col), 1.0); return; }
+  vec2 texel = 1.0 / u_resolution;
+  float spacing = u_radius * u_px / 8.0;             // pixels between samples
+  float sigma = max(u_radius * u_px * 0.5, 0.5);
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int j = -8; j &lt;= 8; j++) {                    // one pass here; two in a real game
+    for (int i = -8; i &lt;= 8; i++) {
+      vec2 o = vec2(float(i), float(j)) * spacing;
+      float w = exp(-dot(o, o) / (2.0 * sigma * sigma));
+      sum += brightPass(frame(uv + o * texel)) * w;
+      total += w;
+    }
+  }
+  vec3 bloom = sum / total * u_intensity;
+  if (u_stage &lt; 2.5) { gl_FragColor = vec4(bloom, 1.0); return; }
+  gl_FragColor = vec4(col + bloom, 1.0);             // above 1 clips to white on screen
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4. The usual route is built in: add a WorldEnvironment, give it an
+// Environment and turn on Glow. Its settings map onto this lesson:
+//   glow_hdr_threshold  = threshold
+//   glow_intensity      = intensity
+//   glow levels 1 to 7  = how wide the halo is (each level is a smaller,
+//                         more blurred copy of the frame)
+// The bright pass on its own, for a full-screen ColorRect, looks like this.
+// It only finds values above 1 if the viewport is HDR (in 2D, turn on the
+// HDR 2D project setting, available from Godot 4.2).
+shader_type canvas_item;
+
+uniform sampler2D screen_texture : hint_screen_texture, filter_linear;
+uniform float threshold = 1.0;
+
+void fragment() {
+    vec3 c = texture(screen_texture, SCREEN_UV).rgb;
+    float b = max(c.r, max(c.g, c.b));
+<span class="k">    COLOR = vec4(c * max(b - threshold, 0.0) / max(b, 0.0001), 1.0);</span>
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline, camera with HDR on. "blur" is the material from
+// the blur lesson. From a script on the camera:
+//   void OnRenderImage(RenderTexture src, RenderTexture dst) {
+//       int w = src.width / 2, h = src.height / 2;
+//       var a = RenderTexture.GetTemporary(w, h, 0, src.format);
+//       var b = RenderTexture.GetTemporary(w, h, 0, src.format);
+//       Graphics.Blit(src, a, bloom, 0);                    // bright pass
+//       blur.SetFloat("_Radius", radius / 2);
+//       blur.SetVector("_Direction", new Vector4(1, 0, 0, 0));
+//       Graphics.Blit(a, b, blur);                          // across
+//       blur.SetVector("_Direction", new Vector4(0, 1, 0, 0));
+//       Graphics.Blit(b, a, blur);                          // down
+//       bloom.SetTexture("_BloomTex", a);
+//       Graphics.Blit(src, dst, bloom, 1);                  // add
+//       RenderTexture.ReleaseTemporary(a);
+//       RenderTexture.ReleaseTemporary(b);
+//   }
+Shader "GameDevDaily/Bloom"
+{
+    Properties
+    {
+        _MainTex ("Frame", 2D) = "white" {}
+        _Threshold ("Threshold", Float) = 1
+        _Intensity ("Intensity", Float) = 1
+    }
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always
+
+        CGINCLUDE
+        #include "UnityCG.cginc"
+        sampler2D _MainTex;
+        sampler2D _BloomTex;
+        float _Threshold, _Intensity;
+
+        float4 fragBright (v2f_img i) : SV_Target
+        {
+            float3 c = tex2D(_MainTex, i.uv).rgb;
+            float b = max(c.r, max(c.g, c.b));
+            return float4(c * max(b - _Threshold, 0) / max(b, 0.0001), 1);
+        }
+
+        float4 fragAdd (v2f_img i) : SV_Target
+        {
+            float3 c = tex2D(_MainTex, i.uv).rgb;
+<span class="k">            c += tex2D(_BloomTex, i.uv).rgb * _Intensity;</span>
+            return float4(c, 1);
+        }
+        ENDCG
+
+        Pass   // 0: bright pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment fragBright
+            ENDCG
+        }
+        Pass   // 1: add
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment fragAdd
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>Coordinates: LÖVE's <code>texture_coords</code> and Godot's <code>SCREEN_UV</code> put (0, 0) at the top-left, and the demo's <code>gl_FragCoord</code> puts it at the bottom-left. Bloom reads the frame and the glow at the same UV, so the origin does not matter as long as both textures agree. In Unity on Direct3D with anti-aliasing on, the second texture can come out upside down; Unity's documentation on platform rendering differences covers the fix. The Unity tab is for the Built-in render pipeline. In URP, use the Bloom Volume override instead, which has Threshold, Intensity and Scatter settings.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>An 8-bit frame.</strong> If the scene target is not a float format, every bright value is clipped to 1 before the bright pass sees it, and the threshold has nothing to separate. In LÖVE, check <code>love.graphics.getCanvasFormats().rgba16f</code>; in Unity, turn on HDR on the camera; in Godot 2D, turn on HDR 2D.</li>
+    <li><strong>A hard cut.</strong> Using <code>step</code> for the bright pass makes glows switch on and off as lights cross the threshold. Subtract the threshold instead.</li>
+    <li><strong>The threshold too low.</strong> Everything glows, edges go soft and the frame looks foggy. Bloom only works when most of the frame is below the threshold.</li>
+    <li><strong>Flickering sparkles.</strong> A single very bright pixel, such as a specular highlight, can blink as it moves, because it lands in a different half-size pixel each frame. Clamp the bright pass to a maximum value (URP's Bloom has a Clamp setting for this) or use a downsample that averages more texels.</li>
+    <li><strong>Clipping after the add.</strong> <code>scene + bloom</code> often goes above 1, and the screen clips each channel separately, so bright colours wash out to white. Tone mapping, two lessons from now, compresses those values instead. Bloom runs before tone mapping.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>Count the reads per screen pixel. The bright pass at half size is one read for a quarter of the pixels. Two blur passes with 8 samples per side are 2 × 17 reads, also on a quarter of the pixels, so about 8.5 per screen pixel. The add is 2 reads at full size. That is around 11 reads per pixel, against the 289 this page's single-pass demo spends. On a phone the bigger cost is memory traffic: a 16-bit float texture is 8 bytes per pixel, twice an 8-bit one, and each pass writes a texture and reads it back. Doing the blur at a quarter size or smaller, and using a compact float format such as R11G11B10 where the device supports it, are the usual savings.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Bloom is a standard post-processing effect in the major engines: the Bloom Volume override in Unity's URP, Glow in Godot's Environment, and Bloom in Unreal Engine's post-process settings. All three work the same way at heart: pick out what is brighter than a threshold, blur it at reduced size, and add it back. Games lean on it for anything that emits light: neon signs, muzzle flashes, magic, lasers, the sun. Jorge Jimenez's 2014 SIGGRAPH talk on the post-processing in <cite>Call of Duty: Advanced Warfare</cite> describes a bloom built from a chain of downsampled copies, including how its downsample avoids flickering sparkles.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Add a pulsing power-up to the LÖVE program and check that only its brightest moments glow.</p>
+  <ol>
+    <li>At the end of <code>drawScene</code>, before <code>setShader()</code>, read <code>local t = love.timer.getTime()</code>.</li>
+    <li>Call <code>light(0.4, 1.0, 0.6, 1.0 + 0.9 * math.sin(t * 3))</code> and draw <code>love.graphics.circle("fill", cx * h, 0.88 * h, 0.025 * h)</code>, an orb lying on the street.</li>
+    <li>Add <code>love.keypressed</code> so that up and down change <code>threshold</code> by 0.1.</li>
+  </ol>
+  <p>You are done when the orb's halo grows and fades smoothly with the pulse, disappears for the part of the pulse below the threshold, and stays dark entirely once the threshold is above 1.9.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Bloom is three passes: keep what is above a threshold, blur it, add it back.</li>
+    <li>It needs an HDR frame, so lights can be brighter than a white wall in the numbers even if not on screen.</li>
+    <li>Subtract the threshold instead of cutting at it, and scale the colour so the glow keeps the light's hue.</li>
+    <li>Blur at half size or smaller: halos have no detail, and it saves most of the cost.</li>
+    <li>Adding can only brighten, so values go above 1; tone mapping handles that later in the chain.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, gamma and linear colour: why blurring, adding and lighting must happen in linear space, and how gamma correction converts the result for the screen.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>LÖVE wiki, <cite>love.graphics.newCanvas</cite>, <cite>PixelFormat</cite> and <cite>Shader:send</cite>.</li>
+    <li>Godot documentation, <cite>Environment and post-processing</cite>, the Glow section.</li>
+    <li>Unity documentation, <cite>Bloom</cite> (URP Volume override) and <cite>Writing shaders for different graphics APIs</cite>.</li>
+    <li>Jorge Jimenez, <cite>Next Generation Post Processing in Call of Duty: Advanced Warfare</cite>, SIGGRAPH 2014, Advances in Real-Time Rendering course.</li>
+    <li>Masaki Kawase, <cite>Frame Buffer Postprocessing Effects in DOUBLE-S.T.E.A.L (Wreckless)</cite>, GDC 2003.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform float u_px;          // device pixels per CSS pixel",
+    "uniform float u_threshold;   // brightness where the glow starts",
+    "uniform float u_radius;      // blur radius, CSS pixels",
+    "uniform float u_intensity;   // how much glow is added back",
+    "uniform float u_stage;       // 0 scene, 1 bright pass, 2 blurred bloom, 3 final",
+    "",
+    "// ---- stand-in for an HDR frame. p is in screen heights, (0, 0) bottom-left, y up ----",
+    "vec3 scene(vec2 p) {",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "  float cx = aspect * 0.5;",
+    "  vec3 col = vec3(0.03, 0.04, 0.10);                                   // sky",
+    "  if (length(p - vec2(cx - 0.30, 0.90)) < 0.05) col = vec3(0.95, 0.95, 0.85) * 1.3; // moon",
+    "  if (abs(p.x - cx) < 0.55 && p.y < 0.80) {",
+    "    col = vec3(0.10, 0.09, 0.12);                                      // building",
+    "    for (int i = 0; i < 6; i++) {",
+    "      float wx = cx + (float(i) - 2.5) * 0.16;",
+    "      if (i != 1 && i != 4 && abs(p.x - wx) < 0.035 && abs(p.y - 0.65) < 0.045)",
+    "        col = vec3(1.0, 0.8, 0.45) * 0.8;                              // lit window",
+    "    }",
+    "  }",
+    "  vec2 q = abs(p - vec2(cx, 0.42)) - vec2(0.30, 0.07) + 0.03;          // rounded box",
+    "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.03;",
+    "  if (abs(d) < 0.012) col = vec3(1.0, 0.25, 0.6) * 2.5;                // neon sign",
+    "  if (p.y < 0.18) col = vec3(0.06, 0.06, 0.08);                        // street",
+    "  float lx = p.x < cx ? 0.12 : aspect - 0.12;                          // nearest lamp",
+    "  if (abs(p.x - lx) < 0.006 && p.y < 0.62) col = vec3(0.20, 0.20, 0.22); // post",
+    "  if (length(p - vec2(lx, 0.64)) < 0.03) col = vec3(1.0, 0.85, 0.6) * 4.0; // bulb",
+    "  return col;",
+    "}",
+    "",
+    "vec3 frame(vec2 uv) {   // in a real pass: texture2D(u_frame, uv).rgb, clamped",
+    "  uv = clamp(uv, 0.0, 1.0);",
+    "  float aspect = u_resolution.x / u_resolution.y;",
+    "  return scene(vec2(uv.x * aspect, uv.y));",
+    "}",
+    "",
+    "vec3 brightPass(vec3 c) {",
+    "  float b = max(c.r, max(c.g, c.b));                  // brightness = largest channel",
+    "  return c * max(b - u_threshold, 0.0) / max(b, 0.0001);",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;          // 0 to 1, (0, 0) bottom-left",
+    "  vec3 col = frame(uv);",
+    "  if (u_stage < 0.5) { gl_FragColor = vec4(col, 1.0); return; }",
+    "  if (u_stage < 1.5) { gl_FragColor = vec4(brightPass(col), 1.0); return; }",
+    "  vec2 texel = 1.0 / u_resolution;",
+    "  float spacing = u_radius * u_px / 8.0;             // pixels between samples",
+    "  float sigma = max(u_radius * u_px * 0.5, 0.5);",
+    "  vec3 sum = vec3(0.0);",
+    "  float total = 0.0;",
+    "  for (int j = -8; j <= 8; j++) {                    // one pass here; two in a real game",
+    "    for (int i = -8; i <= 8; i++) {",
+    "      vec2 o = vec2(float(i), float(j)) * spacing;",
+    "      float w = exp(-dot(o, o) / (2.0 * sigma * sigma));",
+    "      sum += brightPass(frame(uv + o * texel)) * w;",
+    "      total += w;",
+    "    }",
+    "  }",
+    "  vec3 bloom = sum / total * u_intensity;",
+    "  if (u_stage < 2.5) { gl_FragColor = vec4(bloom, 1.0); return; }",
+    "  gl_FragColor = vec4(col + bloom, 1.0);             // above 1 clips to white on screen",
+    "}"
+  ].join("\n");
+
+  var handle = null;
+  var chart = null;
+
+  function changed() {
+    if (handle) handle.redraw();
+    if (chart) chart.redraw();
+  }
+
+  var ui = DemoKit.controls('[data-demo="bloom"]');
+  var threshold = ui.slider({ label: 'Threshold', min: 0, max: 4, step: 0.05, value: 1, onInput: changed });
+  var radius = ui.slider({ label: 'Radius', min: 0, max: 48, step: 1, value: 24, unit: ' px', onInput: changed });
+  var intensity = ui.slider({ label: 'Intensity', min: 0, max: 3, step: 0.05, value: 1, onInput: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Scene (HDR, clipped on screen)' },
+      { value: '1', label: '2. Bright pass' },
+      { value: '2', label: '3. Blurred bright pass × intensity' },
+      { value: '3', label: '4. Scene + bloom (final)' }
+    ],
+    value: '3',
+    onChange: changed
+  });
+
+  handle = DemoKit.shader('#bloom-shader', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 260,
+    maxHeight: 380,
+    animate: false,
+    label: 'A live fragment shader showing a night street: a dark building with lit windows and a pink neon sign, a moon, and two street lamps with very bright bulbs. Controls set the bloom threshold, blur radius and intensity, and a stage that shows the scene, the bright pass, the blurred glow, or the final image.',
+    uniforms: {
+      u_px: function (s) { return s.dpr || 1; },
+      u_threshold: function () { return threshold.value; },
+      u_radius: function () { return radius.value; },
+      u_intensity: function () { return intensity.value; },
+      u_stage: function () { return Number(stage.value); }
+    }
+  });
+
+  // One row of pixels: a lamp at 4.0 and a lit window at 0.8 on a dark wall. x in pixels.
+  function profile(x) {
+    var lamp = 4.0 * Math.min(Math.max((14 - Math.abs(x)) / 6, 0), 1);   // soft-edged bulb
+    if (lamp > 0.05) return lamp;
+    if (x > 28 && x < 48) return 0.8;
+    return 0.05;
+  }
+  // The shader's bright pass for one channel: v * max(v - t, 0) / v.
+  function brightOf(v) { return Math.max(v - threshold.value, 0); }
+  // The same 17 Gaussian taps as the shader, along the row only.
+  function bloomAt(x) {
+    var r = radius.value;
+    var spacing = r / 8;
+    var sigma = Math.max(r * 0.5, 0.5);
+    var sum = 0;
+    var total = 0;
+    for (var i = -8; i <= 8; i++) {
+      var o = i * spacing;
+      var w = Math.exp(-o * o / (2 * sigma * sigma));
+      sum += brightOf(profile(x + o)) * w;
+      total += w;
+    }
+    return sum / total * intensity.value;
+  }
+
+  chart = DemoKit.canvas('#bloom-slice', {
+    height: 250,
+    animate: false,
+    label: 'A line graph of brightness along one row of pixels through a lamp at 4.0 and a window at 0.8. It shows the scene, the threshold line, the white line at 1.0, the blurred bloom as a shaded area, and scene plus bloom.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var left = 30;
+      var right = s.width - 12;
+      var yMax = 6;
+      var xMin = -72;
+      var xMax = 72;
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textBaseline = 'alphabetic';
+
+      // legend, wrapped to the width
+      var items = [
+        { text: 'Scene', color: c.ink3, kind: 'thick' },
+        { text: 'Bloom × intensity', color: c.topic, kind: 'fill' },
+        { text: 'Scene + bloom', color: c.ink, kind: 'line' },
+        { text: 'Threshold', color: c.warn, kind: 'dash' }
+      ];
+      var lx = 12;
+      var ly = 18;
+      for (var n = 0; n < items.length; n++) {
+        var it = items[n];
+        var wItem = 24 + ctx.measureText(it.text).width + 16;
+        if (lx + wItem > s.width - 8 && lx > 12) { lx = 12; ly += 18; }
+        ctx.strokeStyle = it.color;
+        ctx.fillStyle = it.color;
+        ctx.setLineDash(it.kind === 'dash' ? [5, 4] : []);
+        if (it.kind === 'fill') {
+          ctx.globalAlpha = 0.35;
+          ctx.fillRect(lx, ly - 9, 18, 9);
+          ctx.globalAlpha = 1;
+        } else {
+          ctx.lineWidth = it.kind === 'thick' ? 3 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(lx, ly - 4);
+          ctx.lineTo(lx + 18, ly - 4);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.fillStyle = c.ink2;
+        ctx.textAlign = 'left';
+        ctx.fillText(it.text, lx + 24, ly);
+        lx += wItem;
+      }
+
+      var top = ly + 16;
+      var base = s.height - 24;
+      function X(v) { return left + (v - xMin) / (xMax - xMin) * (right - left); }
+      function Y(v) { return base - v / yMax * (base - top); }
+
+      // axes and y ticks
+      ctx.strokeStyle = c.line;
+      ctx.lineWidth = 1;
+      ctx.fillStyle = c.ink3;
+      ctx.textAlign = 'right';
+      for (var t = 0; t <= yMax; t++) {
+        var ty = Math.round(Y(t)) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(left, ty);
+        ctx.lineTo(right, ty);
+        ctx.stroke();
+        ctx.fillText(String(t), left - 6, ty + 4);
+      }
+      ctx.textAlign = 'center';
+      ctx.fillText('pixels along the row', (left + right) / 2, s.height - 6);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, top - 2, right - left, base - top + 2);
+      ctx.clip();
+
+      var cols = Math.max(2, Math.floor(right - left));
+      var i, xv, px;
+
+      // bloom area
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = c.topic;
+      ctx.beginPath();
+      ctx.moveTo(left, base);
+      for (i = 0; i <= cols; i++) {
+        px = left + i;
+        xv = xMin + i / cols * (xMax - xMin);
+        ctx.lineTo(px, Y(bloomAt(xv)));
+      }
+      ctx.lineTo(left + cols, base);
+      ctx.closePath();
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      function plot(fn, color, width) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        for (var k = 0; k <= cols; k++) {
+          var x = xMin + k / cols * (xMax - xMin);
+          var y = Y(fn(x));
+          if (k === 0) ctx.moveTo(left + k, y); else ctx.lineTo(left + k, y);
+        }
+        ctx.stroke();
+      }
+      plot(profile, c.ink3, 3);
+      plot(function (x) { return profile(x) + bloomAt(x); }, c.ink, 1.5);
+
+      // white line at 1.0 and the threshold
+      ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = c.ink2;
+      ctx.lineWidth = 1;
+      var wy = Math.round(Y(1)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(left, wy);
+      ctx.lineTo(right, wy);
+      ctx.stroke();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = c.warn;
+      ctx.lineWidth = 1.5;
+      var thy = Y(threshold.value);
+      ctx.beginPath();
+      ctx.moveTo(left, thy);
+      ctx.lineTo(right, thy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      ctx.fillStyle = c.ink2;
+      ctx.textAlign = 'right';
+      ctx.fillText('white on screen (1.0)', right - 2, wy - 5);
+    }
+  });
+
+  changed();
+})();
+</script>
+</body>
+</html>
