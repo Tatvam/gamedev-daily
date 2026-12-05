@@ -63,7 +63,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 - [x] **Soft bodies** — How a ring of points with springs and internal pressure makes a squashy blob. Demo: drop and drag a blob with pressure and stiffness sliders. (published 2026-12-02, pressure-soft-bodies)
 - [x] **Rotation, torque, and moment of inertia** — How forces applied away from the centre of mass make a body spin. Demo: click anywhere on a floating box to apply an impulse and see the resulting spin and movement. (published 2026-12-03, rotation-torque-inertia)
 - [x] **Joints and angle limits** — How pin and hinge joints connect bodies and how limits restrict their swing. Demo: drag a chain of linked bars with sliders for the minimum and maximum joint angle. (published 2026-12-04, joints-angle-limits)
-- [ ] **Ragdoll basics** — How a character made of limbs, joints and limits collapses believably. Demo: drag and drop a stick figure ragdoll with a toggle for joint limits.
+- [x] **Ragdoll basics** — How a character made of limbs, joints and limits collapses believably. Demo: drag and drop a stick figure ragdoll with a toggle for joint limits. (published 2026-12-05, ragdoll-basics)
 
 ## Track 6: Scale, special simulations, and determinism
 

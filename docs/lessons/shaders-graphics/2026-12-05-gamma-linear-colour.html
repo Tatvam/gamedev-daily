@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gamma and linear colour: why your blends come out muddy · Game Dev Daily</title>
+<meta name="description" content="Stored colour values are not amounts of light. Decode them to linear, do the maths, then encode for the screen, and blends and lighting look right.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-05">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Gamma and linear colour: why your blends come out muddy</h1>
+  <p class="lede">Stored colour values are not amounts of light. Decode them to linear, do the maths, then encode for the screen, and blends and lighting look right.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your health bar fades from red to green, and halfway it passes through a dark, dirty olive that neither colour contains. Your lit sphere has a shadow edge that looks too sharp, and two lights that overlap blow out to white far too quickly. None of these are bugs in the maths. The maths is being done on the wrong numbers.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A stored value is not an amount of light</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. That colour is a number from 0 to 1 per channel, and the screen turns it into light. The catch is that the screen does not do this in a straight line. A stored value of 0.5 does not give half the light of 1.0. It gives about 21% of it.</p>
+  <p>The curve that links stored values to light is called a <dfn>transfer function</dfn>, and the one used by nearly every monitor, image file and colour picker is <dfn>sRGB</dfn>. It is close to "light = value<sup>2.2</sup>", and that exponent is where the word <dfn>gamma</dfn> comes from. (sRGB also fixes which exact red, green and blue the screen uses; this lesson is only about the curve.)</p>
+  <p>The curve has a purpose. An 8-bit channel has only 256 steps, and our eyes notice small changes in dark tones far more than in bright ones, so spacing the steps along the curve puts more of them in the darks. So images are stored <dfn>gamma encoded</dfn>. Values that are proportional to the actual light are called <dfn>linear</dfn>.</p>
+
+  <figure class="diagram compact">
+    <svg viewBox="0 0 360 300" role="img" aria-label="A graph of the sRGB curve. The horizontal axis is light from the screen, from 0 to 1, and the vertical axis is the stored value, from 0 to 1. The curve rises steeply at first and then flattens. A green point marks half the light, which needs a stored value of 0.735. A red point marks a stored value of 0.5, which gives only 0.214 of the light. A dashed diagonal shows where the points would be if stored values were linear.">
+      <path class="d-thin" d="M60 30 V260 H310"/>
+      <path class="d-dash" d="M60 260 L310 30"/>
+      <path class="d-accent" d="M60.0 260.0 L62.0 247.0 L65.0 225.1 L70.0 209.2 L75.0 197.5 L80.0 187.9 L85.0 179.7 L90.0 172.3 L95.0 165.7 L100.0 159.6 L105.0 153.9 L110.0 148.6 L115.0 143.5 L120.0 138.8 L125.0 134.2 L130.0 129.9 L135.0 125.7 L140.0 121.7 L145.0 117.9 L150.0 114.1 L155.0 110.5 L160.0 107.0 L165.0 103.6 L170.0 100.3 L175.0 97.1 L180.0 93.9 L185.0 90.9 L190.0 87.9 L195.0 84.9 L200.0 82.1 L205.0 79.3 L210.0 76.5 L215.0 73.8 L220.0 71.2 L225.0 68.6 L230.0 66.0 L235.0 63.5 L240.0 61.0 L245.0 58.6 L250.0 56.2 L255.0 53.9 L260.0 51.5 L265.0 49.3 L270.0 47.0 L275.0 44.8 L280.0 42.6 L285.0 40.4 L290.0 38.3 L295.0 36.2 L300.0 34.1 L305.0 32.0 L310.0 30.0"/>
+      <path class="d-dash" d="M60 90.9 H185 V260 M60 145 H113.5 V260"/>
+      <circle class="d-good-fill" cx="185" cy="90.9" r="5"/>
+      <circle class="d-bad-fill" cx="113.5" cy="145" r="5"/>
+      <text class="d-muted" x="54" y="34" text-anchor="end">1</text>
+      <text class="d-muted" x="54" y="95" text-anchor="end">0.735</text>
+      <text class="d-muted" x="54" y="149" text-anchor="end">0.5</text>
+      <text class="d-muted" x="54" y="264" text-anchor="end">0</text>
+      <text class="d-muted" x="60" y="278" text-anchor="middle">0</text>
+      <text class="d-muted" x="113.5" y="278" text-anchor="middle">0.214</text>
+      <text class="d-muted" x="185" y="278" text-anchor="middle">0.5</text>
+      <text class="d-muted" x="310" y="278" text-anchor="middle">1</text>
+      <text class="d-text" x="185" y="296" text-anchor="middle">light from the screen (linear)</text>
+      <text class="d-text" x="16" y="145" text-anchor="middle" transform="rotate(-90 16 145)">stored value (sRGB)</text>
+      <circle class="d-good-fill" cx="204" cy="196" r="5"/>
+      <text class="d-text" x="214" y="200">half light = 0.735</text>
+      <circle class="d-bad-fill" cx="204" cy="220" r="5"/>
+      <text class="d-text" x="214" y="224">0.5 stored = 0.214</text>
+    </svg>
+    <figcaption>The sRGB curve. Half of the light needs a stored value of 0.735. A stored 0.5 gives only 0.214 of the light.</figcaption>
+  </figure>
+
+  <h3>Light adds up in linear, and only in linear</h3>
+  <p>Lighting, blending, blurring, alpha and mipmaps all model light: two lamps add their light, a blur averages the light of neighbours, a half-transparent pane lets half the light through. That maths is only right when the numbers <em>are</em> amounts of light. Run it on stored values and every result is off.</p>
+  <p>Take the red to green fade. Mixing stored (1, 0, 0) and (0, 1, 0) halfway gives (0.5, 0.5, 0). The screen turns each 0.5 into 0.214 of the light, so the midpoint is a dark olive. Mixing the <em>light</em> halfway gives 0.5 of each, which must be stored as (0.735, 0.735, 0): a clear yellow.</p>
+
+  <h3>The recipe: decode, compute, encode</h3>
+  <p>Every correct pipeline has the same three steps:</p>
+  <ol>
+    <li><strong>Decode</strong> every colour input from sRGB to linear: textures, colour pickers, vertex colours.</li>
+    <li><strong>Compute</strong> in linear: lighting, blending, blur, bloom.</li>
+    <li><strong>Encode</strong> the result back to sRGB just before it goes to the screen.</li>
+  </ol>
+  <p>The exact sRGB functions have a short straight part near black and a power curve above it. In Lua:</p>
+<pre><code>local function toLinear(c)    <span class="c">-- stored sRGB value -&gt; amount of light</span>
+  if c &lt;= 0.04045 then return c / 12.92 end
+  return ((c + 0.055) / 1.055) ^ 2.4
+end
+
+local function toSrgb(c)      <span class="c">-- amount of light -&gt; stored sRGB value</span>
+  c = math.min(math.max(c, 0), 1)
+  if c &lt;= 0.0031308 then return c * 12.92 end
+  return 1.055 * c ^ (1 / 2.4) - 0.055
+end
+
+print(toSrgb((toLinear(1) + toLinear(0)) / 2))   <span class="c">--&gt; 0.7353...</span></code></pre>
+  <p>Many shaders use <code>pow(c, 2.2)</code> and <code>pow(c, 1.0 / 2.2)</code> instead. That is close everywhere except the very darkest values.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 220" role="img" aria-label="Two rows of boxes. Top row, linear workflow: stored value 0.5, decode to 0.214 light, light times 2 gives 0.428, encode gives 0.686, the screen emits 0.428. Bottom row, maths on stored values: stored value 0.5, light times 2 on the stored number gives 1.0, the screen emits 1.0, almost five times too much.">
+      <text class="d-label" x="0" y="22">Linear workflow</text>
+      <rect class="d-box" x="0" y="34" width="112" height="60" rx="8"/>
+      <text class="d-text" x="56" y="59" text-anchor="middle">Stored value</text>
+      <text class="d-mono" x="56" y="80" text-anchor="middle">0.5</text>
+      <path class="d-stroke" d="M112 64 H128 M123 59 L129 64 L123 69"/>
+      <rect class="d-accent-soft" x="132" y="34" width="112" height="60" rx="8"/>
+      <text class="d-text" x="188" y="59" text-anchor="middle">Decode</text>
+      <text class="d-mono" x="188" y="80" text-anchor="middle">0.214</text>
+      <path class="d-stroke" d="M244 64 H260 M255 59 L261 64 L255 69"/>
+      <rect class="d-accent-soft" x="264" y="34" width="112" height="60" rx="8"/>
+      <text class="d-text" x="320" y="59" text-anchor="middle">Light × 2</text>
+      <text class="d-mono" x="320" y="80" text-anchor="middle">0.428</text>
+      <path class="d-stroke" d="M376 64 H392 M387 59 L393 64 L387 69"/>
+      <rect class="d-accent-soft" x="396" y="34" width="112" height="60" rx="8"/>
+      <text class="d-text" x="452" y="59" text-anchor="middle">Encode</text>
+      <text class="d-mono" x="452" y="80" text-anchor="middle">0.686</text>
+      <path class="d-stroke" d="M508 64 H524 M519 59 L525 64 L519 69"/>
+      <rect class="d-box" x="528" y="34" width="112" height="60" rx="8"/>
+      <text class="d-text" x="584" y="59" text-anchor="middle">Screen emits</text>
+      <text class="d-mono" x="584" y="80" text-anchor="middle">0.428</text>
+
+      <text class="d-label" x="0" y="138">Maths on stored values</text>
+      <rect class="d-box" x="0" y="150" width="112" height="60" rx="8"/>
+      <text class="d-text" x="56" y="175" text-anchor="middle">Stored value</text>
+      <text class="d-mono" x="56" y="196" text-anchor="middle">0.5</text>
+      <path class="d-stroke" d="M112 180 H128 M123 175 L129 180 L123 185"/>
+      <rect class="d-fill" x="132" y="150" width="376" height="60" rx="8"/>
+      <text class="d-text" x="320" y="175" text-anchor="middle">Light × 2, on the stored number</text>
+      <text class="d-mono" x="320" y="196" text-anchor="middle">1.0</text>
+      <path class="d-stroke" d="M508 180 H524 M519 175 L525 180 L519 185"/>
+      <rect class="d-box" x="528" y="150" width="112" height="60" rx="8"/>
+      <text class="d-text" x="584" y="175" text-anchor="middle">Screen emits</text>
+      <text class="d-mono" x="584" y="196" text-anchor="middle">1.0</text>
+    </svg>
+    <figcaption>Doubling the light on a surface stored as 0.5. In linear, the light leaving the screen doubles from 0.214 to 0.428. On stored numbers it jumps to 1.0, almost five times as much.</figcaption>
+  </figure>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Only colours are encoded. Normal maps, masks, noise, roughness and height maps are data: they were never put through the curve, so never decode them.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Both panels run the same shader. The left one does the maths on stored values; the right one decodes, computes and encodes. In <em>Colour blend</em>, the bottom strip is a fine pattern of pure A and pure B pixels, so from arm's length your eye averages the real light: it is the true answer. Compare the middle of each gradient with the strip below it, then try <em>Black to white</em> and step <em>Stage</em> through 1 to 3. Finally switch to <em>Lit sphere</em> and <em>Two lights</em> and watch the shadow edge and the light pools.</p>
+
+  <figure class="demo wide" data-demo="gamma">
+    <div class="demo-split">
+      <div class="demo-stage"><canvas id="gamma-stored"></canvas><span class="demo-label">Without: stored values</span></div>
+      <div class="demo-stage"><canvas id="gamma-linear"></canvas><span class="demo-label" id="gamma-linear-label">With: linear, encoded</span></div>
+    </div>
+    <figcaption>Stages 1 and 2 send linear numbers straight to the screen, so they look too dark, as an engine does when it forgets to encode. The strip is only exact when the browser does not rescale the canvas; with display scaling it can blur, so trust the readout there.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program below is the demo's colour blend scene, with the same functions and numbers. LÖVE's default screen shows the values you write as they are, so the shader decodes and encodes by hand. Press space to switch between the two panels. LÖVE's <code>screen_coords</code> has (0, 0) at the top-left, so the reference strip is at <code>y &gt; 0.75</code> of the height; in WebGL, <code>gl_FragCoord</code> starts at the bottom-left, so the demo tests <code>uv.y &lt; 0.25</code>.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local colorA = { 1.0, 0.0, 0.0 }   <span class="c">-- red, as stored (sRGB)</span>
+local colorB = { 0.0, 1.0, 0.0 }   <span class="c">-- green, as stored (sRGB)</span>
+local linear = true                <span class="c">-- true: decode, mix, encode</span>
+local shader
+
+local code = [[
+uniform vec3 u_a;
+uniform vec3 u_b;
+uniform vec2 u_size;      // window size in pixels
+uniform float u_linear;   // 1.0 linear workflow, 0.0 maths on stored values
+
+vec3 toLinear(vec3 c) {   // stored sRGB value -&gt; amount of light
+  vec3 lo = c / 12.92;
+  vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+  return mix(lo, hi, step(0.04045, c));
+}
+
+vec3 toSrgb(vec3 c) {     // amount of light -&gt; stored sRGB value
+  c = clamp(c, 0.0, 1.0);
+  vec3 lo = c * 12.92;
+  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+  return mix(lo, hi, step(0.0031308, c));
+}
+
+float bayer2(vec2 p) {    // 0 to 3 in a 2 x 2 pattern
+  vec2 q = mod(p, 2.0);
+  return 2.0 * mod(q.x + q.y, 2.0) + q.y;
+}
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  float t = screen_coords.x / u_size.x;          // 0 left, 1 right
+  float y = screen_coords.y / u_size.y;          // 0 top, 1 bottom
+  if (y &gt; 0.75) {                                // reference strip
+    vec2 cell = floor(screen_coords);
+    float level = (4.0 * bayer2(cell) + bayer2(floor(cell / 2.0)) + 0.5) / 16.0;
+    return vec4(mix(u_a, u_b, step(level, t)), 1.0);
+  }
+  if (y &gt; 0.72) return vec4(vec3(0.12), 1.0);    // gap
+  vec3 stored = mix(u_a, u_b, t);
+<span class="k">  vec3 light = toSrgb(mix(toLinear(u_a), toLinear(u_b), t));</span>
+  return vec4(mix(stored, light, u_linear), 1.0);
+}
+]]
+
+function love.load()
+  shader = love.graphics.newShader(code)
+end
+
+function love.keypressed(key)
+  if key == "space" then linear = not linear end
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  shader:send("u_a", colorA)
+  shader:send("u_b", colorB)
+  shader:send("u_size", { w, h })
+  shader:send("u_linear", linear and 1 or 0)
+  love.graphics.setShader(shader)
+  love.graphics.rectangle("fill", 0, 0, w, h)
+  love.graphics.setShader()
+  love.graphics.print(linear and "linear blend" or "blend of stored values", 10, 10)
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform vec3 u_a;          // colour A, as stored (sRGB)
+uniform vec3 u_b;          // colour B, as stored (sRGB)
+uniform float u_scene;     // 0 colour blend, 1 lit sphere, 2 two lights
+uniform float u_linear;    // 0 maths on stored values, 1 linear workflow
+uniform float u_stage;     // 0 inputs decoded, 1 result in linear, 2 encoded
+uniform float u_strength;  // light strength
+
+vec3 toLinear(vec3 c) {    // stored sRGB value -&gt; amount of light
+  vec3 lo = c / 12.92;
+  vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+  return mix(lo, hi, step(0.04045, c));
+}
+
+vec3 toSrgb(vec3 c) {      // amount of light -&gt; stored sRGB value
+  c = clamp(c, 0.0, 1.0);
+  vec3 lo = c * 12.92;
+  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+  return mix(lo, hi, step(0.0031308, c));
+}
+
+float bayer2(vec2 p) {     // 0 to 3 in a 2 x 2 pattern
+  vec2 q = mod(p, 2.0);
+  return 2.0 * mod(q.x + q.y, 2.0) + q.y;
+}
+
+vec3 lightOf(vec3 c) {     // what the maths treats as the amount of light
+  return u_linear &gt; 0.5 ? toLinear(c) : c;
+}
+
+vec3 finish(vec3 inputs, vec3 result) {
+  if (u_linear &lt; 0.5) return result;   // stored values go straight out
+  if (u_stage &lt; 0.5) return inputs;    // 1. decoded inputs, shown raw
+  if (u_stage &lt; 1.5) return result;    // 2. result in linear, shown raw
+  return toSrgb(result);               // 3. encoded for the screen
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;                        // (0, 0) bottom-left
+  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y; // centred, y up
+  vec3 inputs = vec3(0.0);
+  vec3 result = vec3(0.0);
+  if (u_scene &lt; 0.5) {                          // colour blend
+    float t = uv.x;
+    if (uv.y &lt; 0.25) {                          // reference strip: only A and B pixels
+      vec2 cell = floor(gl_FragCoord.xy);
+      float level = (4.0 * bayer2(cell) + bayer2(floor(cell / 2.0)) + 0.5) / 16.0;
+      gl_FragColor = vec4(mix(u_a, u_b, step(level, t)), 1.0);
+      return;
+    }
+    if (uv.y &lt; 0.28) { gl_FragColor = vec4(vec3(0.12), 1.0); return; }   // gap
+    inputs = t &lt; 0.5 ? lightOf(u_a) : lightOf(u_b);
+    result = mix(lightOf(u_a), lightOf(u_b), t);
+  } else if (u_scene &lt; 1.5) {                   // lit sphere
+    float r = 0.38;
+    if (length(p) &gt; r) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    vec3 n = vec3(p / r, sqrt(max(1.0 - dot(p, p) / (r * r), 0.0)));
+    vec3 l = normalize(vec3(-0.5, 0.5, 0.7));   // from the upper left
+    vec3 albedo = lightOf(vec3(0.8));
+    inputs = albedo;
+    result = albedo * max(dot(n, l), 0.0) * u_strength;
+  } else {                                      // two coloured lights on a floor
+    vec3 floorCol = lightOf(vec3(0.8));
+    float r = 0.45;
+    vec2 d1 = p - vec2(-0.22, 0.0);
+    vec2 d2 = p - vec2(0.22, 0.0);
+    float f1 = max(1.0 - dot(d1, d1) / (r * r), 0.0);
+    float f2 = max(1.0 - dot(d2, d2) / (r * r), 0.0);
+    vec3 light = vec3(1.0, 0.55, 0.25) * f1 * f1 + vec3(0.25, 0.5, 1.0) * f2 * f2;
+    inputs = floorCol;
+    result = floorCol * light * u_strength;
+  }
+  gl_FragColor = vec4(finish(inputs, result), 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4, on a ColorRect. This decodes and encodes by hand, like the
+// demo, which is right for 2D with the HDR 2D project setting off: there
+// the values you write are shown as they are. In 3D, Godot's Forward+ and
+// Mobile renderers already light in linear and encode at the end; there,
+// mark colour uniforms and textures with source_color so Godot decodes
+// them, and do not call to_srgb yourself.
+shader_type canvas_item;
+
+uniform vec3 color_a = vec3(1.0, 0.0, 0.0);   // as stored (sRGB)
+uniform vec3 color_b = vec3(0.0, 1.0, 0.0);
+uniform bool linear_blend = true;
+
+vec3 to_linear(vec3 c) {
+    vec3 lo = c / 12.92;
+    vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+    return mix(lo, hi, step(0.04045, c));
+}
+
+vec3 to_srgb(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    vec3 lo = c * 12.92;
+    vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+    return mix(lo, hi, step(0.0031308, c));
+}
+
+void fragment() {
+    float t = UV.x;                 // UV: (0, 0) is the top-left of the rect
+    vec3 c = mix(color_a, color_b, t);
+    if (linear_blend) {
+<span class="k">        c = to_srgb(mix(to_linear(color_a), to_linear(color_b), t));</span>
+    }
+    COLOR = vec4(c, 1.0);
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline. Set Project Settings &gt; Player &gt; Other Settings &gt;
+// Color Space to Linear. Unity then decodes Color properties and sRGB
+// textures before the shader sees them, and encodes the camera's output,
+// so the plain lerp below IS the linear blend. With Color Space set to
+// Gamma, the same lerp gives the left panel of the demo.
+// UnityCG.cginc also has GammaToLinearSpace and LinearToGammaSpace if
+// you ever need to convert by hand.
+Shader "GameDevDaily/LinearBlend"
+{
+    Properties
+    {
+        _ColorA ("Color A", Color) = (1, 0, 0, 1)
+        _ColorB ("Color B", Color) = (0, 1, 0, 1)
+    }
+    SubShader
+    {
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            float4 _ColorA, _ColorB;
+
+            float4 frag (v2f_img i) : SV_Target
+            {
+                // i.uv: (0, 0) is the bottom-left of the quad's UV space
+<span class="k">                float3 c = lerp(_ColorA.rgb, _ColorB.rgb, i.uv.x);</span>
+                return float4(c, 1);
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>LÖVE 11 can also do this for you: <code>t.gammacorrect = true</code> in <code>love.conf</code> turns on gamma-correct rendering where the system supports it. It changes how colours and images are treated, so read the LÖVE wiki page for <code>love.graphics.isGammaCorrect</code> before using it.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Decoding data.</strong> A normal map imported as an sRGB colour texture gets decoded, which bends every normal. In Unity, untick <em>sRGB (Color Texture)</em> on data textures; in Godot, do not give data samplers the <code>source_color</code> hint.</li>
+    <li><strong>Correcting twice.</strong> If the engine already encodes the output and your shader encodes too, the frame looks washed out and grey. If it decodes textures and you decode again, everything goes dark and oversaturated. Find out which steps your engine does before adding your own.</li>
+    <li><strong>Storing linear values in 8 bits.</strong> A render target that holds linear values needs more precision, or the darks band into visible steps. Use a 16-bit float target, or an 8-bit sRGB format that encodes on write.</li>
+    <li><strong>Encoding in the middle of the chain.</strong> Encoding happens once, at the very end. If a post-processing pass reads a frame that was already encoded, it must decode it first, or its blur and bloom go back to working on stored values.</li>
+    <li><strong>Raising negatives to a power.</strong> <code>pow</code> on a negative number is undefined in GLSL and often returns NaN, which shows up as black or flickering pixels. Clamp before encoding, as <code>toSrgb</code> does.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>Each conversion is a <code>pow</code> per channel, which the GPU does as a logarithm, a multiply and an exponent: a handful of instructions, cheap even on a phone. It is often free, because GPUs can do it in hardware. An sRGB texture format decodes as it is sampled, and correctly decodes before filtering. An sRGB render target encodes as it is written, and blends in linear. Engines use those formats, so turning on a linear workflow costs almost nothing. What you should avoid on mobile is an extra full-screen pass just to encode: fold the encode into the last pass you already run.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Unity has a project-wide Color Space setting with Gamma and Linear options, and its documentation explains why Linear gives more accurate lighting. Godot 4's Forward+ and Mobile renderers light 3D scenes in linear and convert to sRGB at the end, and its shader language has the <code>source_color</code> hint to mark inputs as colours. Unreal Engine also lights in linear. The chapter <cite>The Importance of Being Linear</cite> in <cite>GPU Gems 3</cite> (2007) is a well-known early explanation written for real-time graphics programmers.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Add the demo's lit sphere to the LÖVE program.</p>
+  <ol>
+    <li>In <code>effect</code>, before the strip test, compute <code>vec2 p = (screen_coords - 0.5 * u_size) / u_size.y;</code> and flip it with <code>p.y = -p.y;</code> so that y points up like the demo.</li>
+    <li>If <code>length(p) &lt; 0.38</code>, build the normal <code>vec3 n = vec3(p / 0.38, sqrt(max(1.0 - dot(p, p) / 0.1444, 0.0)));</code> and the lighting term <code>float ndl = max(dot(n, normalize(vec3(-0.5, 0.5, 0.7))), 0.0);</code>.</li>
+    <li>Return <code>vec4(vec3(0.8) * ndl, 1.0)</code> when <code>u_linear</code> is 0, and <code>vec4(toSrgb(toLinear(vec3(0.8)) * ndl), 1.0)</code> when it is 1. Outside the sphere, carry on with the gradient as before.</li>
+  </ol>
+  <p>You are done when space switches between a harsh sphere with a narrow lit side and a softer one, and the pixel at the centre of the sphere reads about 0.56 in the first mode and 0.68 in the second, matching the demo's readout.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Stored colours are sRGB encoded: 0.5 stored gives only about 21% of the light.</li>
+    <li>Lighting, blending, blur and alpha are only correct on linear values.</li>
+    <li>Decode colour inputs, compute in linear, encode once at the end.</li>
+    <li>Data textures such as normal maps and masks are never decoded.</li>
+    <li>GPUs can convert for free with sRGB texture and render target formats; the cost is getting the settings right, not the maths.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, tone mapping: how linear values far above 1, like the bloom lamps from yesterday, are squeezed into the range a screen can show before the final encode.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>IEC 61966-2-1:1999, <cite>Multimedia systems and equipment: Colour measurement and management, Part 2-1: Default RGB colour space, sRGB</cite>.</li>
+    <li>Larry Gritz and Eugene d'Eon, <cite>The Importance of Being Linear</cite>, chapter 24 of <cite>GPU Gems 3</cite>, edited by Hubert Nguyen, 2007.</li>
+    <li>Unity documentation, <cite>Color space</cite> and <cite>Linear or gamma workflow</cite>.</li>
+    <li>Godot documentation, <cite>Shading language</cite>, the section on uniform hints.</li>
+    <li>LÖVE wiki, <cite>Config Files</cite> (the <code>gammacorrect</code> flag) and <cite>love.graphics.isGammaCorrect</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform vec3 u_a;          // colour A, as stored (sRGB)",
+    "uniform vec3 u_b;          // colour B, as stored (sRGB)",
+    "uniform float u_scene;     // 0 colour blend, 1 lit sphere, 2 two lights",
+    "uniform float u_linear;    // 0 maths on stored values, 1 linear workflow",
+    "uniform float u_stage;     // 0 inputs decoded, 1 result in linear, 2 encoded",
+    "uniform float u_strength;  // light strength",
+    "",
+    "vec3 toLinear(vec3 c) {    // stored sRGB value -> amount of light",
+    "  vec3 lo = c / 12.92;",
+    "  vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));",
+    "  return mix(lo, hi, step(0.04045, c));",
+    "}",
+    "",
+    "vec3 toSrgb(vec3 c) {      // amount of light -> stored sRGB value",
+    "  c = clamp(c, 0.0, 1.0);",
+    "  vec3 lo = c * 12.92;",
+    "  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;",
+    "  return mix(lo, hi, step(0.0031308, c));",
+    "}",
+    "",
+    "float bayer2(vec2 p) {     // 0 to 3 in a 2 x 2 pattern",
+    "  vec2 q = mod(p, 2.0);",
+    "  return 2.0 * mod(q.x + q.y, 2.0) + q.y;",
+    "}",
+    "",
+    "vec3 lightOf(vec3 c) {     // what the maths treats as the amount of light",
+    "  return u_linear > 0.5 ? toLinear(c) : c;",
+    "}",
+    "",
+    "vec3 finish(vec3 inputs, vec3 result) {",
+    "  if (u_linear < 0.5) return result;   // stored values go straight out",
+    "  if (u_stage < 0.5) return inputs;    // 1. decoded inputs, shown raw",
+    "  if (u_stage < 1.5) return result;    // 2. result in linear, shown raw",
+    "  return toSrgb(result);               // 3. encoded for the screen",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;                        // (0, 0) bottom-left",
+    "  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y; // centred, y up",
+    "  vec3 inputs = vec3(0.0);",
+    "  vec3 result = vec3(0.0);",
+    "  if (u_scene < 0.5) {                          // colour blend",
+    "    float t = uv.x;",
+    "    if (uv.y < 0.25) {                          // reference strip: only A and B pixels",
+    "      vec2 cell = floor(gl_FragCoord.xy);",
+    "      float level = (4.0 * bayer2(cell) + bayer2(floor(cell / 2.0)) + 0.5) / 16.0;",
+    "      gl_FragColor = vec4(mix(u_a, u_b, step(level, t)), 1.0);",
+    "      return;",
+    "    }",
+    "    if (uv.y < 0.28) { gl_FragColor = vec4(vec3(0.12), 1.0); return; }   // gap",
+    "    inputs = t < 0.5 ? lightOf(u_a) : lightOf(u_b);",
+    "    result = mix(lightOf(u_a), lightOf(u_b), t);",
+    "  } else if (u_scene < 1.5) {                   // lit sphere",
+    "    float r = 0.38;",
+    "    if (length(p) > r) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }",
+    "    vec3 n = vec3(p / r, sqrt(max(1.0 - dot(p, p) / (r * r), 0.0)));",
+    "    vec3 l = normalize(vec3(-0.5, 0.5, 0.7));   // from the upper left",
+    "    vec3 albedo = lightOf(vec3(0.8));",
+    "    inputs = albedo;",
+    "    result = albedo * max(dot(n, l), 0.0) * u_strength;",
+    "  } else {                                      // two coloured lights on a floor",
+    "    vec3 floorCol = lightOf(vec3(0.8));",
+    "    float r = 0.45;",
+    "    vec2 d1 = p - vec2(-0.22, 0.0);",
+    "    vec2 d2 = p - vec2(0.22, 0.0);",
+    "    float f1 = max(1.0 - dot(d1, d1) / (r * r), 0.0);",
+    "    float f2 = max(1.0 - dot(d2, d2) / (r * r), 0.0);",
+    "    vec3 light = vec3(1.0, 0.55, 0.25) * f1 * f1 + vec3(0.25, 0.5, 1.0) * f2 * f2;",
+    "    inputs = floorCol;",
+    "    result = floorCol * light * u_strength;",
+    "  }",
+    "  gl_FragColor = vec4(finish(inputs, result), 1.0);",
+    "}"
+  ].join("\n");
+
+  var pairs = {
+    rg: [[1, 0, 0], [0, 1, 0]],
+    by: [[0, 0, 1], [1, 1, 0]],
+    kw: [[0, 0, 0], [1, 1, 1]],
+    pt: [[0.95, 0.2, 0.55], [0.1, 0.7, 0.65]]
+  };
+  var stageNames = ['With, stage 1: decoded inputs', 'With, stage 2: linear result', 'With: linear, encoded'];
+
+  var handles = [];
+  var ui = DemoKit.controls('[data-demo="gamma"]');
+
+  function changed() {
+    for (var i = 0; i < handles.length; i++) handles[i].redraw();
+    var label = document.getElementById('gamma-linear-label');
+    if (label) label.textContent = stageNames[Number(stage.value)];
+    updateReadout();
+  }
+
+  var scene = ui.select({
+    label: 'Scene',
+    options: [
+      { value: '0', label: 'Colour blend' },
+      { value: '1', label: 'Lit sphere' },
+      { value: '2', label: 'Two lights' }
+    ],
+    value: '0',
+    onChange: changed
+  });
+  var pair = ui.select({
+    label: 'Colours (blend)',
+    options: [
+      { value: 'rg', label: 'Red to green' },
+      { value: 'by', label: 'Blue to yellow' },
+      { value: 'kw', label: 'Black to white' },
+      { value: 'pt', label: 'Pink to teal' }
+    ],
+    value: 'rg',
+    onChange: changed
+  });
+  var strength = ui.slider({ label: 'Light strength (lit scenes)', min: 0, max: 3, step: 0.05, value: 1, onInput: changed });
+  var stage = ui.select({
+    label: 'Stage (right panel)',
+    options: [
+      { value: '0', label: '1. Inputs decoded to linear, shown raw' },
+      { value: '1', label: '2. Maths done in linear, shown raw' },
+      { value: '2', label: '3. Encoded to sRGB (final)' }
+    ],
+    value: '2',
+    onChange: changed
+  });
+  var readout = ui.readout({ label: 'Centre pixel, final value' });
+
+  // The same conversions as the shader, for the readout.
+  function toLinear(c) { return c < 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  function toSrgb(c) {
+    c = Math.min(Math.max(c, 0), 1);
+    return c < 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  }
+  function fmt(v) {
+    return v.map(function (x) { return Math.min(Math.max(x, 0), 1).toFixed(2); }).join(' ');
+  }
+  function updateReadout() {
+    var s = Number(scene.value);
+    var without = [0, 0, 0];
+    var withLin = [0, 0, 0];
+    var k;
+    if (s === 0) {
+      var ab = pairs[pair.value];
+      for (k = 0; k < 3; k++) {
+        without[k] = (ab[0][k] + ab[1][k]) / 2;
+        withLin[k] = toSrgb((toLinear(ab[0][k]) + toLinear(ab[1][k])) / 2);
+      }
+    } else {
+      var light;
+      if (s === 1) {
+        var ndl = 0.7 / Math.sqrt(0.25 + 0.25 + 0.49);   // normal (0, 0, 1) at the centre
+        light = [ndl, ndl, ndl];
+      } else {
+        var f = 1 - (0.22 * 0.22) / (0.45 * 0.45);
+        f = f * f;
+        light = [1.25 * f, 1.05 * f, 1.25 * f];         // warm + cool light, equal distance
+      }
+      for (k = 0; k < 3; k++) {
+        without[k] = 0.8 * light[k] * strength.value;
+        withLin[k] = toSrgb(toLinear(0.8) * light[k] * strength.value);
+      }
+    }
+    readout.set('without ' + fmt(without) + ' · with ' + fmt(withLin));
+  }
+
+  function makePanel(selector, linear, name) {
+    return DemoKit.shader(selector, {
+      fragment: fragment,
+      aspect: 1,
+      minHeight: 220,
+      maxHeight: 340,
+      animate: false,
+      label: name,
+      uniforms: {
+        u_a: function () { return pairs[pair.value][0]; },
+        u_b: function () { return pairs[pair.value][1]; },
+        u_scene: function () { return Number(scene.value); },
+        u_linear: linear,
+        u_stage: function () { return linear ? Number(stage.value) : 2; },
+        u_strength: function () { return strength.value; }
+      }
+    });
+  }
+
+  handles.push(makePanel('#gamma-stored', 0,
+    'Live shader panel doing its maths on stored sRGB values: a gradient between two colours above a dithered reference strip, or a lit sphere, or two coloured lights on a floor, depending on the scene.'));
+  handles.push(makePanel('#gamma-linear', 1,
+    'Live shader panel doing the same maths in linear space and encoding to sRGB at the end. A stage control can show the linear values before encoding.'));
+
+  changed();
+})();
+</script>
+</body>
+</html>

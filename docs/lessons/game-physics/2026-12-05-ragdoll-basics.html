@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ragdoll basics · Game Dev Daily</title>
+<meta name="description" content="How to build a stick figure ragdoll from points, bones and limited joints, and why without limits it folds into a heap of sticks.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-12-05">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Ragdoll basics</h1>
+  <p class="lede">How to build a stick figure ragdoll from points, bones and limited joints, and why without limits it folds into a heap of sticks.</p>
+</header>
+
+<section data-section="hook">
+  <p>An enemy is knocked out and goes limp. It should crumple like a person. Instead its elbows bend backwards, a knee bends the wrong way, and it ends up folded in half at the hips like a closed pocket knife.</p>
+  <p>Every bone keeps its length. The joints are the problem: each one bends any way it likes.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A ragdoll is points, bones and joints</h2>
+  <p>A <dfn>ragdoll</dfn> is a character body with no muscles: gravity and hits alone decide how it falls. Games switch to one when a character is knocked out, so the body reacts to the ground instead of playing the same animation every time. It is built from three tables:</p>
+  <ul>
+    <li><strong>Points.</strong> Eleven Verlet particles: head, neck, pelvis, elbows, hands, knees and feet.</li>
+    <li><strong>Bones.</strong> Ten distance constraints, each keeping the length it had in the starting pose.</li>
+    <li><strong>Joints.</strong> An angle limit with its own minimum and maximum bend wherever two bones meet.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 320" role="img" aria-label="A stick figure facing right, with the near arm and leg drawn. Shaded wedges at the neck, elbow, hip and knee show the directions the next bone may point. A table on the right lists each joint and its allowed bend: neck minus 30 to plus 45 degrees, elbow minus 150 to plus 10, hip minus 120 to plus 30, knee minus 10 to plus 150, shoulder free.">
+      <path class="d-accent-soft" d="M170 90 L160.0 72.7 A20 20 0 0 1 184.1 75.9 Z"/>
+      <path class="d-accent-soft" d="M200 135 L198.5 111.0 A24 24 0 0 1 209.6 157.0 Z"/>
+      <path class="d-accent-soft" d="M170 180 L194.2 166.0 A28 28 0 0 1 156.0 204.2 Z"/>
+      <path class="d-accent-soft" d="M205 235 L221.2 252.7 A24 24 0 0 1 183.7 223.9 Z"/>
+      <path class="d-stroke" d="M170 90 V180 M170 90 L200 135 L245 130 M170 180 L205 235 L190 290 M170 90 L178 68" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle class="d-box" cx="178" cy="52" r="16"/>
+      <circle class="d-accent-fill" cx="170" cy="90" r="4"/>
+      <circle class="d-accent-fill" cx="200" cy="135" r="4"/>
+      <circle class="d-accent-fill" cx="170" cy="180" r="4"/>
+      <circle class="d-accent-fill" cx="205" cy="235" r="4"/>
+      <text class="d-muted" x="150" y="56" text-anchor="end">head</text>
+      <text class="d-muted" x="146" y="94" text-anchor="end">neck</text>
+      <text class="d-muted" x="146" y="184" text-anchor="end">pelvis</text>
+      <text class="d-muted" x="188" y="100">shoulder: free</text>
+      <text class="d-muted" x="236" y="162">elbow</text>
+      <text class="d-muted" x="252" y="134">hand</text>
+      <text class="d-muted" x="234" y="234">knee</text>
+      <text class="d-muted" x="202" y="302">foot</text>
+      <text class="d-label" x="340" y="52">joint</text>
+      <text class="d-label" x="440" y="52">allowed bend</text>
+      <text class="d-mono" x="340" y="82">neck</text>
+      <text class="d-mono" x="440" y="82">−30° to +45°</text>
+      <text class="d-mono" x="340" y="106">elbow</text>
+      <text class="d-mono" x="440" y="106">−150° to +10°</text>
+      <text class="d-mono" x="340" y="130">hip</text>
+      <text class="d-mono" x="440" y="130">−120° to +30°</text>
+      <text class="d-mono" x="340" y="154">knee</text>
+      <text class="d-mono" x="440" y="154">−10° to +150°</text>
+      <text class="d-mono" x="340" y="178">shoulder</text>
+      <text class="d-mono" x="440" y="178">no limit</text>
+      <text class="d-muted" x="340" y="220">0° means the two bones are in line.</text>
+      <text class="d-muted" x="340" y="242">+ is clockwise on screen.</text>
+      <text class="d-muted" x="340" y="264">These numbers are for a figure</text>
+      <text class="d-muted" x="340" y="282">facing right.</text>
+    </svg>
+    <figcaption>Each wedge shows where the next bone may point. The far arm and leg are copies with the same limits. Shoulders are left free, since arms swing almost all the way round.</figcaption>
+  </figure>
+
+  <h2>Choosing the ranges</h2>
+  <p>The bend is measured as in the last lesson: <code>atan2(cross, dot)</code> of the parent bone (into the joint) and the child bone (out of it). Zero means straight; positive means clockwise on screen, because screen y points down.</p>
+  <p>Check the knee by hand. The figure faces right and the thigh points down, <code>a = (0, 1)</code>. A real knee swings the foot behind, to the left, so the shin becomes <code>b = (-s, c)</code>, with <code>s</code> and <code>c</code> the sine and cosine of the angle. The cross product is <code>0 * c - 1 * (-s) = s</code>, positive. So the knee range is mostly positive: -10 to 150 degrees. An elbow swings its forearm forwards, so its range is mostly negative.</p>
+  <p>The 10 degrees past straight are on purpose. A body lying flat has straight knees and elbows; if straight were the edge of the range, the limit and the floor would fight over every wobble.</p>
+
+  <div class="callout">
+    <p class="callout-title">Game answer, not textbook answer</p>
+    <p>These ranges are rough, not anatomy. A real person who falls still tenses muscles; a ragdoll is completely limp. Players accept it as long as no joint does something a body cannot, so tune ranges by watching the figure fall.</p>
+  </div>
+
+  <h2>Two changes for a whole body</h2>
+  <p>The last lesson's limit turns both bones around the joint. On a whole figure lying on the floor that causes two problems, and the demo uses both fixes.</p>
+
+  <h3>Keep the centre still</h3>
+  <p>Turning the bones moves the centre of the three points, which acts like an outside push: a ragdoll at rest slowly crawls across the floor. So after turning, move all three points back by however far their average moved.</p>
+<pre><code>shift = (moveOfParentEnd + moveOfChildEnd) / 3</code></pre>
+  <p>In words: only the two ends moved, so the centre moved by the sum of their moves divided by three. Sliding all three by the same amount changes no length or angle.</p>
+
+  <h3>Fix half each pass</h3>
+  <p>When the floor blocks a limit, each fixing its error completely makes them push each other back and forth, and the body shakes. Fixing half the limit error per pass, a <dfn>stiffness</dfn> of 0.5, lets them settle. After ten passes the error left is <code>0.5^10</code>, about a thousandth, when nothing else fights.</p>
+
+  <h3>One pass by hand</h3>
+  <p>The last lesson's example: joint at (100, 100), parent end at (60, 100), child end at (100, 140), maximum bend 45 degrees.</p>
+  <ul>
+    <li>The bend is 90, the error 45. At stiffness 0.5 the fix is 22.5 degrees, 11.25 per bone.</li>
+    <li>Turning moves the parent's end to (60.77, 92.20) and the child's end to (107.80, 139.23).</li>
+    <li>The moves add up to (8.57, -8.57), so the shift is (2.86, -2.86).</li>
+    <li>After shifting back: parent end (57.91, 95.05), joint (97.14, 102.86), child end (104.95, 142.09).</li>
+  </ul>
+  <p>The average of the three points is (86.67, 113.33) before and after. The bend is 67.5 degrees, both bones are still 40 long, and the next pass halves the remaining 22.5.</p>
+
+  <h2>Handing over from animation</h2>
+  <p>To keep an animated character's motion when it goes limp, copy the current pose into the points and the pose from one step earlier into the previous positions. Verlet reads the difference as velocity.</p>
+<pre><code>for i, p in ipairs(points) do
+  p.x, p.y = pose[i].x, pose[i].y            <span class="c">-- where the bone is now</span>
+  p.px, p.py = lastPose[i].x, lastPose[i].y  <span class="c">-- where it was one step ago</span>
+end</code></pre>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Both figures get the same start; only the right one has limits. Press Drop and watch the left figure land: its elbows bend backwards and its knees fold until the heels reach the pelvis. Joints outside their wedge turn red.</p>
+  <p>Then press Knock back, a handover from standing with the upper body moving back at 300 px/s. The left figure folds in half at the hips with one knee bent the wrong way; the right one lands on its back. Drag any point to throw a figure. Lower Passes to 1 or 2 to see bones stretch.</p>
+
+  <figure class="demo wide" data-demo="ragdoll">
+    <div class="demo-split">
+      <div class="demo-stage"><canvas id="ragdoll-free"></canvas><span class="demo-label">No limits</span></div>
+      <div class="demo-stage"><canvas id="ragdoll-limits"></canvas><span class="demo-label" id="ragdoll-limits-label">With limits</span></div>
+    </div>
+    <figcaption>Switch off the right figure's limits and both move identically. Keyboard: focus a figure, arrow keys drag its head, D drops, K knocks back, L toggles the right figure's limits.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The right-hand figure as a LÖVE program with the demo's numbers. Only the floor is lower, to suit an 800 by 600 window; the drop starts the same 190 px above it, tilted -1.2 radians and spinning at -3 radians per second (both anticlockwise). Drag points with the mouse; D drops again.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local G = 1000              <span class="c">-- gravity, px/s^2 (screen y points down)</span>
+local STEP = 1 / 60         <span class="c">-- fixed step, seconds</span>
+local PASSES = 10           <span class="c">-- constraint passes per step</span>
+local DAMPING = 0.995       <span class="c">-- share of velocity kept per step</span>
+local STIFFNESS = 0.5       <span class="c">-- share of a limit error fixed per pass</span>
+local FRICTION = 0.2        <span class="c">-- share of sideways speed lost per step on the floor</span>
+local FLOOR, WIDTH = 560, 800
+
+<span class="c">-- standing pose, facing right, relative to the pelvis: x, y, radius</span>
+local POSE = {
+  { 2, -82, 10 }, { 0, -60, 4 }, { 0, 0, 4 },     <span class="c">-- 1 head, 2 neck, 3 pelvis</span>
+  { 2, -26, 3 }, { 18, -4, 3 },                    <span class="c">-- 4 near elbow, 5 near hand</span>
+  { -4, -26, 3 }, { 6, -2, 3 },                    <span class="c">-- 6 far elbow, 7 far hand</span>
+  { 4, 44, 3 }, { 0, 86, 3 },                      <span class="c">-- 8 near knee, 9 near foot</span>
+  { -2, 44, 3 }, { -6, 86, 3 },                    <span class="c">-- 10 far knee, 11 far foot</span>
+}
+local BONES = { {1, 2}, {2, 3}, {2, 4}, {4, 5}, {2, 6}, {6, 7}, {3, 8}, {8, 9}, {3, 10}, {10, 11} }
+<span class="c">-- parent end, joint, child end, min and max bend in degrees (+ is clockwise)</span>
+local JOINTS = {
+  { 3, 2, 1, -30, 45 },                            <span class="c">-- neck</span>
+  { 2, 4, 5, -150, 10 }, { 2, 6, 7, -150, 10 },    <span class="c">-- elbows</span>
+  { 2, 3, 8, -120, 30 }, { 2, 3, 10, -120, 30 },   <span class="c">-- hips</span>
+  { 3, 8, 9, -10, 150 }, { 3, 10, 11, -10, 150 },  <span class="c">-- knees</span>
+}
+local points, accumulator, held = {}, 0, nil
+
+local function place(ox, oy, tilt, spin)
+  local c, s = math.cos(tilt), math.sin(tilt)
+  for i, p in ipairs(POSE) do
+    local x, y = ox + p[1] * c - p[2] * s, oy + p[1] * s + p[2] * c
+    local vx, vy = -spin * (y - oy), spin * (x - ox)   <span class="c">-- spinning about the pelvis</span>
+    points[i] = { x = x, y = y, px = x - vx * STEP, py = y - vy * STEP, r = p[3], w = 1 }
+  end
+  for _, b in ipairs(BONES) do                         <span class="c">-- rest length from the pose</span>
+    local a, q = points[b[1]], points[b[2]]
+    b.len = math.sqrt((q.x - a.x) ^ 2 + (q.y - a.y) ^ 2)
+  end
+end
+
+local function keepLength(a, b, len)
+  local dx, dy = b.x - a.x, b.y - a.y
+  local d = math.sqrt(dx * dx + dy * dy)
+  local wsum = a.w + b.w
+  if d &lt; 1e-6 or wsum == 0 then return end
+  local k = (d - len) / d / wsum
+  a.x, a.y = a.x + dx * k * a.w, a.y + dy * k * a.w
+  b.x, b.y = b.x - dx * k * b.w, b.y - dy * k * b.w
+end
+
+local function rotate(x, y, angle)
+  local c, s = math.cos(angle), math.sin(angle)
+  return x * c - y * s, x * s + y * c
+end
+
+local function limitJoint(a, j, b, lo, hi)
+  local ax, ay = j.x - a.x, j.y - a.y
+  local bx, by = b.x - j.x, b.y - j.y
+  local bend = math.atan2(ax * by - ay * bx, ax * bx + ay * by)
+<span class="k">  local fix = (bend - math.max(lo, math.min(hi, bend))) * STIFFNESS</span>
+  local wsum = a.w + b.w
+  if fix == 0 or wsum == 0 then return end
+  ax, ay = rotate(ax, ay, fix * a.w / wsum)
+  bx, by = rotate(bx, by, -fix * b.w / wsum)
+  local nax, nay, nbx, nby = j.x - ax, j.y - ay, j.x + bx, j.y + by
+  local sx, sy = 0, 0
+<span class="k">  if a.w &gt; 0 and j.w &gt; 0 and b.w &gt; 0 then      <span class="c">-- keep the centre of the three still</span>
+    sx = (nax - a.x + nbx - b.x) / 3
+    sy = (nay - a.y + nby - b.y) / 3
+  end</span>
+  a.x, a.y = nax - sx, nay - sy
+  b.x, b.y = nbx - sx, nby - sy
+  j.x, j.y = j.x - sx, j.y - sy
+end
+
+local function step(h)
+  for _, p in ipairs(points) do
+    local vx, vy = (p.x - p.px) * DAMPING, (p.y - p.py) * DAMPING
+    p.px, p.py = p.x, p.y
+    if p == held then                                  <span class="c">-- a held point follows the mouse</span>
+      p.x, p.y = love.mouse.getPosition()
+    else
+      p.x, p.y = p.x + vx, p.y + vy + G * h * h
+    end
+  end
+  for pass = 1, PASSES do
+    for _, b in ipairs(BONES) do keepLength(points[b[1]], points[b[2]], b.len) end
+<span class="k">    for _, jt in ipairs(JOINTS) do
+      limitJoint(points[jt[1]], points[jt[2]], points[jt[3]], math.rad(jt[4]), math.rad(jt[5]))
+    end</span>
+    for _, p in ipairs(points) do                      <span class="c">-- floor and side walls</span>
+      p.y = math.min(p.y, FLOOR - p.r)
+      p.x = math.max(p.r, math.min(WIDTH - p.r, p.x))
+    end
+  end
+  for _, p in ipairs(points) do
+    if p.y &gt;= FLOOR - p.r - 0.5 then                   <span class="c">-- on the floor: friction</span>
+      p.px = p.x - (p.x - p.px) * (1 - FRICTION)
+    end
+  end
+end
+
+local function drop() place(WIDTH / 2, FLOOR - 190, -1.2, -3) end
+drop()
+
+function love.mousepressed(x, y)
+  for _, p in ipairs(points) do
+    if (p.x - x) ^ 2 + (p.y - y) ^ 2 &lt; 30 * 30 then held = p end
+  end
+  if held then held.w = 0 end
+end
+
+function love.mousereleased()
+  if held then held.w = 1 end
+  held = nil
+end
+
+function love.keypressed(key)
+  if key == "d" then drop() end
+end
+
+function love.update(dt)
+  accumulator = accumulator + math.min(dt, 0.25)
+  while accumulator &gt;= STEP do
+    step(STEP)
+    accumulator = accumulator - STEP
+  end
+end
+
+function love.draw()
+  love.graphics.line(0, FLOOR, WIDTH, FLOOR)
+  for _, b in ipairs(BONES) do
+    local a, q = points[b[1]], points[b[2]]
+    love.graphics.line(a.x, a.y, q.x, q.y)
+  end
+  love.graphics.circle("line", points[1].x, points[1].y, points[1].r)
+end</code></pre>
+  </div>
+  <p>The highlighted parts of <code>limitJoint</code> are the only changes from the last lesson.</p>
+
+  <h3>In the engines</h3>
+  <ul>
+    <li><strong>LÖVE</strong>: a <code>love.physics</code> body per bone, joined by <code>love.physics.newRevoluteJoint</code>, with <code>RevoluteJoint:setLimits(lower, upper)</code> and <code>setLimitsEnabled(true)</code>, in radians.</li>
+    <li><strong>Unity</strong>: a <code>Rigidbody2D</code> per bone, joined by <code>HingeJoint2D</code> with <code>Use Limits</code> ticked, in degrees. For rigged 3D models the Ragdoll Wizard adds the bodies and joints for you.</li>
+    <li><strong>Godot</strong>: 3D skeletons use <code>PhysicalBone3D</code> nodes, one per bone. The setup changed between Godot 4 releases, so follow the manual for your version.</li>
+  </ul>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Mirrored limits.</strong> The ranges are for a figure facing right. Facing left, every bend flips sign, so <code>(min, max)</code> becomes <code>(-max, -min)</code>. Forget this and knees bend forwards on one side of the screen only.</li>
+    <li><strong>Turning around the joint only.</strong> Without the shift back, a ragdoll lying still creeps sideways a few pixels per second, forever.</li>
+    <li><strong>Handing over with no velocity.</strong> Setting <code>px = x</code> at the switch makes a running character stop dead in mid-air. Use the pose from one step earlier.</li>
+    <li><strong>Limbs pass through each other.</strong> In a 2D side view that reads as the far arm being behind. In 3D, limbs need collision shapes.</li>
+    <li><strong>Cost.</strong> A few hundred small updates per figure per step is cheap, but a crowd of fallen bodies adds up; a later lesson puts resting bodies to sleep.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Thomas Jakobsen's 2001 paper <cite>Advanced Character Physics</cite> describes the physics of <cite>Hitman: Codename 47</cite>: Verlet particles, stick constraints solved by repeated passes, and ragdolls built from them. This lesson uses the same family of method with its own figure and numbers.</p>
+  <p>Most engines build ragdolls from rigid bodies and limited joints instead, but the structure is the same: a part per bone and a range per joint.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Write a function that returns copies of <code>POSE</code> and <code>JOINTS</code> for a figure facing left: negate every x, and turn every <code>(min, max)</code> into <code>(-max, -min)</code>. Drop both figures side by side.</p>
+  <p>You are done when, over ten drops, the left-facing figure's feet only ever bend behind it.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A ragdoll is three tables: points, bones that keep the starting lengths, and joints with a minimum and maximum bend each.</li>
+    <li>Without limits every joint folds whichever way the fall pushes it, and the body ends up doubled over or folded flat.</li>
+    <li>Check the sign of one bend by hand, leave room past straight, and flip ranges for a figure facing the other way.</li>
+    <li>Keep each joint's three-point centre still and fix half the error per pass, so the body rests without crawling or shaking.</li>
+    <li>Start from the current and previous animated poses to keep the character's motion.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>The next track is about scale, starting with how a uniform grid lets many bodies find their neighbours without testing every pair.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Thomas Jakobsen, <cite>Advanced Character Physics</cite> (Game Developers Conference, 2001). Verlet particles, constraints solved by relaxation, and the ragdolls of <cite>Hitman: Codename 47</cite>.</li>
+    <li>Matthias Müller, Bruno Heidelberger, Marcus Hennix and John Ratcliff, <cite>Position Based Dynamics</cite> (Journal of Visual Communication and Image Representation, 2007). Solving constraints by moving positions, including why corrections should not move the centre of mass.</li>
+    <li>Erin Catto, <cite>Box2D documentation</cite>, the section on the revolute joint and its limits.</li>
+    <li>Unity Technologies, <cite>Unity Manual</cite>, the page on the Ragdoll Wizard.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var G = 1000;           // gravity, px/s^2, screen y points down
+  var STEP = 1 / 60;      // fixed step, seconds
+  var MAX_FRAME = 0.25;   // never simulate more than this per frame
+  var DAMPING = 0.995;    // share of velocity kept per step
+  var STIFFNESS = 0.5;    // share of a limit error fixed per pass
+  var FRICTION = 0.2;     // share of sideways speed lost per step on the floor
+  var FLOOR_GAP = 20;     // floor sits this far above the bottom of the canvas
+  var GRAB = 30;          // how close a press must be to grab a point
+  var KEY_SPEED = 260;    // px/s when moving the head with the arrow keys
+  var KNOCK = 300;        // px/s backwards push for Knock back
+  var DEG = Math.PI / 180;
+
+  // Standing pose facing right, relative to the pelvis: x, y, radius.
+  var POSE = [
+    [2, -82, 10], [0, -60, 4], [0, 0, 4],
+    [2, -26, 3], [18, -4, 3],
+    [-4, -26, 3], [6, -2, 3],
+    [4, 44, 3], [0, 86, 3],
+    [-2, 44, 3], [-6, 86, 3]
+  ];
+  var BONES = [[0, 1], [1, 2], [1, 3], [3, 4], [1, 5], [5, 6], [2, 7], [7, 8], [2, 9], [9, 10]];
+  var FAR_BONES = { 4: true, 5: true, 8: true, 9: true };
+  // parent end, joint, child end, min and max bend in degrees
+  var JOINTS = [
+    [2, 1, 0, -30, 45],
+    [1, 3, 4, -150, 10], [1, 5, 6, -150, 10],
+    [1, 2, 7, -120, 30], [1, 2, 9, -120, 30],
+    [2, 7, 8, -10, 150], [2, 9, 10, -10, 150]
+  ];
+
+  var ui = DemoKit.controls('[data-demo="ragdoll"]');
+  ui.button({ label: 'Drop', onClick: function () { startAll('drop'); } });
+  ui.button({ label: 'Knock back', onClick: function () { startAll('knock'); } });
+  var limitsT = ui.toggle({ label: 'Limits on the right figure', value: true, onChange: function () { updateLabel(); } });
+  var passes = ui.slider({ label: 'Passes', min: 1, max: 20, step: 1, value: 10 });
+  var debug = ui.toggle({ label: 'Show debug drawing', value: true });
+  var worstRead = ui.readout({ label: 'Worst bend past a limit since the start' });
+
+  var labelEl = document.getElementById('ragdoll-limits-label');
+  function updateLabel() { if (labelEl) labelEl.textContent = limitsT.value ? 'With limits' : 'Limits off'; }
+
+  function bendAt(a, j, b) {
+    var ax = j.x - a.x, ay = j.y - a.y;
+    var bx = b.x - j.x, by = b.y - j.y;
+    return Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  }
+
+  function pastLimit(pts, J) {
+    var bend = bendAt(pts[J[0]], pts[J[1]], pts[J[2]]);
+    var lo = J[3] * DEG, hi = J[4] * DEG;
+    return Math.abs(bend - Math.max(lo, Math.min(hi, bend)));
+  }
+
+  function keepLength(a, b, len) {
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var d = Math.sqrt(dx * dx + dy * dy);
+    var wsum = a.w + b.w;
+    if (d < 1e-6 || wsum === 0) return;
+    var k = (d - len) / d / wsum;
+    a.x += dx * k * a.w; a.y += dy * k * a.w;
+    b.x -= dx * k * b.w; b.y -= dy * k * b.w;
+  }
+
+  function limitJoint(a, j, b, lo, hi) {
+    var ax = j.x - a.x, ay = j.y - a.y;
+    var bx = b.x - j.x, by = b.y - j.y;
+    var bend = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+    var fix = (bend - Math.max(lo, Math.min(hi, bend))) * STIFFNESS;
+    var wsum = a.w + b.w;
+    if (fix === 0 || wsum === 0) return;
+    var ta = fix * a.w / wsum, tb = -fix * b.w / wsum;
+    var c = Math.cos(ta), s = Math.sin(ta);
+    var rax = ax * c - ay * s, ray = ax * s + ay * c;
+    c = Math.cos(tb); s = Math.sin(tb);
+    var rbx = bx * c - by * s, rby = bx * s + by * c;
+    var nax = j.x - rax, nay = j.y - ray, nbx = j.x + rbx, nby = j.y + rby;
+    var sx = 0, sy = 0;
+    if (a.w > 0 && j.w > 0 && b.w > 0) {
+      sx = (nax - a.x + nbx - b.x) / 3;
+      sy = (nay - a.y + nby - b.y) / 3;
+    }
+    a.x = nax - sx; a.y = nay - sy;
+    b.x = nbx - sx; b.y = nby - sy;
+    j.x -= sx; j.y -= sy;
+  }
+
+  // One figure in one canvas.
+  function makeView(selector, useLimits) {
+    var v = {
+      pts: [], lens: [], W: 340, H: 320, acc: 0,
+      held: null, tx: 0, ty: 0, keyHold: false, worst: 0, mode: 'drop',
+      limits: useLimits
+    };
+
+    v.place = function (ox, oy, tilt, spin, upperVx) {
+      var c = Math.cos(tilt), s = Math.sin(tilt);
+      v.pts = [];
+      for (var i = 0; i < POSE.length; i++) {
+        var x = ox + POSE[i][0] * c - POSE[i][1] * s;
+        var y = oy + POSE[i][0] * s + POSE[i][1] * c;
+        var vx = -spin * (y - oy), vy = spin * (x - ox);
+        if (upperVx && i !== 2 && i < 7) vx += upperVx; // head, neck and arms
+        v.pts.push({ x: x, y: y, px: x - vx * STEP, py: y - vy * STEP, r: POSE[i][2], w: 1 });
+      }
+      v.lens = BONES.map(function (b) {
+        var a = v.pts[b[0]], q = v.pts[b[1]];
+        return Math.sqrt((q.x - a.x) * (q.x - a.x) + (q.y - a.y) * (q.y - a.y));
+      });
+      v.held = null; v.keyHold = false; v.acc = 0; v.worst = 0;
+    };
+
+    v.start = function (mode) {
+      v.mode = mode;
+      var floor = v.H - FLOOR_GAP;
+      if (mode === 'knock') v.place(v.W * 0.5, floor - 89, 0, 0, -KNOCK);
+      else v.place(v.W * 0.5, floor - 190, -1.2, -3, 0);
+    };
+
+    v.step = function (h) {
+      var floor = v.H - FLOOR_GAP;
+      var i, p;
+      for (i = 0; i < v.pts.length; i++) {
+        p = v.pts[i];
+        var vx = (p.x - p.px) * DAMPING, vy = (p.y - p.py) * DAMPING;
+        p.px = p.x; p.py = p.y;
+        if (p === v.held) { p.x = v.tx; p.y = v.ty; }
+        else { p.x += vx; p.y += vy + G * h * h; }
+      }
+      var on = v.limits();
+      var n = passes.value;
+      for (var it = 0; it < n; it++) {
+        for (i = 0; i < BONES.length; i++) keepLength(v.pts[BONES[i][0]], v.pts[BONES[i][1]], v.lens[i]);
+        if (on) {
+          for (i = 0; i < JOINTS.length; i++) {
+            var J = JOINTS[i];
+            limitJoint(v.pts[J[0]], v.pts[J[1]], v.pts[J[2]], J[3] * DEG, J[4] * DEG);
+          }
+        }
+        for (i = 0; i < v.pts.length; i++) {
+          p = v.pts[i];
+          if (p.y > floor - p.r) p.y = floor - p.r;
+          if (p.x < p.r) p.x = p.r;
+          if (p.x > v.W - p.r) p.x = v.W - p.r;
+        }
+      }
+      for (i = 0; i < v.pts.length; i++) {
+        p = v.pts[i];
+        if (p.y >= floor - p.r - 0.5) p.px = p.x - (p.x - p.px) * (1 - FRICTION);
+      }
+      for (i = 0; i < JOINTS.length; i++) {
+        var past = pastLimit(v.pts, JOINTS[i]);
+        if (past > v.worst) v.worst = past;
+      }
+    };
+
+    function nearest(x, y) {
+      var best = null, bestD = GRAB * GRAB;
+      for (var i = 0; i < v.pts.length; i++) {
+        var dx = v.pts[i].x - x, dy = v.pts[i].y - y;
+        var d = dx * dx + dy * dy;
+        if (d < bestD) { bestD = d; best = v.pts[i]; }
+      }
+      return best;
+    }
+
+    function grab(p) {
+      if (v.held) v.held.w = 1;
+      v.held = p;
+      if (p) p.w = 0;
+    }
+
+    function drawFigure(ctx, c) {
+      var pts = v.pts, i, a, b;
+      var on = v.limits();
+      // Allowed wedges under the bones.
+      if (debug.value) {
+        for (i = 0; i < JOINTS.length; i++) {
+          var J = JOINTS[i];
+          a = pts[J[0]]; var j = pts[J[1]];
+          var phi = Math.atan2(j.y - a.y, j.x - a.x);
+          ctx.globalAlpha = on ? 0.2 : 0.1;
+          ctx.fillStyle = c.topic;
+          ctx.beginPath();
+          ctx.moveTo(j.x, j.y);
+          ctx.arc(j.x, j.y, 15, phi + J[3] * DEG, phi + J[4] * DEG, false);
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+      }
+      // Far limbs first and lighter, then near limbs and body.
+      ctx.lineCap = 'round';
+      for (var pass = 0; pass < 2; pass++) {
+        for (i = 0; i < BONES.length; i++) {
+          var far = !!FAR_BONES[i];
+          if ((pass === 0) !== far) continue;
+          a = pts[BONES[i][0]]; b = pts[BONES[i][1]];
+          ctx.strokeStyle = far ? c.ink3 : c.ink2;
+          ctx.lineWidth = far ? 4 : 5;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
+      }
+      ctx.lineCap = 'butt';
+      // Head.
+      var hd = pts[0];
+      ctx.fillStyle = c.surface;
+      ctx.strokeStyle = c.ink2;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(hd.x, hd.y, hd.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Joints, red when well past their range.
+      if (debug.value) {
+        for (i = 0; i < JOINTS.length; i++) {
+          var jp = pts[JOINTS[i][1]];
+          var bad = pastLimit(pts, JOINTS[i]) > 3 * DEG;
+          ctx.fillStyle = bad ? c.bad : c.topic;
+          ctx.beginPath();
+          ctx.arc(jp.x, jp.y, bad ? 5 : 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (v.held) {
+        ctx.strokeStyle = c.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(v.held.x, v.held.y, 11, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    v.handle = DemoKit.canvas(selector, {
+      height: 320,
+      drag: true,
+      keys: true,
+      label: useLimits === noLimits
+        ? 'A stick figure ragdoll with no joint limits. Drag any point to throw it.'
+        : 'A stick figure ragdoll with joint limits on knees, elbows, hips and neck. Drag any point to throw it.',
+      onResize: function (s) { v.W = s.width; v.H = s.height; v.start(v.mode); },
+      onDown: function (p) {
+        var q = nearest(p.x, p.y);
+        if (q) { grab(q); v.tx = p.x; v.ty = p.y; v.keyHold = false; }
+      },
+      onMove: function (p) {
+        if (v.held && !v.keyHold) { v.tx = p.x; v.ty = p.y; }
+      },
+      onUp: function () {
+        if (!v.keyHold) grab(null);
+      },
+      onKey: function (key, isDown) {
+        if (!isDown) return;
+        if (key === 'd') startAll('drop');
+        if (key === 'k') startAll('knock');
+        if (key === 'l') { limitsT.set(!limitsT.value); updateLabel(); }
+      },
+      update: function (dt, s) {
+        if (Math.abs(s.width - v.W) > 0.5 || Math.abs(s.height - v.H) > 0.5) {
+          v.W = s.width; v.H = s.height; v.start(v.mode);
+        }
+        var k = s.keys;
+        var dx = (k.has('arrowright') ? 1 : 0) - (k.has('arrowleft') ? 1 : 0);
+        var dy = (k.has('arrowdown') ? 1 : 0) - (k.has('arrowup') ? 1 : 0);
+        var any = k.has('arrowleft') || k.has('arrowright') || k.has('arrowup') || k.has('arrowdown');
+        if (any) {
+          if (!v.keyHold) { v.keyHold = true; grab(v.pts[0]); v.tx = v.pts[0].x; v.ty = v.pts[0].y; }
+          v.tx = DemoKit.clamp(v.tx + dx * KEY_SPEED * dt, 10, v.W - 10);
+          v.ty = DemoKit.clamp(v.ty + dy * KEY_SPEED * dt, 10, v.H - FLOOR_GAP - 10);
+        } else if (v.keyHold) {
+          v.keyHold = false;
+          grab(null);
+        }
+        v.acc += Math.min(dt, MAX_FRAME);
+        var guard = 0;
+        while (v.acc >= STEP && guard < 20) {
+          v.step(STEP);
+          v.acc -= STEP;
+          guard += 1;
+        }
+        if (guard === 20) v.acc = 0;
+        showWorst();
+      },
+      draw: function (ctx, s) {
+        var c = s.colors;
+        var floor = s.height - FLOOR_GAP;
+        ctx.fillStyle = c.surface2;
+        ctx.fillRect(0, floor, s.width, FLOOR_GAP);
+        ctx.strokeStyle = c.ink3;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, floor + 0.5);
+        ctx.lineTo(s.width, floor + 0.5);
+        ctx.stroke();
+        ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = c.ink3;
+        ctx.fillText('worst ' + Math.round(v.worst / DEG) + '° past', s.width - 10, 22);
+        drawFigure(ctx, c);
+      }
+    });
+    return v;
+  }
+
+  function noLimits() { return false; }
+  function rightLimits() { return limitsT.value; }
+
+  var left = makeView('#ragdoll-free', noLimits);
+  var right = makeView('#ragdoll-limits', rightLimits);
+
+  function showWorst() {
+    if (!left || !right) return;
+    worstRead.set('left ' + Math.round(left.worst / DEG) + '°, right ' + Math.round(right.worst / DEG) + '°');
+  }
+
+  function startAll(mode) {
+    left.start(mode);
+    right.start(mode);
+    showWorst();
+  }
+
+  updateLabel();
+  startAll('drop');
+})();
+</script>
+</body>
+</html>
