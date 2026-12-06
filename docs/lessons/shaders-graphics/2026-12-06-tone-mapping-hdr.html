@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tone mapping: fitting bright light onto a screen · Game Dev Daily</title>
+<meta name="description" content="Light in a scene can be far brighter than 1. Set the exposure, then bend values with a tone mapping curve so they fit the screen without flat white patches.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-06">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Tone mapping: fitting bright light onto a screen</h1>
+  <p class="lede">Light in a scene can be far brighter than 1. Set the exposure, then bend values with a tone mapping curve so they fit the screen without flat white patches.</p>
+</header>
+
+<section data-section="hook">
+  <p>You turn up the sun and the lit side of a red ball becomes one flat patch with no shading. The sunset sky turns a sickly yellow, and the sun becomes a white blob with hard edges. The lighting maths is fine. The last step, where the numbers are squeezed onto the screen, is the problem.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A screen stops at 1, light does not</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. Since yesterday, its maths works on <em>linear</em> values: real amounts of light, with no upper limit. A sunlit wall might be 3, the sky near the horizon 2, the sun 40. Values that can go well above 1 are called <dfn>high dynamic range</dfn>, or HDR.</p>
+  <p>A normal screen shows only 0 to 1 per channel. <dfn>Tone mapping</dfn> is the curve that turns "0 to anything" into "0 to 1", applied to every pixel after lighting and bloom, just before the sRGB encode.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 200" role="img" aria-label="The end of the frame, left to right. Lighting and bloom produce linear HDR values from 0 to 40 or more. Exposure multiplies them by 2 to the power of the stops. Tone mapping bends them into 0 to 1. The sRGB encode turns them into stored values for the screen. The three middle steps happen inside one shader.">
+      <rect class="d-box" x="0" y="50" width="130" height="76" rx="8"/>
+      <text class="d-text" x="65" y="80" text-anchor="middle">Lighting, bloom</text>
+      <text class="d-mono" x="65" y="104" text-anchor="middle">0 to 40+</text>
+      <path class="d-stroke" d="M130 88 H148 M143 83 L149 88 L143 93"/>
+      <rect class="d-accent-soft" x="152" y="50" width="150" height="76" rx="8"/>
+      <text class="d-text" x="227" y="80" text-anchor="middle">Exposure</text>
+      <text class="d-mono" x="227" y="104" text-anchor="middle">× 2^stops</text>
+      <path class="d-stroke" d="M302 88 H320 M315 83 L321 88 L315 93"/>
+      <rect class="d-accent-soft" x="324" y="50" width="150" height="76" rx="8"/>
+      <text class="d-text" x="399" y="80" text-anchor="middle">Tone map</text>
+      <text class="d-mono" x="399" y="104" text-anchor="middle">0..∞ → 0..1</text>
+      <path class="d-stroke" d="M474 88 H492 M487 83 L493 88 L487 93"/>
+      <rect class="d-box" x="496" y="50" width="144" height="76" rx="8"/>
+      <text class="d-text" x="568" y="80" text-anchor="middle">sRGB encode</text>
+      <text class="d-mono" x="568" y="104" text-anchor="middle">to the screen</text>
+      <path class="d-dash" d="M152 150 H474"/>
+      <text class="d-label" x="313" y="174" text-anchor="middle">one shader, last pass of the frame</text>
+      <text class="d-muted" x="65" y="30" text-anchor="middle">linear HDR</text>
+      <text class="d-muted" x="568" y="30" text-anchor="middle">stored 0 to 1</text>
+    </svg>
+    <figcaption>Tone mapping sits between the HDR maths and the encode. Exposure comes first, so the curve always sees the brightness you chose.</figcaption>
+  </figure>
+
+  <h3>The naive answer: clamp</h3>
+  <p>The simplest curve is <code>min(c, 1.0)</code>, which is what you get with no tone mapping at all. It fails in two ways:</p>
+  <ul>
+    <li><strong>Shading vanishes.</strong> The red channel on the lit side of a ball runs from about 1 up to 3.2 across its surface. Clamped, all of it is 1, so it reads as a flat sticker.</li>
+    <li><strong>Colours shift.</strong> Each channel clips on its own. An orange light of (1.0, 0.45, 0.15) at twice the strength is (2.0, 0.9, 0.3); clamped, that is (1.0, 0.9, 0.3), which is yellow. At eight times it is pure white.</li>
+  </ul>
+
+  <h3>Exposure: choose the brightness first</h3>
+  <p>Like a camera, a shader picks an exposure with one multiply: <code>hdr * exp2(stops)</code>. A <dfn>stop</dfn> is a doubling, so +1 stop doubles the light and −2 stops quarters it. Exposure picks which part of the range lands in the middle of the curve.</p>
+
+  <h3>Two real curves</h3>
+  <p><strong>Reinhard</strong>, <code>c / (1 + c)</code>, is the classic simple choice. It never quite reaches 1, so even the sun keeps a little detail. The price is that it darkens everything: 1.0 becomes 0.5, and mid grey (0.18, a typical surface) drops to 0.15, so games using it raise the exposure.</p>
+  <p><strong>The ACES fit</strong> is a short formula by Krzysztof Narkowicz that imitates the film-like look of the Academy Color Encoding System. It is not ACES itself, just a curve with a similar shape:</p>
+<pre><code>local function acesFit(x)
+  x = math.min(x, 64)                         <span class="c">-- keeps x * x small on phones</span>
+  local v = x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)
+  return math.min(math.max(v, 0), 1)
+end</code></pre>
+  <p>Its graph is an S. It has a <dfn>toe</dfn>, a flatter start that deepens the darks, and a <dfn>shoulder</dfn>, a gentle bend into white that reaches exactly 1 at about 7.2. Between them, midtones gain contrast: mid grey rises to 0.27.</p>
+
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Light in (after exposure)</th><th class="num">Clamp</th><th class="num">Reinhard</th><th class="num">ACES fit</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0.18 (mid grey)</td><td class="num">0.18</td><td class="num">0.15</td><td class="num">0.27</td></tr>
+      <tr><td>1</td><td class="num">1.00</td><td class="num">0.50</td><td class="num">0.80</td></tr>
+      <tr><td>2 (horizon sky)</td><td class="num">1.00</td><td class="num">0.67</td><td class="num">0.92</td></tr>
+      <tr><td>4</td><td class="num">1.00</td><td class="num">0.80</td><td class="num">0.97</td></tr>
+      <tr><td>40 (the sun)</td><td class="num">1.00</td><td class="num">0.98</td><td class="num">1.00</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>These outputs are still linear; the encode comes after. Both curves work on each channel separately, so a very bright colour drifts towards white instead of yellow, as overexposed film does. (Reinhard's paper applied its curve to brightness alone, which keeps colours saturated.)</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Light, bloom, exposure, tone map, encode, in that order. Anything that needs real brightness runs before the tone map.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>The scene is all HDR: a sun of 40, a sky of 2 and a red ball lit to over 3. On <em>Clamp</em>, look at the flat lit side of the ball. Switch to <em>Reinhard</em> and <em>ACES fit</em>, and move <em>Exposure</em>. <em>Compare</em> keeps clamp on the left half. <em>Stage</em> 1 shows which pixels are above 1 before any curve.</p>
+
+  <figure class="demo wide" data-demo="tonemap">
+    <canvas id="tonemap-scene"></canvas>
+    <canvas id="tonemap-curve"></canvas>
+    <figcaption>The bottom strips are one orange light rising from 1/8 to 32 times exposure: top row clamp, middle Reinhard, bottom ACES fit. The white tick marks where it reaches 1. In stage 1, grey means "fits", then yellow 1 to 2, orange 2 to 4, red 4 to 8, magenta above 8. The graph shows the chosen curve in bold.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program draws the demo's three strips over the whole window with the same curves and numbers; up and down change the exposure. LÖVE's <code>screen_coords</code> starts at the top-left, so <code>op</code> counts down the window. The demo's <code>gl_FragCoord</code> starts at the bottom-left, so it counts upwards and reverses with <code>2.0 - row</code>. LÖVE shows written values as they are (unless <code>gammacorrect</code> is on), so the shader encodes by hand.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local exposure = 0       <span class="c">-- stops: light is multiplied by 2 ^ exposure</span>
+local shader
+
+local code = [[
+uniform vec2 u_size;      // window size in pixels
+uniform float u_exposure; // stops
+
+vec3 toSrgb(vec3 c) {     // amount of light -&gt; stored sRGB value
+  c = clamp(c, 0.0, 1.0);
+  vec3 lo = c * 12.92;
+  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+  return mix(lo, hi, step(0.0031308, c));
+}
+
+vec3 tonemap(vec3 c, float op) {
+  if (op &lt; 0.5) return min(c, 1.0);           // clamp
+  if (op &lt; 1.5) return c / (1.0 + c);         // Reinhard
+  vec3 x = min(c, 64.0);                      // ACES fit (Narkowicz)
+  vec3 a = x * (2.51 * x + 0.03);
+  vec3 b = x * (2.43 * x + 0.59) + 0.14;
+  return clamp(a / b, 0.0, 1.0);
+}
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec2 uv = screen_coords / u_size;          // (0, 0) top-left in LÖVE
+  float op = floor(uv.y * 3.0);              // top clamp, middle Reinhard, bottom ACES
+  vec3 hdr = vec3(1.0, 0.45, 0.15) * exp2(uv.x * 8.0 - 3.0);   // 1/8 to 32
+  hdr = hdr * exp2(u_exposure);
+<span class="k">  return vec4(toSrgb(tonemap(hdr, op)), 1.0);</span>
+}
+]]
+
+function love.load()
+  shader = love.graphics.newShader(code)
+end
+
+function love.keypressed(key)
+  if key == "up" then exposure = math.min(exposure + 0.5, 4) end
+  if key == "down" then exposure = math.max(exposure - 0.5, -4) end
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  shader:send("u_size", { w, h })
+  shader:send("u_exposure", exposure)
+  love.graphics.setShader(shader)
+  love.graphics.rectangle("fill", 0, 0, w, h)
+  love.graphics.setShader()
+  love.graphics.print("exposure " .. exposure .. " stops", 10, 10)
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_exposure;   // stops: light is multiplied by 2^u_exposure
+uniform float u_operator;   // 0 clamp, 1 Reinhard, 2 ACES fit
+uniform float u_stage;      // 0 which pixels are over 1, 1 tone mapped (linear), 2 final
+uniform float u_split;      // 1: the left half of the scene uses clamp
+
+vec3 toSrgb(vec3 c) {       // amount of light -&gt; stored sRGB value
+  c = clamp(c, 0.0, 1.0);
+  vec3 lo = c * 12.92;
+  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+  return mix(lo, hi, step(0.0031308, c));
+}
+
+vec3 tonemap(vec3 c, float op) {
+  if (op &lt; 0.5) return min(c, 1.0);            // clamp
+  if (op &lt; 1.5) return c / (1.0 + c);          // Reinhard
+  vec3 x = min(c, 64.0);                       // ACES fit (Narkowicz)
+  vec3 a = x * (2.51 * x + 0.03);
+  vec3 b = x * (2.43 * x + 0.59) + 0.14;
+  return clamp(a / b, 0.0, 1.0);
+}
+
+vec3 overMap(vec3 c) {                         // which pixels are above 1?
+  float m = max(c.r, max(c.g, c.b));
+  if (m &lt;= 1.0) return vec3(0.7) * toSrgb(vec3(m));   // fits: grey
+  if (m &lt; 2.0) return vec3(1.0, 0.9, 0.2);     // 1 to 2: yellow
+  if (m &lt; 4.0) return vec3(1.0, 0.5, 0.1);     // 2 to 4: orange
+  if (m &lt; 8.0) return vec3(0.9, 0.1, 0.1);     // 4 to 8: red
+  return vec3(0.8, 0.2, 0.9);                  // 8 and up: magenta
+}
+
+vec3 scene(vec2 p) {                           // HDR light, linear, no upper limit
+  vec3 sunCol = vec3(1.0, 0.85, 0.6) * 4.0;    // sunlight falling on surfaces
+  vec3 ambient = vec3(0.25, 0.3, 0.45);        // light from the sky
+  vec3 col;
+  if (p.y &gt; -0.08) {                           // sky
+    float t = clamp((p.y + 0.08) / 0.58, 0.0, 1.0);
+    col = mix(vec3(2.2, 1.2, 0.6), vec3(0.1, 0.18, 0.42), sqrt(t));
+    float d = length(p - vec2(0.32, 0.05));
+    col += vec3(3.0, 1.6, 0.7) * exp(-d * 14.0);   // glow around the sun
+    if (d &lt; 0.045) col = vec3(40.0, 34.0, 24.0);   // the sun itself
+  } else {                                     // ground
+    col = vec3(0.2, 0.22, 0.14) * (sunCol * 0.3 + ambient);
+  }
+  vec2 q = p - vec2(-0.3, -0.12);              // red ball
+  float r = 0.17;
+  if (dot(q, q) &lt; r * r) {
+    vec3 n = vec3(q / r, sqrt(max(1.0 - dot(q, q) / (r * r), 0.0)));
+    vec3 l = normalize(vec3(0.8, 0.35, 0.5));  // towards the sun
+    vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));
+    vec3 albedo = vec3(0.8, 0.12, 0.08);
+    col = albedo * (sunCol * max(dot(n, l), 0.0) + ambient * (0.5 + 0.5 * n.y));
+    col += sunCol * 0.5 * pow(max(dot(n, h), 0.0), 60.0);
+  }
+  return col;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;                          // (0, 0) bottom-left
+  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;  // centred, y up
+  float e = exp2(u_exposure);
+  float op = u_operator;
+  vec3 hdr;
+  if (uv.y &lt; 0.18) {                           // strips: orange light from 1/8 to 32
+    hdr = vec3(1.0, 0.45, 0.15) * exp2(uv.x * 8.0 - 3.0) * e;
+    float row = floor(uv.y / 0.06);            // bottom ACES, middle Reinhard, top clamp
+    op = 2.0 - row;
+    float tick = (3.0 - u_exposure) / 8.0;     // where the exposed red reaches 1.0
+    if (abs(gl_FragCoord.x - tick * u_resolution.x) &lt; 1.0) { gl_FragColor = vec4(1.0); return; }
+    if (row &gt; 0.5 &amp;&amp; fract(uv.y / 0.06) * 0.06 * u_resolution.y &lt; 1.0) {
+      gl_FragColor = vec4(0.08, 0.08, 0.08, 1.0); return;               // row separator
+    }
+  } else if (uv.y &lt; 0.195) {
+    gl_FragColor = vec4(0.08, 0.08, 0.08, 1.0); return;                 // gap
+  } else {
+    hdr = scene(p) * e;
+    if (u_split &gt; 0.5) {
+      if (abs(gl_FragCoord.x - 0.5 * u_resolution.x) &lt; 1.0) { gl_FragColor = vec4(1.0); return; }
+      if (uv.x &lt; 0.5) op = 0.0;
+    }
+  }
+  if (u_stage &lt; 0.5) { gl_FragColor = vec4(overMap(hdr), 1.0); return; }
+<span class="k">  vec3 mapped = tonemap(hdr, op);</span>
+  if (u_stage &lt; 1.5) { gl_FragColor = vec4(mapped, 1.0); return; }    // linear, not encoded
+  gl_FragColor = vec4(toSrgb(mapped), 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4, on a ColorRect, with the HDR 2D project setting off: the values
+// written to COLOR are shown as they are, so this encodes by hand.
+// In 3D, do not tone map in your own shaders. Set it on the Environment
+// instead: Tonemap &gt; Mode (Linear is the clamp, plus Reinhard, Filmic, ACES,
+// and AgX in newer versions) and Tonemap &gt; Exposure.
+shader_type canvas_item;
+
+uniform float exposure : hint_range(-4.0, 4.0) = 0.0;   // stops
+
+vec3 to_srgb(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    vec3 lo = c * 12.92;
+    vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+    return mix(lo, hi, step(0.0031308, c));
+}
+
+vec3 tonemap(vec3 c, float op) {
+    if (op &lt; 0.5) { return min(c, 1.0); }      // clamp
+    if (op &lt; 1.5) { return c / (1.0 + c); }    // Reinhard
+    vec3 x = min(c, 64.0);                     // ACES fit (Narkowicz)
+    vec3 a = x * (2.51 * x + 0.03);
+    vec3 b = x * (2.43 * x + 0.59) + 0.14;
+    return clamp(a / b, 0.0, 1.0);
+}
+
+void fragment() {
+    float op = floor(UV.y * 3.0);    // UV (0, 0) is the top-left: clamp on top
+    vec3 hdr = vec3(1.0, 0.45, 0.15) * exp2(UV.x * 8.0 - 3.0) * exp2(exposure);
+<span class="k">    COLOR = vec4(to_srgb(tonemap(hdr, op)), 1.0);</span>
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline, Color Space set to Linear, HDR on for the camera.
+// Run it from a script on the camera:
+//   void OnRenderImage(RenderTexture src, RenderTexture dst)
+//   { Graphics.Blit(src, dst, material); }
+// No toSrgb here: in Linear colour space Unity encodes the final output.
+// In URP, use the Tonemapping override on a Volume (None, Neutral, ACES)
+// instead of this shader.
+Shader "GameDevDaily/ToneMap"
+{
+    Properties
+    {
+        _MainTex ("Frame", 2D) = "white" {}
+        _Exposure ("Exposure (stops)", Range(-4, 4)) = 0
+        _Operator ("0 clamp, 1 Reinhard, 2 ACES fit", Range(0, 2)) = 2
+    }
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            float _Exposure;
+            float _Operator;
+
+            float3 Tonemap(float3 c)
+            {
+                if (_Operator &lt; 0.5) return min(c, 1.0);
+                if (_Operator &lt; 1.5) return c / (1.0 + c);
+                float3 x = min(c, 64.0);
+                float3 a = x * (2.51 * x + 0.03);
+                float3 b = x * (2.43 * x + 0.59) + 0.14;
+                return saturate(a / b);
+            }
+
+            float4 frag (v2f_img i) : SV_Target
+            {
+                float3 hdr = tex2D(_MainTex, i.uv).rgb * exp2(_Exposure);
+<span class="k">                return float4(Tonemap(hdr), 1);</span>
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>In a real game, draw the scene into a float canvas, such as <code>love.graphics.newCanvas(w, h, { format = "rgba16f" })</code>, so values above 1 survive, then run this shader over it as the last pass. <code>love.graphics.getCanvasFormats()</code> tells you whether the device supports it.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Clipping before the tone map.</strong> An 8-bit render target stores only 0 to 1, so the result looks exactly like clamp. Render the scene into a float target.</li>
+    <li><strong>Tone mapping twice.</strong> If the engine already tone maps and your shader does too, the frame looks dull and grey. Pick one place.</li>
+    <li><strong>Bloom after the tone map.</strong> Bloom's bright pass needs real HDR values; after the curve, nothing is above 1.</li>
+    <li><strong>Tone mapping the UI.</strong> A white button run through Reinhard comes out at 0.5. Draw UI after the tone mapping pass, on top of the finished frame.</li>
+    <li><strong>Overflow on phones.</strong> <code>mediump</code> is often a 16-bit float with a maximum near 65,000, and the ACES formula squares its input. A sun of 40 at +4 stops is 640; squared, it overflows and the pixel turns into NaN. So the code clamps the input to 64 first, where the curve is already 1.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>The curve is cheap: Reinhard is an add and a divide, the ACES fit a few multiply-adds and a divide per channel. Fold it into the last pass, with the encode, and it is close to free even on a phone. The real cost is the HDR target. A 16-bit float RGBA target takes 8 bytes per pixel, twice an 8-bit one, and on mobile GPUs bandwidth is usually the tightest limit. Packed formats such as R11G11B10 float keep HDR range in 4 bytes by dropping alpha. Automatic exposure, which measures each frame's average brightness, needs extra downsampling passes.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Godot 4's Environment resource has a Tonemap section with a mode, an exposure and a white value. Unity's URP and HDRP have a Tonemapping Volume override; URP offers Neutral and ACES. John Hable's GDC 2010 talk on the HDR lighting of <cite>Uncharted 2</cite> made filmic curves widely known among game developers. Narkowicz's ACES fit is widely copied because it is one line long.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Add a fourth row to the LÖVE program with the <em>extended Reinhard</em> curve, which takes a <dfn>white point</dfn> W, the input that should become exactly 1:</p>
+<pre><code>c * (1 + c / (W * W)) / (1 + c)</code></pre>
+  <ol>
+    <li>Change <code>floor(uv.y * 3.0)</code> to <code>floor(uv.y * 4.0)</code>.</li>
+    <li>In <code>tonemap</code>, before the ACES lines, add a branch for <code>op &gt; 2.5</code> that returns the formula above with <code>W = 4.0</code>, clamped to 1.</li>
+  </ol>
+  <p>You are done when, at exposure 0, the new bottom row turns pure white at 5/8 of the window width (the input there is 2<sup>5 − 3</sup> = 4), and each press of up moves that point left by 1/16 of the width.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Linear light has no upper limit; a screen does. Tone mapping is the curve that bridges them.</li>
+    <li>Exposure is a multiply by 2<sup>stops</sup>, applied before the curve.</li>
+    <li>Clamping flattens bright shading and shifts hues; Reinhard keeps detail but darkens; the ACES fit adds a toe, a shoulder and midtone contrast.</li>
+    <li>Order matters: lighting, bloom, exposure, tone map, encode, then UI.</li>
+    <li>The curve is nearly free. The float render target it needs is the real cost on phones.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, colour grading: adjusting contrast, saturation and tint, or using a lookup table, to give the tone mapped frame its mood.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Erik Reinhard, Michael Stark, Peter Shirley and James Ferwerda, <cite>Photographic Tone Reproduction for Digital Images</cite>, SIGGRAPH 2002.</li>
+    <li>Krzysztof Narkowicz, <cite>ACES Filmic Tone Mapping Curve</cite>, blog post.</li>
+    <li>John Hable, <cite>Uncharted 2: HDR Lighting</cite>, Game Developers Conference 2010.</li>
+    <li>Godot documentation, <cite>Environment and post-processing</cite>, the Tonemap section.</li>
+    <li>Unity documentation, <cite>Tonemapping</cite> Volume override for URP.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform float u_exposure;   // stops: light is multiplied by 2^u_exposure",
+    "uniform float u_operator;   // 0 clamp, 1 Reinhard, 2 ACES fit",
+    "uniform float u_stage;      // 0 which pixels are over 1, 1 tone mapped (linear), 2 final",
+    "uniform float u_split;      // 1: the left half of the scene uses clamp",
+    "",
+    "vec3 toSrgb(vec3 c) {       // amount of light -> stored sRGB value",
+    "  c = clamp(c, 0.0, 1.0);",
+    "  vec3 lo = c * 12.92;",
+    "  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;",
+    "  return mix(lo, hi, step(0.0031308, c));",
+    "}",
+    "",
+    "vec3 tonemap(vec3 c, float op) {",
+    "  if (op < 0.5) return min(c, 1.0);            // clamp",
+    "  if (op < 1.5) return c / (1.0 + c);          // Reinhard",
+    "  vec3 x = min(c, 64.0);                       // ACES fit (Narkowicz)",
+    "  vec3 a = x * (2.51 * x + 0.03);",
+    "  vec3 b = x * (2.43 * x + 0.59) + 0.14;",
+    "  return clamp(a / b, 0.0, 1.0);",
+    "}",
+    "",
+    "vec3 overMap(vec3 c) {                         // which pixels are above 1?",
+    "  float m = max(c.r, max(c.g, c.b));",
+    "  if (m <= 1.0) return vec3(0.7) * toSrgb(vec3(m));   // fits: grey",
+    "  if (m < 2.0) return vec3(1.0, 0.9, 0.2);     // 1 to 2: yellow",
+    "  if (m < 4.0) return vec3(1.0, 0.5, 0.1);     // 2 to 4: orange",
+    "  if (m < 8.0) return vec3(0.9, 0.1, 0.1);     // 4 to 8: red",
+    "  return vec3(0.8, 0.2, 0.9);                  // 8 and up: magenta",
+    "}",
+    "",
+    "vec3 scene(vec2 p) {                           // HDR light, linear, no upper limit",
+    "  vec3 sunCol = vec3(1.0, 0.85, 0.6) * 4.0;    // sunlight falling on surfaces",
+    "  vec3 ambient = vec3(0.25, 0.3, 0.45);        // light from the sky",
+    "  vec3 col;",
+    "  if (p.y > -0.08) {                           // sky",
+    "    float t = clamp((p.y + 0.08) / 0.58, 0.0, 1.0);",
+    "    col = mix(vec3(2.2, 1.2, 0.6), vec3(0.1, 0.18, 0.42), sqrt(t));",
+    "    float d = length(p - vec2(0.32, 0.05));",
+    "    col += vec3(3.0, 1.6, 0.7) * exp(-d * 14.0);   // glow around the sun",
+    "    if (d < 0.045) col = vec3(40.0, 34.0, 24.0);   // the sun itself",
+    "  } else {                                     // ground",
+    "    col = vec3(0.2, 0.22, 0.14) * (sunCol * 0.3 + ambient);",
+    "  }",
+    "  vec2 q = p - vec2(-0.3, -0.12);              // red ball",
+    "  float r = 0.17;",
+    "  if (dot(q, q) < r * r) {",
+    "    vec3 n = vec3(q / r, sqrt(max(1.0 - dot(q, q) / (r * r), 0.0)));",
+    "    vec3 l = normalize(vec3(0.8, 0.35, 0.5));  // towards the sun",
+    "    vec3 h = normalize(l + vec3(0.0, 0.0, 1.0));",
+    "    vec3 albedo = vec3(0.8, 0.12, 0.08);",
+    "    col = albedo * (sunCol * max(dot(n, l), 0.0) + ambient * (0.5 + 0.5 * n.y));",
+    "    col += sunCol * 0.5 * pow(max(dot(n, h), 0.0), 60.0);",
+    "  }",
+    "  return col;",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;                          // (0, 0) bottom-left",
+    "  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;  // centred, y up",
+    "  float e = exp2(u_exposure);",
+    "  float op = u_operator;",
+    "  vec3 hdr;",
+    "  if (uv.y < 0.18) {                           // strips: orange light from 1/8 to 32",
+    "    hdr = vec3(1.0, 0.45, 0.15) * exp2(uv.x * 8.0 - 3.0) * e;",
+    "    float row = floor(uv.y / 0.06);            // bottom ACES, middle Reinhard, top clamp",
+    "    op = 2.0 - row;",
+    "    float tick = (3.0 - u_exposure) / 8.0;     // where the exposed red reaches 1.0",
+    "    if (abs(gl_FragCoord.x - tick * u_resolution.x) < 1.0) { gl_FragColor = vec4(1.0); return; }",
+    "    if (row > 0.5 && fract(uv.y / 0.06) * 0.06 * u_resolution.y < 1.0) {",
+    "      gl_FragColor = vec4(0.08, 0.08, 0.08, 1.0); return;               // row separator",
+    "    }",
+    "  } else if (uv.y < 0.195) {",
+    "    gl_FragColor = vec4(0.08, 0.08, 0.08, 1.0); return;                 // gap",
+    "  } else {",
+    "    hdr = scene(p) * e;",
+    "    if (u_split > 0.5) {",
+    "      if (abs(gl_FragCoord.x - 0.5 * u_resolution.x) < 1.0) { gl_FragColor = vec4(1.0); return; }",
+    "      if (uv.x < 0.5) op = 0.0;",
+    "    }",
+    "  }",
+    "  if (u_stage < 0.5) { gl_FragColor = vec4(overMap(hdr), 1.0); return; }",
+    "  vec3 mapped = tonemap(hdr, op);",
+    "  if (u_stage < 1.5) { gl_FragColor = vec4(mapped, 1.0); return; }    // linear, not encoded",
+    "  gl_FragColor = vec4(toSrgb(mapped), 1.0);",
+    "}"
+  ].join("\n");
+
+  var opNames = ['Clamp', 'Reinhard', 'ACES fit'];
+  var handles = [];
+  var ui = DemoKit.controls('[data-demo="tonemap"]');
+
+  function changed() {
+    for (var i = 0; i < handles.length; i++) handles[i].redraw();
+    updateReadout();
+  }
+
+  var operator = ui.select({
+    label: 'Curve',
+    options: [
+      { value: '0', label: 'Clamp (no tone mapping)' },
+      { value: '1', label: 'Reinhard' },
+      { value: '2', label: 'ACES fit' }
+    ],
+    value: '0',
+    onChange: changed
+  });
+  var exposure = ui.slider({ label: 'Exposure', min: -4, max: 4, step: 0.25, value: 0, unit: ' stops', onInput: changed });
+  var split = ui.toggle({ label: 'Compare: clamp on the left half', value: false, onChange: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Which pixels are above 1 (before the curve)' },
+      { value: '1', label: '2. Tone mapped, not yet encoded' },
+      { value: '2', label: '3. Final: tone mapped and encoded' }
+    ],
+    value: '2',
+    onChange: changed
+  });
+  var readout = ui.readout({ label: 'Stored value on screen' });
+
+  // The same maths as the shader, for the graph and the readout.
+  function curve(op, x) {
+    if (op === 0) return Math.min(x, 1);
+    if (op === 1) return x / (1 + x);
+    x = Math.min(x, 64);
+    var v = x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14);
+    return Math.min(Math.max(v, 0), 1);
+  }
+  function toSrgb(c) {
+    c = Math.min(Math.max(c, 0), 1);
+    return c < 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  }
+
+  var markers = [
+    { name: 'grey', value: 0.18 },
+    { name: 'sky', value: 2.2 },
+    { name: 'sun', value: 40 }
+  ];
+
+  function updateReadout() {
+    var op = Number(operator.value);
+    var e = Math.pow(2, exposure.value);
+    var parts = markers.map(function (m) {
+      return m.name + ' ' + m.value + ' → ' + toSrgb(curve(op, m.value * e)).toFixed(2);
+    });
+    readout.set(opNames[op] + ': ' + parts.join(' · '));
+  }
+
+  handles.push(DemoKit.shader('#tonemap-scene', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 220,
+    maxHeight: 420,
+    animate: false,
+    label: 'Live shader of an HDR sunset: a very bright sun, an orange sky, green ground and a red ball lit by the sun, tone mapped with the chosen curve. Three strips at the bottom show a rising orange light through clamp, Reinhard and the ACES fit.',
+    uniforms: {
+      u_exposure: function () { return exposure.value; },
+      u_operator: function () { return Number(operator.value); },
+      u_stage: function () { return Number(stage.value); },
+      u_split: function () { return split.value ? 1 : 0; }
+    }
+  }));
+
+  handles.push(DemoKit.canvas('#tonemap-curve', {
+    height: 240,
+    animate: false,
+    label: 'Graph of the three tone mapping curves, output from 0 to 1 against input from 0 to 8, with the chosen curve in bold and dots for mid grey, the sky and the sun after exposure.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var L = 40, R = 16, T = 28, B = 36;
+      var w = Math.max(10, s.width - L - R);
+      var h = Math.max(10, s.height - T - B);
+      var xMax = 8;
+      var op = Number(operator.value);
+      var e = Math.pow(2, exposure.value);
+      function X(v) { return L + v / xMax * w; }
+      function Y(v) { return T + (1 - v) * h; }
+
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = c.line;
+      ctx.fillStyle = c.ink2;
+      ctx.textBaseline = 'alphabetic';
+
+      ctx.textAlign = 'center';
+      [0, 1, 2, 4, 8].forEach(function (v) {
+        ctx.beginPath();
+        ctx.moveTo(X(v), T);
+        ctx.lineTo(X(v), T + h);
+        ctx.stroke();
+        ctx.fillText(String(v), X(v), T + h + 16);
+      });
+      ctx.textAlign = 'right';
+      [0, 0.5, 1].forEach(function (v) {
+        ctx.beginPath();
+        ctx.moveTo(L, Y(v));
+        ctx.lineTo(L + w, Y(v));
+        ctx.stroke();
+        ctx.fillText(String(v), L - 6, Y(v) + 4);
+      });
+
+      ctx.textAlign = 'left';
+      ctx.fillText('output (linear)', L, 16);
+      ctx.textAlign = 'right';
+      ctx.fillText('input after exposure', L + w, T + h + 32);
+      ctx.fillStyle = c.topic;
+      ctx.fillText('bold: ' + opNames[op], L + w, 16);
+
+      for (var pass = 0; pass < 2; pass++) {
+        for (var k = 0; k < 3; k++) {
+          var chosen = k === op;
+          if ((pass === 0) === chosen) continue;   // faint curves first, chosen on top
+          ctx.strokeStyle = chosen ? c.topic : c.ink3;
+          ctx.lineWidth = chosen ? 3 : 1.5;
+          ctx.beginPath();
+          for (var i = 0; i <= 200; i++) {
+            var x = i / 200 * xMax;
+            var px = X(x), py = Y(curve(k, x));
+            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+      }
+
+      ctx.textAlign = 'center';
+      markers.forEach(function (m, idx) {
+        var v = m.value * e;
+        var off = v > xMax;
+        var px = X(Math.min(v, xMax));
+        var py = Y(curve(op, v));
+        ctx.fillStyle = c.ink;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        var label = m.name + (off ? ' ›' : '');
+        var ly = py < T + h / 2 ? py + 18 + idx * 14 : py - 10 - idx * 14;
+        var lx = Math.min(Math.max(px, L + 22), L + w - 22);
+        ctx.fillText(label, lx, ly);
+      });
+    }
+  }));
+
+  changed();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Broad phase and narrow phase: finding collisions without testing every pair · Game Dev Daily</title>
+<meta name="description" content="How physics engines use a grid or a tree to find likely pairs cheaply before running exact shape tests, and what Godot and Unity use inside.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-06">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Broad phase and narrow phase: finding collisions without testing every pair</h1>
+  <p class="lede">How physics engines use a grid or a tree to find likely pairs cheaply before running exact shape tests, and what Godot and Unity use inside.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your bullet hell runs fine with fifty bullets. At five hundred the frame rate collapses, and the profiler blames collision. Nothing about each bullet got more expensive. What grew was the number of pairs: ten times the bullets means about a hundred times the pairs, and a naive loop tests every one of them.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Two questions, asked in two passes</h2>
+  <p>With <em>n</em> objects there are <em>n</em>(<em>n</em> &minus; 1) / 2 possible pairs. For 120 objects that is 7,140 pairs; for 500 it is 124,750. Almost all of those pairs are far apart, so almost all of that work answers "no".</p>
+  <p>Engines split collision detection into two passes so that the expensive question is asked rarely:</p>
+  <ol>
+    <li>The <dfn>broad phase</dfn> asks a cheap, rough question about every object: which others are <em>near</em> it? It works on <dfn>bounding boxes</dfn> (the smallest axis-aligned rectangle around a shape) and a spatial structure that groups objects by where they are. Its output is a list of <dfn>candidate pairs</dfn>. It may include pairs that turn out not to touch, but it must never leave out a pair that does.</li>
+    <li>The <dfn>narrow phase</dfn> runs the exact shape test on each candidate pair only. For two circles that is one distance check. For two polygons or a capsule against a mesh it is much more work, which is why skipping pairs matters so much.</li>
+  </ol>
+  <p>Pairs that pass become <dfn>contacts</dfn>, which go to the solver and to your collision callbacks.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 210" role="img" aria-label="A pipeline of four boxes joined by arrows. 120 bodies give 7,140 possible pairs. The broad phase, using bounding boxes and a grid or tree, reduces them to about 180 candidate pairs. The narrow phase, using exact shape tests, keeps about 20 contacts. Contacts go to the solver and callbacks.">
+      <rect class="d-box" x="10" y="50" width="120" height="76" rx="8"/>
+      <text class="d-text" x="70" y="80" text-anchor="middle">All bodies</text>
+      <text class="d-mono" x="70" y="104" text-anchor="middle">120</text>
+      <path class="d-stroke" d="M130 88 H170 M164 83 L170 88 L164 93"/>
+      <rect class="d-accent-soft" x="172" y="50" width="136" height="76" rx="8"/>
+      <text class="d-text" x="240" y="80" text-anchor="middle">Broad phase</text>
+      <text class="d-muted" x="240" y="104" text-anchor="middle">boxes + grid/tree</text>
+      <path class="d-stroke" d="M308 88 H346 M340 83 L346 88 L340 93"/>
+      <rect class="d-accent-soft" x="348" y="50" width="136" height="76" rx="8"/>
+      <text class="d-text" x="416" y="80" text-anchor="middle">Narrow phase</text>
+      <text class="d-muted" x="416" y="104" text-anchor="middle">exact shapes</text>
+      <path class="d-stroke" d="M484 88 H522 M516 83 L522 88 L516 93"/>
+      <rect class="d-box" x="524" y="50" width="106" height="76" rx="8"/>
+      <text class="d-text" x="577" y="80" text-anchor="middle">Solver and</text>
+      <text class="d-text" x="577" y="100" text-anchor="middle">callbacks</text>
+      <text class="d-muted" x="150" y="36" text-anchor="middle">7,140 pairs</text>
+      <text class="d-label" x="328" y="36" text-anchor="middle">~180 candidates</text>
+      <text class="d-label" x="504" y="36" text-anchor="middle">~20 contacts</text>
+      <text class="d-muted" x="240" y="156" text-anchor="middle">cheap per object,</text>
+      <text class="d-muted" x="240" y="174" text-anchor="middle">may say "maybe"</text>
+      <text class="d-muted" x="416" y="156" text-anchor="middle">costly per pair,</text>
+      <text class="d-muted" x="416" y="174" text-anchor="middle">says yes or no</text>
+    </svg>
+    <figcaption>Each stage hands a much shorter list to the next. The numbers are typical for the demo below at its starting settings: 120 circles in a uniform grid with 48 pixel cells.</figcaption>
+  </figure>
+
+  <h3>Three ways to find neighbours</h3>
+  <p><strong>Brute force</strong> skips the broad phase and sends every pair on. With a few dozen objects this is fine, and there is no structure to maintain.</p>
+  <p>A <dfn>uniform grid</dfn> (often called a spatial hash when the cells are stored in a hash table) cuts the world into equal square cells. Each object is written into every cell its bounding box covers, and only objects sharing a cell are paired. It is simple and fast when objects are similar in size and spread out. Its weakness is choosing the cell size.</p>
+  <p>A <dfn>quadtree</dfn> starts with one cell for the whole world and splits a cell into four only when it holds too many objects. Crowded areas get small cells, empty areas stay as one big cell, so it copes with uneven crowds without you choosing a size.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 220" role="img" aria-label="The same nine circles shown twice. On the left a uniform grid of equal cells covers the area, including many empty cells. On the right a quadtree has split only the crowded top left corner into smaller cells, leaving the empty areas as large cells.">
+      <text class="d-label" x="20" y="22">Uniform grid</text>
+      <rect class="d-box" x="20" y="34" width="280" height="168"/>
+      <path class="d-thin" d="M76 34 V202 M132 34 V202 M188 34 V202 M244 34 V202 M20 90 H300 M20 146 H300"/>
+      <text class="d-label" x="340" y="22">Quadtree</text>
+      <rect class="d-box" x="340" y="34" width="280" height="168"/>
+      <path class="d-thin" d="M480 34 V202 M340 118 H620 M410 34 V118 M340 76 H480 M375 34 V76 M340 55 H410"/>
+      <g class="d-accent-fill">
+        <circle cx="38" cy="46" r="6"/><circle cx="58" cy="50" r="5"/><circle cx="48" cy="66" r="6"/>
+        <circle cx="90" cy="52" r="5"/><circle cx="64" cy="80" r="6"/><circle cx="110" cy="70" r="5"/>
+        <circle cx="230" cy="170" r="7"/><circle cx="150" cy="160" r="6"/><circle cx="270" cy="60" r="6"/>
+        <circle cx="358" cy="46" r="6"/><circle cx="378" cy="50" r="5"/><circle cx="368" cy="66" r="6"/>
+        <circle cx="410" cy="52" r="5"/><circle cx="384" cy="80" r="6"/><circle cx="430" cy="70" r="5"/>
+        <circle cx="550" cy="170" r="7"/><circle cx="470" cy="160" r="6"/><circle cx="590" cy="60" r="6"/>
+      </g>
+    </svg>
+    <figcaption>The grid spends the same effort on empty and crowded space. The quadtree only subdivides where objects pile up. A circle on a cell border goes into every cell it touches in both.</figcaption>
+  </figure>
+
+  <p>Real engines mostly use a fourth option, a <dfn>bounding volume hierarchy</dfn> (BVH): a tree of boxes where each parent box encloses its children's boxes. Instead of fixed cells it groups nearby objects, and it can be updated as objects move rather than rebuilt every step. We will come back to it under "In real games".</p>
+
+  <div class="callout">
+    <p class="callout-title">Who owns what</p>
+    <p>In Godot and Unity the broad phase belongs to the physics engine. It runs inside the physics step, before your collision signals or callbacks fire, and you never call it. What you control is what you feed it: how many bodies, how large their boxes are, and which layers they scan.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Circles drift around and turn red when they truly overlap. Switch the method between <strong>Brute force</strong>, <strong>Uniform grid</strong> and <strong>Quadtree</strong> and watch the pair checks counter. Click or tap a circle (or use the arrow keys after clicking the canvas) to see the others it is tested against. Then raise the circle count to 300 and drag the cell size to its extremes, watching both the pair checks and the insertions.</p>
+  <p>Notice that the touching count never changes when you switch method. A broad phase changes how much work is done, never the answer.</p>
+
+  <figure class="demo wide" data-demo="broad-phase">
+    <canvas id="broad-phase"></canvas>
+    <figcaption>Lines join the selected circle to every candidate partner the broad phase gives it. The model leaves out collision response (circles pass through each other), and it rebuilds the grid or tree from scratch every frame, where real engines update theirs incrementally.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua builds the demo's uniform grid with the same numbers: 120 circles, radii from 4 to 10 pixels, speeds from 20 to 60 pixels per second, and 48 pixel cells. <code>broadPhase</code> returns each candidate pair once, even when two circles share several cells. <code>narrowPhase</code> is the exact test. The Godot and Unity tabs show the same work done by the engine: you add shapes and ask questions, and the broad phase runs behind the query.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Broad phase with a uniform grid, narrow phase with exact circle tests.</span>
+local N, CELL = 120, 48
+local W, H = 640, 360
+local circles = {}
+local checks, touching = 0, 0
+
+function love.load()
+  love.window.setMode(W, H)
+  love.math.setRandomSeed(7)
+  for i = 1, N do
+    local angle = love.math.random() * 2 * math.pi
+    local speed = love.math.random(20, 60)
+    local r = love.math.random(4, 10)
+    circles[i] = { id = i, r = r, hit = false,
+      x = love.math.random(r, W - r), y = love.math.random(r, H - r),
+      vx = math.cos(angle) * speed, vy = math.sin(angle) * speed }
+  end
+end
+
+local function broadPhase()                 <span class="c">-- returns a list of candidate pairs</span>
+  local cells = {}
+  for _, c in ipairs(circles) do            <span class="c">-- write c into every cell its box covers</span>
+    for cx = math.floor((c.x - c.r) / CELL), math.floor((c.x + c.r) / CELL) do
+      for cy = math.floor((c.y - c.r) / CELL), math.floor((c.y + c.r) / CELL) do
+        local key = cy * 1000 + cx
+        cells[key] = cells[key] or {}
+        table.insert(cells[key], c)
+      end
+    end
+  end
+  local candidates, seen = {}, {}
+  for _, list in pairs(cells) do            <span class="c">-- only objects sharing a cell are paired</span>
+    for i = 1, #list - 1 do
+      for j = i + 1, #list do
+        local a, b = list[i], list[j]
+        if a.id &gt; b.id then a, b = b, a end
+<span class="k">        local key = a.id * 10000 + b.id       -- a pair in two cells counts once
+        if not seen[key] then
+          seen[key] = true
+          table.insert(candidates, { a, b })
+        end</span>
+      end
+    end
+  end
+  return candidates
+end
+
+local function narrowPhase(a, b)            <span class="c">-- the exact test: do the circles overlap?</span>
+  local dx, dy, rr = a.x - b.x, a.y - b.y, a.r + b.r
+  return dx * dx + dy * dy &lt; rr * rr
+end
+
+function love.update(dt)
+  for _, c in ipairs(circles) do
+    c.x = c.x + c.vx * dt
+    c.y = c.y + c.vy * dt
+    if c.x &lt; c.r or c.x &gt; W - c.r then c.vx = -c.vx end
+    if c.y &lt; c.r or c.y &gt; H - c.r then c.vy = -c.vy end
+    c.x = math.max(c.r, math.min(W - c.r, c.x))
+    c.y = math.max(c.r, math.min(H - c.r, c.y))
+    c.hit = false
+  end
+  local candidates = broadPhase()
+  checks, touching = #candidates, 0
+  for _, pair in ipairs(candidates) do
+<span class="k">    if narrowPhase(pair[1], pair[2]) then</span>
+      pair[1].hit, pair[2].hit = true, true
+      touching = touching + 1
+    end
+  end
+end
+
+function love.draw()
+  for _, c in ipairs(circles) do
+    if c.hit then love.graphics.setColor(0.85, 0.25, 0.2) else love.graphics.setColor(0.3, 0.5, 0.85) end
+    love.graphics.circle("fill", c.x, c.y, c.r)
+  end
+  love.graphics.setColor(1, 1, 1)
+  love.graphics.print("pair checks " .. checks .. "   touching " .. touching
+    .. "   brute force " .. N * (N - 1) / 2, 8, 8)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. New scene, Node2D root, attach this script and run.</span>
+<span class="c"># Turn on Debug &gt; Visible Collision Shapes to see the circles.</span>
+extends Node2D
+
+const N := 120
+var overlaps := 0
+
+func _ready() -&gt; void:
+    var rng := RandomNumberGenerator.new()
+    rng.seed = 7
+    for i in N:
+        var circle := CircleShape2D.new()
+        circle.radius = rng.randf_range(4.0, 10.0)
+        var shape := CollisionShape2D.new()
+        shape.shape = circle
+        var area := Area2D.new()
+        area.add_child(shape)
+        area.position = Vector2(rng.randf_range(10, 630), rng.randf_range(10, 350))
+        <span class="c"># The engine's broad and narrow phase decide when this fires.</span>
+        area.area_entered.connect(func(_other): overlaps += 1)
+        add_child(area)
+
+func _physics_process(_delta: float) -&gt; void:
+    <span class="c"># A shape query goes through the same broad phase, then the exact test.</span>
+    var probe := CircleShape2D.new()
+    probe.radius = 48.0
+    var query := PhysicsShapeQueryParameters2D.new()
+    query.shape = probe
+    query.transform = Transform2D(0.0, get_global_mouse_position())
+    query.collide_with_areas = true          <span class="c"># queries skip areas by default</span>
+<span class="k">    var hits := get_world_2d().direct_space_state.intersect_shape(query, 32)</span>
+    if Engine.get_physics_frames() % 60 == 0:
+        print(hits.size(), " under the mouse, ", overlaps, " area overlaps reported")</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 or 2022 LTS. Add to an empty GameObject in a 2D scene and press Play.</span>
+using UnityEngine;
+
+public class BroadPhaseProbe : MonoBehaviour
+{
+    const int N = 120;
+    const float PixelsPerUnit = 50f;   <span class="c">// the demo's 640 x 360 area becomes 12.8 x 7.2 units</span>
+    int lastCount = -1;
+
+    void Start()
+    {
+        Random.InitState(7);
+        for (int i = 0; i &lt; N; i++)
+        {
+            var go = new GameObject("Circle " + i);
+            go.transform.position = new Vector2(Random.Range(10f, 630f), Random.Range(10f, 350f)) / PixelsPerUnit;
+            var circle = go.AddComponent&lt;CircleCollider2D&gt;();
+            circle.radius = Random.Range(4f, 10f) / PixelsPerUnit;
+        }
+    }
+
+    void FixedUpdate()
+    {
+        <span class="c">// Sweep the probe in a slow circle over the field.</span>
+        Vector2 centre = new Vector2(6.4f, 3.6f) + new Vector2(Mathf.Cos(Time.time), Mathf.Sin(Time.time)) * 2.5f;
+        transform.position = centre;
+        <span class="c">// The 2D physics engine's tree finds colliders whose boxes overlap the probe,</span>
+        <span class="c">// then the exact circle test keeps only the real overlaps.</span>
+<span class="k">        Collider2D[] hits = Physics2D.OverlapCircleAll(centre, 48f / PixelsPerUnit);</span>
+        if (hits.Length != lastCount)
+        {
+            lastCount = hits.Length;
+            Debug.Log(hits.Length + " colliders inside the probe");
+        }
+    }
+
+    void OnDrawGizmos()
+    {
+        Gizmos.DrawWireSphere(transform.position, 48f / PixelsPerUnit);
+    }
+}</code></pre>
+  </div>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>A wrong cell size.</strong> Cells much larger than your objects put dozens in one cell and you are back to brute force inside it. Cells much smaller than your objects cut pair checks further, but each object lands in many cells, so insertions and cell bookkeeping grow instead; with moving objects that work is repeated every step. A cell somewhat larger than a typical object is a common starting point. The demo shows both costs: pair checks, and insertions under Broad phase structure.</li>
+    <li><strong>Counting a pair twice.</strong> Two circles that straddle the same border share two or four cells. Without the <code>seen</code> table they are tested, and reported, more than once.</li>
+    <li><strong>One giant shape.</strong> A single collider covering the whole level, or a huge trigger area for "is the player in the level", overlaps every cell or every tree node and becomes a candidate with everything. Split large static geometry into pieces, and use small triggers.</li>
+    <li><strong>Treating candidates as contacts.</strong> The broad phase only says "maybe". If you write your own, never fire gameplay events from it. In the engines, signals and callbacks only fire after the exact test.</li>
+    <li><strong>Filtering too late.</strong> Collision layers and masks are checked when pairs are formed, before the exact test. Filtering the same thing inside your callback means every unwanted pair already paid for the narrow phase.</li>
+    <li><strong>Allocating per query.</strong> Queries that return a fresh array, such as <code>Physics2D.OverlapCircleAll</code>, create garbage every call. Unity also offers overloads that fill a list you pass in; use them for queries that run every step.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Unity's 2D physics is built on Box2D, Erin Catto's open source library. Box2D's broad phase is a dynamic tree of bounding boxes, a BVH. Each box in the tree is enlarged slightly beyond its shape, so a body that moves a little stays inside its old box and the tree does not need to change. Unity's 3D physics uses NVIDIA PhysX, and the 3D Physics project settings include a Broadphase Type option that chooses between a sweep and prune method (sorting box edges along an axis and pairing boxes whose ranges overlap) and box pruning variants.</p>
+  <p>Godot 4's built-in physics engine uses a BVH for its broad phase in 2D and 3D. Since Godot 4.4, 3D projects can also switch to Jolt Physics, whose broad phase is a tree with four children per node; despite the similar name, that is a bounding volume tree, not the subdivide-into-quadrants quadtree of the demo.</p>
+  <p>Raycasts and overlap queries walk the same structure before testing exact shapes, just as the culling lesson's grid did for visibility.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Take the Lua above (or any scene where many objects test against each other) and add a counter for pair checks per frame. Raise the object count from 100 to 400, first with brute force and then with the grid, and note both counts each time. Then try cells of 12, 48 and 200 pixels at 400 objects, and count cell insertions as well as pair checks.</p>
+  <p>You are done when you can say how the brute force count grows when objects quadruple (about sixteen times), and which cell size gives the best balance between pair checks and insertions for your objects.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Pairs grow with the square of the object count, so testing every pair stops scaling quickly.</li>
+    <li>The broad phase uses bounding boxes and a spatial structure to produce candidate pairs. It may include false positives but must never miss a real pair.</li>
+    <li>The narrow phase runs the exact, expensive shape test only on those candidates, and only its results reach the solver and your callbacks.</li>
+    <li>Grids suit many similar, spread-out objects; quadtrees and BVHs adapt to uneven crowds. Box2D (Unity 2D) and Godot's physics both use a BVH.</li>
+    <li>You influence the broad phase through what you give it: fewer bodies, sensible sizes and correct layers.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we look at what happens between two steps: why fast objects tunnel through thin walls, and how continuous collision detection stops it.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Christer Ericson, <cite>Real-Time Collision Detection</cite> (Morgan Kaufmann, 2005), the chapters on bounding volume hierarchies and spatial partitioning.</li>
+    <li>Erin Catto, <cite>Box2D documentation</cite>, the section on the dynamic tree and broad phase.</li>
+    <li>Godot Engine documentation, <cite>Physics introduction</cite> and the class reference for <cite>PhysicsDirectSpaceState2D</cite>.</li>
+    <li>Unity Manual, the <cite>Physics</cite> project settings reference, and the scripting reference for <cite>Physics2D.OverlapCircleAll</cite>.</li>
+    <li>Jorrit Rouwe, <cite>Jolt Physics documentation</cite>, the architecture section on the broad phase.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // Same numbers as the Lua: radii 4..10 px, speeds 20..60 px/s, default 120 circles, 48 px cells.
+  var MAX_N = 300;
+  var MAX_DEPTH = 6;
+  var LINE_CAP = 3000;
+
+  var all = [];
+  var W = 640, H = 360;
+  var seeded = false;
+
+  function seedCircles() {
+    var rng = DemoKit.rng(7);
+    all = [];
+    for (var i = 0; i < MAX_N; i++) {
+      var angle = rng() * Math.PI * 2;
+      var speed = 20 + Math.floor(rng() * 41);
+      var r = 4 + Math.floor(rng() * 7);
+      all.push({
+        id: i, r: r, hit: false,
+        x: r + rng() * Math.max(1, W - 2 * r),
+        y: r + rng() * Math.max(1, H - 2 * r),
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed
+      });
+    }
+    seeded = true;
+  }
+
+  var ui = DemoKit.controls('[data-demo="broad-phase"]');
+  var method = ui.select({
+    label: 'Method',
+    options: [
+      { value: 'brute', label: 'Brute force' },
+      { value: 'grid', label: 'Uniform grid' },
+      { value: 'quad', label: 'Quadtree' }
+    ],
+    value: 'grid'
+  });
+  var count = ui.slider({ label: 'Circles', min: 10, max: MAX_N, step: 10, value: 120,
+    onInput: function () { if (selected >= count.value) selected = 0; } });
+  var cellSize = ui.slider({ label: 'Grid cell size', min: 12, max: 200, step: 4, value: 48, unit: ' px' });
+  var capacity = ui.slider({ label: 'Quadtree leaf capacity', min: 2, max: 16, step: 1, value: 6 });
+  var showAll = ui.toggle({ label: 'Draw all candidate pairs', value: false });
+  ui.button({ label: 'Select next circle', onClick: function () { selected = (selected + 1) % count.value; } });
+  var outChecks = ui.readout({ label: 'Pair checks (narrow phase)' });
+  var outBrute = ui.readout({ label: 'Brute force would check' });
+  var outTouch = ui.readout({ label: 'Touching pairs' });
+  var outStruct = ui.readout({ label: 'Broad phase structure' });
+
+  var selected = 0;
+  var candidates = [];   // flat array: a0, b0, a1, b1, ...
+  var leaves = [];       // quadtree leaves for drawing: {x, y, w, h, items}
+  var gridCells = null;  // Map key -> array, for drawing selected cells
+  var touching = 0;
+
+  function active() { return all.slice(0, count.value); }
+
+  function addPairsFromList(list, seen) {
+    for (var i = 0; i < list.length - 1; i++) {
+      for (var j = i + 1; j < list.length; j++) {
+        var a = list[i], b = list[j];
+        if (a.id > b.id) { var t = a; a = b; b = t; }
+        var key = a.id * 1024 + b.id;
+        if (!seen.has(key)) {
+          seen.add(key);
+          candidates.push(a, b);
+        }
+      }
+    }
+  }
+
+  function bruteForce(list) {
+    for (var i = 0; i < list.length - 1; i++) {
+      for (var j = i + 1; j < list.length; j++) candidates.push(list[i], list[j]);
+    }
+    return 'none, every pair is sent on';
+  }
+
+  function gridPhase(list) {
+    var cell = cellSize.value;
+    var cells = new Map();
+    var inserts = 0;
+    list.forEach(function (c) {
+      var x0 = Math.floor((c.x - c.r) / cell), x1 = Math.floor((c.x + c.r) / cell);
+      var y0 = Math.floor((c.y - c.r) / cell), y1 = Math.floor((c.y + c.r) / cell);
+      for (var cx = x0; cx <= x1; cx++) {
+        for (var cy = y0; cy <= y1; cy++) {
+          var key = cy * 1000 + cx;
+          var arr = cells.get(key);
+          if (!arr) { arr = []; cells.set(key, arr); }
+          arr.push(c);
+          inserts++;
+        }
+      }
+    });
+    var seen = new Set();
+    cells.forEach(function (arr) { addPairsFromList(arr, seen); });
+    gridCells = cells;
+    return cells.size + ' cells used, ' + inserts + ' insertions';
+  }
+
+  function overlapsRect(c, n) {
+    return c.x - c.r < n.x + n.w && c.x + c.r > n.x && c.y - c.r < n.y + n.h && c.y + c.r > n.y;
+  }
+
+  function qInsert(node, c, stats) {
+    if (node.kids) {
+      for (var k = 0; k < 4; k++) if (overlapsRect(c, node.kids[k])) qInsert(node.kids[k], c, stats);
+      return;
+    }
+    node.items.push(c);
+    stats.inserts++;
+    if (node.items.length > capacity.value && node.depth < MAX_DEPTH) {
+      var hw = node.w / 2, hh = node.h / 2, d = node.depth + 1;
+      node.kids = [
+        { x: node.x, y: node.y, w: hw, h: hh, depth: d, items: [], kids: null },
+        { x: node.x + hw, y: node.y, w: hw, h: hh, depth: d, items: [], kids: null },
+        { x: node.x, y: node.y + hh, w: hw, h: hh, depth: d, items: [], kids: null },
+        { x: node.x + hw, y: node.y + hh, w: hw, h: hh, depth: d, items: [], kids: null }
+      ];
+      var old = node.items;
+      node.items = [];
+      for (var i = 0; i < old.length; i++) {
+        for (var k2 = 0; k2 < 4; k2++) if (overlapsRect(old[i], node.kids[k2])) qInsert(node.kids[k2], old[i], stats);
+      }
+    }
+  }
+
+  function qCollect(node, out, stats) {
+    if (node.depth > stats.depth) stats.depth = node.depth;
+    if (node.kids) { node.kids.forEach(function (k) { qCollect(k, out, stats); }); return; }
+    out.push(node);
+  }
+
+  function quadPhase(list) {
+    var root = { x: 0, y: 0, w: W, h: H, depth: 0, items: [], kids: null };
+    var stats = { inserts: 0, depth: 0 };
+    list.forEach(function (c) { qInsert(root, c, stats); });
+    leaves = [];
+    qCollect(root, leaves, stats);
+    var seen = new Set();
+    leaves.forEach(function (leaf) { addPairsFromList(leaf.items, seen); });
+    return leaves.length + ' leaves, depth ' + stats.depth;
+  }
+
+  function step(dt) {
+    var list = active();
+    list.forEach(function (c) {
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      if (c.x < c.r || c.x > W - c.r) c.vx = -c.vx;
+      if (c.y < c.r || c.y > H - c.r) c.vy = -c.vy;
+      c.x = Math.max(c.r, Math.min(W - c.r, c.x));
+      c.y = Math.max(c.r, Math.min(H - c.r, c.y));
+      c.hit = false;
+    });
+    candidates = [];
+    gridCells = null;
+    leaves = [];
+    var info;
+    if (method.value === 'brute') info = bruteForce(list);
+    else if (method.value === 'grid') info = gridPhase(list);
+    else info = quadPhase(list);
+
+    touching = 0;
+    for (var i = 0; i < candidates.length; i += 2) {
+      var a = candidates[i], b = candidates[i + 1];
+      var dx = a.x - b.x, dy = a.y - b.y, rr = a.r + b.r;
+      if (dx * dx + dy * dy < rr * rr) { a.hit = true; b.hit = true; touching++; }
+    }
+    var n = list.length;
+    outChecks.set(String(candidates.length / 2));
+    outBrute.set(String(n * (n - 1) / 2));
+    outTouch.set(String(touching));
+    outStruct.set(info);
+  }
+
+  function pick(p) {
+    var list = active();
+    var best = -1, bestD = 24 * 24;
+    list.forEach(function (c, i) {
+      var dx = c.x - p.x, dy = c.y - p.y, d = dx * dx + dy * dy;
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    if (best >= 0) selected = best;
+  }
+
+  DemoKit.canvas('#broad-phase', {
+    height: 360,
+    keys: true,
+    label: 'Moving circles tested for overlap by brute force, a uniform grid or a quadtree, with the partition drawn and the selected circle joined to its candidate partners',
+    onResize: function (s) {
+      W = s.width; H = s.height;
+      if (!seeded) seedCircles();
+    },
+    onDown: function (p) { pick(p); },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'arrowright' || key === 'arrowdown') selected = (selected + 1) % count.value;
+      if (key === 'arrowleft' || key === 'arrowup') selected = (selected - 1 + count.value) % count.value;
+    },
+    update: function (dt, s) {
+      W = s.width; H = s.height;
+      if (!seeded) seedCircles();
+      step(dt);
+    },
+    draw: function (ctx, s) {
+      var col = s.colors;
+      if (!seeded) return;
+      var list = active();
+      if (selected >= list.length) selected = 0;
+      var sel = list[selected];
+
+      // Partition, with the cells or leaves holding the selected circle shaded.
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = col.line;
+      if (method.value === 'grid') {
+        var cell = cellSize.value;
+        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = col.topic;
+        var x0 = Math.floor((sel.x - sel.r) / cell), x1 = Math.floor((sel.x + sel.r) / cell);
+        var y0 = Math.floor((sel.y - sel.r) / cell), y1 = Math.floor((sel.y + sel.r) / cell);
+        for (var cx = x0; cx <= x1; cx++) {
+          for (var cy = y0; cy <= y1; cy++) ctx.fillRect(cx * cell, cy * cell, cell, cell);
+        }
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        for (var gx = cell; gx < s.width; gx += cell) { ctx.moveTo(gx + 0.5, 0); ctx.lineTo(gx + 0.5, s.height); }
+        for (var gy = cell; gy < s.height; gy += cell) { ctx.moveTo(0, gy + 0.5); ctx.lineTo(s.width, gy + 0.5); }
+        ctx.stroke();
+      } else if (method.value === 'quad') {
+        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = col.topic;
+        leaves.forEach(function (lf) {
+          if (lf.items.indexOf(sel) >= 0) ctx.fillRect(lf.x, lf.y, lf.w, lf.h);
+        });
+        ctx.globalAlpha = 1;
+        leaves.forEach(function (lf) { ctx.strokeRect(lf.x + 0.5, lf.y + 0.5, lf.w, lf.h); });
+      }
+
+      // All candidate pairs, faintly.
+      if (showAll.value) {
+        ctx.globalAlpha = 0.25;
+        ctx.strokeStyle = col.ink3;
+        ctx.beginPath();
+        var limit = Math.min(candidates.length, LINE_CAP * 2);
+        for (var i = 0; i < limit; i += 2) {
+          ctx.moveTo(candidates[i].x, candidates[i].y);
+          ctx.lineTo(candidates[i + 1].x, candidates[i + 1].y);
+        }
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Candidate partners of the selected circle.
+      var partners = [];
+      for (var k = 0; k < candidates.length; k += 2) {
+        if (candidates[k] === sel) partners.push(candidates[k + 1]);
+        else if (candidates[k + 1] === sel) partners.push(candidates[k]);
+      }
+      ctx.strokeStyle = col.topic;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      partners.forEach(function (p) { ctx.moveTo(sel.x, sel.y); ctx.lineTo(p.x, p.y); });
+      ctx.stroke();
+
+      // Circles.
+      list.forEach(function (c) {
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+        ctx.fillStyle = c.hit ? col.bad : col.ink3;
+        ctx.fill();
+      });
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = col.topic;
+      partners.forEach(function (p) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r + 2, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = col.ink;
+      ctx.beginPath();
+      ctx.arc(sel.x, sel.y, sel.r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Caption in the top-left corner.
+      var text = 'selected: ' + partners.length + ' candidates';
+      ctx.font = '13px system-ui, sans-serif';
+      var tw = ctx.measureText(text).width;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = col.surface;
+      ctx.fillRect(6, 6, tw + 12, 22);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = col.ink;
+      ctx.fillText(text, 12, 22);
+    }
+  });
+})();
+</script>
+</body>
+</html>

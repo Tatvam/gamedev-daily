@@ -63,7 +63,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 - [x] **Frames and timing** — How the frame count and the time each frame is held control the feeling of speed and weight. Demo: set the hold time of each frame in a bouncing ball loop and scrub through it on a timeline. (published 2026-12-03, frames-and-timing)
 - [x] **Idle animations** — How a breathing loop of two to four frames keeps a standing character alive. Demo: toggle between a static sprite, a two frame bob and a four frame breathing loop with a speed slider. (published 2026-12-04, idle-animations)
 - [x] **Walk cycles** — How the contact, down, passing and up poses combine into a looping walk. Demo: scrub through a labelled walk cycle frame by frame and toggle between 4 and 8 frame versions. (published 2026-12-05, walk-cycles)
-- [ ] **Squash and stretch** — How deforming a sprite while keeping its volume adds weight and energy. Demo: a slider sets the amount of squash and stretch on a jumping slime from none to extreme.
+- [x] **Squash and stretch** — How deforming a sprite while keeping its volume adds weight and energy. Demo: a slider sets the amount of squash and stretch on a jumping slime from none to extreme. (published 2026-12-06, squash-and-stretch)
 - [ ] **Sub-pixel animation** — How shifting colours inside a sprite suggests movement smaller than one pixel. Demo: an A/B view compares a whole pixel bob with a sub-pixel bob at the same speed.
 - [ ] **Anticipation and smears** — How a wind-up pose and a smear frame make a fast attack readable. Demo: toggle anticipation and smear frames on and off in a sword swing and step through the result.
 
