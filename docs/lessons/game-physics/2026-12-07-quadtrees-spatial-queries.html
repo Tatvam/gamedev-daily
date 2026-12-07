@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quadtrees: split only where it is crowded · Game Dev Daily</title>
+<meta name="description" content="How a quadtree splits crowded areas into small cells and leaves empty space coarse, so a box query only visits the parts of the world it touches.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-12-07">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Quadtrees: split only where it is crowded</h1>
+  <p class="lede">How a quadtree splits crowded areas into small cells and leaves empty space coarse, so a box query only visits the parts of the world it touches.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your map has a town square packed with 150 villagers and wide empty fields with a few wolves. With yesterday's uniform grid, each town cell holds dozens of villagers, so every check in town still tests dozens of bodies. Shrink the cells and the fields turn into thousands of empty cells.</p>
+  <p>One cell size cannot suit both places. A quadtree picks the cell size per area: small where it is crowded, large where it is empty.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A grid that splits where it is crowded</h2>
+  <p>A <dfn>quadtree</dfn> is a tree in which every <dfn>node</dfn> covers a rectangle of the world. The top node, the <dfn>root</dfn>, covers the whole world. A node with no children is a <dfn>leaf</dfn>, and the points live in the leaves.</p>
+  <p>Each leaf may hold up to <code>CAPACITY</code> points. When one more arrives, the leaf <dfn>splits</dfn>: it gets four children, one for each quarter of its rectangle (top-left, top-right, bottom-left, bottom-right), and hands its points down to them. Crowded quarters split again. Empty quarters stay big.</p>
+
+  <h3>Which quarter?</h3>
+  <p>To find the child for a point, compare it with the node's two centre lines:</p>
+<pre><code>right = p.x &gt;= node.x + node.w / 2
+below = p.y &gt;= node.y + node.h / 2</code></pre>
+  <p>In words: is the point on the right half, and is it on the bottom half? Those two yes-or-no answers pick one of four children. A point exactly on a centre line goes right or down, so every point has exactly one home.</p>
+
+  <h3>Asking a question: the box query</h3>
+  <p>The question a broad phase asks is a <dfn>range query</dfn>: which points lie inside this box? Start at the root. If the node's rectangle does not overlap the box, stop: nothing under that node can be inside. If it overlaps and is a leaf, test its points one by one. If it overlaps and has children, ask each child the same question.</p>
+  <p>The overlap check is the AABB test from earlier in this course. One failed overlap test throws away a whole quarter of the world, however many points it holds.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Left: a square world split into four quarters, with the top-left quarter split again. A dashed query box covers two small top-left cells, which are shaded. Right: the same quadtree drawn as a tree. The root, its top-left child and two of that child's children are shaded as visited; the other five nodes are plain and skipped.">
+      <rect class="d-accent-soft" x="20" y="20" width="48" height="48"/>
+      <rect class="d-accent-soft" x="68" y="20" width="48" height="48"/>
+      <rect class="d-stroke" x="20" y="20" width="192" height="192"/>
+      <path class="d-stroke" d="M116 20 V212 M20 116 H212"/>
+      <path class="d-thin" d="M68 20 V116 M20 68 H116"/>
+      <rect class="d-accent" x="36" y="28" width="56" height="36" stroke-dasharray="6 4"/>
+      <circle class="d-accent-fill" cx="44" cy="44" r="5"/>
+      <circle class="d-accent-fill" cx="58" cy="56" r="5"/>
+      <circle class="d-accent-fill" cx="82" cy="38" r="5"/>
+      <circle class="d-box" cx="100" cy="96" r="5"/>
+      <circle class="d-box" cx="164" cy="68" r="5"/>
+      <circle class="d-box" cx="68" cy="172" r="5"/>
+      <text class="d-text" x="20" y="240">4 of 9 nodes visited, 3 of 6 points tested</text>
+
+      <path class="d-thin" d="M462 53 L335 90 M462 53 L450 90 M462 53 L520 90 M462 53 L590 90"/>
+      <path class="d-thin" d="M335 118 L260 160 M335 118 L310 160 M335 118 L360 160 M335 118 L410 160"/>
+      <circle class="d-accent-soft" cx="462" cy="32" r="21"/>
+      <circle class="d-accent-soft" cx="335" cy="104" r="14"/>
+      <circle class="d-box" cx="450" cy="104" r="14"/>
+      <circle class="d-box" cx="520" cy="104" r="14"/>
+      <circle class="d-box" cx="590" cy="104" r="14"/>
+      <circle class="d-accent-soft" cx="260" cy="174" r="14"/>
+      <circle class="d-accent-soft" cx="310" cy="174" r="14"/>
+      <circle class="d-box" cx="360" cy="174" r="14"/>
+      <circle class="d-box" cx="410" cy="174" r="14"/>
+      <g text-anchor="middle">
+        <text class="d-mono" x="462" y="36">root</text>
+        <text class="d-mono" x="335" y="108">TL</text>
+        <text class="d-mono" x="450" y="108">TR</text>
+        <text class="d-mono" x="520" y="108">BL</text>
+        <text class="d-mono" x="590" y="108">BR</text>
+        <text class="d-mono" x="260" y="178">TL</text>
+        <text class="d-mono" x="310" y="178">TR</text>
+        <text class="d-mono" x="360" y="178">BL</text>
+        <text class="d-mono" x="410" y="178">BR</text>
+        <text class="d-muted" x="450" y="136">1 pt</text>
+        <text class="d-muted" x="520" y="136">1 pt</text>
+        <text class="d-muted" x="590" y="136">0</text>
+        <text class="d-muted" x="260" y="206">2 pts</text>
+        <text class="d-muted" x="310" y="206">1 pt</text>
+        <text class="d-muted" x="360" y="206">0</text>
+        <text class="d-muted" x="410" y="206">1 pt</text>
+      </g>
+      <circle class="d-accent-soft" cx="470" cy="190" r="7"/>
+      <text class="d-text" x="484" y="195">visited</text>
+      <circle class="d-box" cx="470" cy="216" r="7"/>
+      <text class="d-text" x="484" y="221">skipped</text>
+    </svg>
+    <figcaption>Capacity 2. The crowded top-left quarter has split again; the other three quarters stayed whole. The dashed query box overlaps only two small cells, so the query never looks at the three points elsewhere.</figcaption>
+  </figure>
+
+  <h3>One insert by hand</h3>
+  <p>Take a 320 by 320 world and <code>CAPACITY = 2</code>. Insert (40, 40), (60, 50) and (70, 30). Three points overflow the root, which splits at 160, and all three land in its top-left child. That child overflows and splits at 80; again all three go top-left. That child splits at 40: (70, 30) goes top-right, while (40, 40) and (60, 50) go bottom-right (a point on the line counts as right or below). Two points fit, so the splitting stops at depth 3.</p>
+  <p>Three close points made a tree of 13 nodes, most of them empty. That is the price of a quadtree: crowds make it deep.</p>
+
+  <h3>Capacity and maximum depth</h3>
+  <p>A small capacity makes small leaves, so a query tests few points but visits many nodes. A large capacity makes fewer, fuller leaves and slides back towards a coarse grid.</p>
+  <p>You also need a <dfn>maximum depth</dfn>. Two points at exactly the same spot always fall in the same quarter, so no number of splits separates them. Without a limit, the tree splits until the program runs out of stack. At the maximum depth a leaf simply accepts more than its capacity.</p>
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Start with a capacity of 4 to 8 and a maximum depth of 8. Then measure both the nodes visited and the points tested with your real data, because the best values depend on how your objects bunch together.</p>
+  </div>
+
+  <h3>Using it as a broad phase</h3>
+  <p>This tree stores centres, which are points. To find every ball that might touch ball A, query a box centred on A that reaches the largest touching distance in each direction: for equal balls, a half-width of two radii. Any ball whose centre is that close lies in the box. Then run the exact circle test on what the query returns. For bodies that move, the simplest correct approach is to rebuild the tree every fixed step.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>The box starts in a dense town. Compare the readouts: the uniform grid tests every point in each 40 unit cell it touches, while the quadtree tests only the points in its small leaves. Then drag the box over empty land: the grid steps through many empty cells, the quadtree visits a few big nodes.</p>
+  <p>Tap or drag on empty space to paint points and watch leaves split. Drag the square handle to resize the box. Set the capacity to 1 and tap one spot many times: only the depth limit stops the splitting. Keyboard: arrow keys move the box, <kbd>+</kbd> and <kbd>-</kbd> resize it, <kbd>Space</kbd> adds a point at its centre.</p>
+
+  <figure class="demo wide" data-demo="quadtree">
+    <canvas id="quadtree"></canvas>
+    <figcaption>Shaded cells are visited leaves. Filled accent dots are inside the box, orange dots were tested and rejected, and grey dots were never looked at. The points come from a fixed seed, so Reset always gives the same world.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The quadtree from the demo, with the same names and numbers. <code>query</code> fills <code>found</code> with every point inside the box <code>r</code>. The usage at the bottom adds a point where you click and highlights the points inside a fixed box.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local CAPACITY = 4      <span class="c">-- points a leaf holds before it splits</span>
+local MAX_DEPTH = 6     <span class="c">-- never split deeper than this</span>
+
+local function newNode(x, y, w, h, depth)
+  <span class="c">-- children stays nil until the node splits</span>
+  return { x = x, y = y, w = w, h = h, depth = depth, points = {} }
+end
+
+local function childFor(node, p)
+<span class="k">  local i = 1                                         <span class="c">-- 1 top-left, 2 top-right</span>
+  if p.x &gt;= node.x + node.w / 2 then i = i + 1 end   <span class="c">-- 3 bottom-left, 4 bottom-right</span>
+  if p.y &gt;= node.y + node.h / 2 then i = i + 2 end</span>
+  return node.children[i]
+end
+
+local function insert(node, p)
+  if node.children then
+    insert(childFor(node, p), p)
+    return
+  end
+  table.insert(node.points, p)
+  if #node.points &gt; CAPACITY and node.depth &lt; MAX_DEPTH then
+    local hw, hh, d = node.w / 2, node.h / 2, node.depth + 1
+    node.children = {
+      newNode(node.x, node.y, hw, hh, d), newNode(node.x + hw, node.y, hw, hh, d),
+      newNode(node.x, node.y + hh, hw, hh, d), newNode(node.x + hw, node.y + hh, hw, hh, d),
+    }
+    local old = node.points
+    node.points = {}
+    for _, q in ipairs(old) do
+      insert(childFor(node, q), q)
+    end
+  end
+end
+
+local function overlaps(node, r)
+  return node.x &lt; r.x + r.w and r.x &lt; node.x + node.w
+     and node.y &lt; r.y + r.h and r.y &lt; node.y + node.h
+end
+
+local function query(node, r, found)
+<span class="k">  if not overlaps(node, r) then return end           <span class="c">-- skip this whole quarter</span></span>
+  if node.children then
+    for i = 1, 4 do query(node.children[i], r, found) end
+    return
+  end
+  for _, p in ipairs(node.points) do
+    if p.x &gt;= r.x and p.x &lt; r.x + r.w and p.y &gt;= r.y and p.y &lt; r.y + r.h then
+      table.insert(found, p)
+    end
+  end
+end
+
+<span class="c">-- Usage: a 480 by 360 window (set it in conf.lua)</span>
+local root = newNode(0, 0, 480, 360, 0)
+local box = { x = 140, y = 128, w = 48, h = 36 }
+
+function love.mousepressed(x, y)
+  insert(root, { x = x, y = y })
+end
+
+function love.draw()
+  local found = {}
+  query(root, box, found)
+  for _, p in ipairs(found) do
+    love.graphics.circle("fill", p.x, p.y, 3)
+  end
+  love.graphics.rectangle("line", box.x, box.y, box.w, box.h)
+end</code></pre>
+  </div>
+
+  <h3>In the engines</h3>
+  <p>Godot and Unity run their own broad phase for physics bodies, so you do not build a quadtree for those. To ask the engine which bodies are inside a box, use <code>PhysicsDirectSpaceState2D.intersect_shape()</code> with a rectangle shape in Godot, or <code>Physics2D.OverlapBoxAll()</code> in Unity. Write your own quadtree for data that is not made of physics bodies, such as thousands of bullets in an array or map markers.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>No maximum depth.</strong> Two points on the same spot can never be separated, and the tree recurses until it crashes. Always stop splitting at some depth.</li>
+    <li><strong>Inconsistent edges.</strong> Use the same rule everywhere: a point on a centre line goes right or down, and boxes include their left and top edge but not their right and bottom edge. Mixing <code>&gt;</code> and <code>&gt;=</code> can lose a point or count it twice.</li>
+    <li><strong>Points outside the root.</strong> Such a point is stored in an edge leaf that does not contain it, and queries miss it. Clamp positions into the world or reject them.</li>
+    <li><strong>Objects with size.</strong> Storing centres works for similar sizes if you grow the query box by the largest radius. Keep a few very large objects in a separate list.</li>
+    <li><strong>Garbage every step.</strong> Rebuilding creates many small tables. In a real game, reuse nodes from a pool so the garbage collector does not cause hitches.</li>
+    <li><strong>Small worlds do not need it.</strong> With fifty bodies, a plain loop or a grid is probably faster. Measure before and after.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Quadtrees and their 3D form, the <dfn>octree</dfn>, which splits a cube into eight, are common tools for spatial questions: what is near the player, what is under the mouse, which parts of a scene or terrain need detail.</p>
+  <p>Physics engines often prefer a different tree. Box2D, which Unity's 2D physics is built on, uses a dynamic tree of bounding boxes that groups nearby objects instead of cutting space into fixed quarters.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Find an "area" check in your project, such as an explosion that damages every enemy within a radius. Build a quadtree from the enemy positions each fixed step, query the square around the explosion, and run the exact distance test only on what it returns.</p>
+  <p>You are done when a debug print shows the number of enemies tested dropping well below the total, and a check that runs both methods on the same frame reports exactly the same damaged enemies.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A quadtree splits a crowded rectangle into four quarters and leaves empty areas as one big node.</li>
+    <li>A box query skips any node whose rectangle misses the box, together with everything under it.</li>
+    <li>Capacity trades nodes visited against points tested. Measure both.</li>
+    <li>Always set a maximum depth, because points on the same spot never separate.</li>
+    <li>Rebuild the tree each step for moving bodies, and grow the query box by the largest radius.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>The next lesson looks at sweep and prune, which finds overlapping pairs by sorting the edges of bounding boxes along one axis instead of dividing space.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Raphael Finkel and Jon Bentley, <cite>Quad Trees: A Data Structure for Retrieval on Composite Keys</cite>, Acta Informatica (1974). The paper that introduced the quadtree.</li>
+    <li>Hanan Samet, <cite>Foundations of Multidimensional and Metric Data Structures</cite> (2006). A thorough reference on the many kinds of quadtree.</li>
+    <li>Christer Ericson, <cite>Real-Time Collision Detection</cite> (2005). The chapter on spatial partitioning covers quadtrees, octrees and loose octrees for collision work.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var W = 480;            // world width in world units
+  var H = 360;            // world height
+  var GRID = 40;          // cell size of the uniform grid we compare against
+  var MAX_POINTS = 2000;
+  var PAINT_GAP = 10;     // world units between painted points
+
+  var points = [];
+  var root = null;
+  var box = null;
+  var clusterRand = null;
+  var gridCount = [];     // points per grid cell
+  var handle = null;
+
+  var ui = DemoKit.controls('[data-demo="quadtree"]');
+  var capacity = ui.slider({ label: 'Capacity (points per leaf)', min: 1, max: 16, step: 1, value: 4, onInput: rebuild });
+  var maxDepth = ui.slider({ label: 'Maximum depth', min: 1, max: 8, step: 1, value: 6, onInput: rebuild });
+  var view = ui.select({
+    label: 'Draw',
+    options: [
+      { value: 'tree', label: 'Quadtree' },
+      { value: 'grid', label: 'Uniform grid (40 unit cells)' }
+    ],
+    value: 'tree',
+    onChange: redraw
+  });
+  var debug = ui.toggle({ label: 'Show debug drawing', value: true, onChange: redraw });
+  var treeOut = ui.readout({ label: 'Quadtree' });
+  var gridOut = ui.readout({ label: 'Uniform grid' });
+  var allOut = ui.readout({ label: 'Check every point' });
+  var foundOut = ui.readout({ label: 'Points in the box' });
+  ui.button({ label: 'Add a cluster', onClick: function () { addCluster(); rebuild(); } });
+  ui.button({ label: 'Clear points', onClick: function () { points = []; rebuild(); } });
+  ui.button({ label: 'Reset', onClick: reset });
+
+  function redraw() { if (handle) handle.redraw(); }
+
+  function clampX(x) { return DemoKit.clamp(x, 0, W - 0.01); }
+  function clampY(y) { return DemoKit.clamp(y, 0, H - 0.01); }
+
+  function addPoint(x, y) {
+    if (points.length >= MAX_POINTS) return false;
+    points.push({ x: clampX(x), y: clampY(y) });
+    return true;
+  }
+
+  // Roughly bell-shaped spread: the sum of three uniform numbers.
+  function cluster(rand, cx, cy, n, spread) {
+    for (var i = 0; i < n; i++) {
+      var dx = (rand() + rand() + rand() - 1.5) * 2 * spread;
+      var dy = (rand() + rand() + rand() - 1.5) * 2 * spread;
+      addPoint(cx + dx, cy + dy);
+    }
+  }
+
+  function addCluster() {
+    var cx = 40 + clusterRand() * (W - 80);
+    var cy = 40 + clusterRand() * (H - 80);
+    cluster(clusterRand, cx, cy, 40, 14);
+  }
+
+  function reset() {
+    var rand = DemoKit.rng(11);
+    points = [];
+    cluster(rand, 130, 120, 160, 16);   // the town
+    cluster(rand, 360, 250, 60, 12);    // the village
+    for (var i = 0; i < 40; i++) addPoint(rand() * W, rand() * H);
+    clusterRand = DemoKit.rng(99);
+    box = { x: 140, y: 128, w: 48, h: 36 };
+    rebuild();
+  }
+
+  // ---- the quadtree, the same logic as the Lua -----------------------------------------
+  function newNode(x, y, w, h, depth) {
+    return { x: x, y: y, w: w, h: h, depth: depth, points: [], children: null };
+  }
+
+  function childFor(node, p) {
+    var i = 0;
+    if (p.x >= node.x + node.w / 2) i += 1;
+    if (p.y >= node.y + node.h / 2) i += 2;
+    return node.children[i];
+  }
+
+  function insert(node, p) {
+    if (node.children) { insert(childFor(node, p), p); return; }
+    node.points.push(p);
+    if (node.points.length > capacity.value && node.depth < maxDepth.value) {
+      var hw = node.w / 2, hh = node.h / 2, d = node.depth + 1;
+      node.children = [
+        newNode(node.x, node.y, hw, hh, d), newNode(node.x + hw, node.y, hw, hh, d),
+        newNode(node.x, node.y + hh, hw, hh, d), newNode(node.x + hw, node.y + hh, hw, hh, d)
+      ];
+      var old = node.points;
+      node.points = [];
+      for (var k = 0; k < old.length; k++) insert(childFor(node, old[k]), old[k]);
+    }
+  }
+
+  function overlaps(n, r) {
+    return n.x < r.x + r.w && r.x < n.x + n.w && n.y < r.y + r.h && r.y < n.y + n.h;
+  }
+
+  function inside(p, r) {
+    return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
+  }
+
+  function countNodes(n) {
+    var c = 1;
+    if (n.children) for (var i = 0; i < 4; i++) c += countNodes(n.children[i]);
+    return c;
+  }
+
+  // Fills st with visited leaves and tested points.
+  function query(n, r, st) {
+    if (!overlaps(n, r)) return;
+    st.visited++;
+    if (n.children) {
+      for (var i = 0; i < 4; i++) query(n.children[i], r, st);
+      return;
+    }
+    st.leaves.push(n);
+    for (var k = 0; k < n.points.length; k++) {
+      var p = n.points[k];
+      st.tested++;
+      p.tested = true;
+      if (inside(p, r)) { st.found++; p.found = true; }
+    }
+  }
+
+  function rebuild() {
+    root = newNode(0, 0, W, H, 0);
+    for (var i = 0; i < points.length; i++) insert(root, points[i]);
+    var cols = W / GRID, rows = H / GRID;
+    gridCount = [];
+    for (var c = 0; c < cols * rows; c++) gridCount.push(0);
+    for (var j = 0; j < points.length; j++) {
+      gridCount[Math.floor(points[j].y / GRID) * cols + Math.floor(points[j].x / GRID)]++;
+    }
+    redraw();
+  }
+
+  // Grid cells the box touches: [c0, c1] by [r0, r1].
+  function gridRange(r) {
+    return {
+      c0: Math.floor(r.x / GRID), c1: Math.ceil((r.x + r.w) / GRID) - 1,
+      r0: Math.floor(r.y / GRID), r1: Math.ceil((r.y + r.h) / GRID) - 1
+    };
+  }
+
+  function clampBox() {
+    box.w = DemoKit.clamp(box.w, 12, W);
+    box.h = DemoKit.clamp(box.h, 12, H);
+    box.x = DemoKit.clamp(box.x, 0, W - box.w);
+    box.y = DemoKit.clamp(box.y, 0, H - box.h);
+  }
+
+  // ---- screen mapping and input --------------------------------------------------------
+  var scale = 1, ox = 0, oy = 0;
+  function layout(s) {
+    scale = Math.min(s.width / W, s.height / H);
+    ox = (s.width - W * scale) / 2;
+    oy = (s.height - H * scale) / 2;
+  }
+  function toWorld(p) { return { x: (p.x - ox) / scale, y: (p.y - oy) / scale }; }
+
+  var action = null, grabX = 0, grabY = 0, lastPaint = null;
+
+  function onDown(p) {
+    var w = toWorld(p);
+    var hx = box.x + box.w, hy = box.y + box.h;
+    var reach = 16 / scale;
+    if (Math.abs(w.x - hx) <= reach && Math.abs(w.y - hy) <= reach) {
+      action = 'resize';
+    } else if (inside(w, box)) {
+      action = 'move';
+      grabX = w.x - box.x;
+      grabY = w.y - box.y;
+    } else if (w.x >= 0 && w.x < W && w.y >= 0 && w.y < H) {
+      action = 'paint';
+      if (addPoint(w.x, w.y)) rebuild();
+      lastPaint = w;
+    } else {
+      action = null;
+    }
+  }
+
+  function onMove(p) {
+    if (!p.down || !action) return;
+    var w = toWorld(p);
+    if (action === 'move') {
+      box.x = w.x - grabX;
+      box.y = w.y - grabY;
+      clampBox();
+    } else if (action === 'resize') {
+      box.w = w.x - box.x;
+      box.h = w.y - box.y;
+      clampBox();
+    } else if (action === 'paint') {
+      var dx = w.x - lastPaint.x, dy = w.y - lastPaint.y;
+      if (dx * dx + dy * dy >= PAINT_GAP * PAINT_GAP && w.x >= 0 && w.x < W && w.y >= 0 && w.y < H) {
+        if (addPoint(w.x, w.y)) rebuild();
+        lastPaint = w;
+      }
+    }
+  }
+
+  function onUp() { action = null; }
+
+  function onKey(key, isDown) {
+    if (!isDown) return;
+    var stepSize = 8;
+    if (key === 'arrowleft') box.x -= stepSize;
+    else if (key === 'arrowright') box.x += stepSize;
+    else if (key === 'arrowup') box.y -= stepSize;
+    else if (key === 'arrowdown') box.y += stepSize;
+    else if (key === '+' || key === '=') { box.w += stepSize; box.h += stepSize; }
+    else if (key === '-' || key === '_') { box.w -= stepSize; box.h -= stepSize; }
+    else if (key === 'space') { addPoint(box.x + box.w / 2, box.y + box.h / 2); rebuild(); }
+    else return;
+    clampBox();
+  }
+
+  // ---- drawing --------------------------------------------------------------------------
+  function drawLeafOutlines(ctx, n) {
+    if (n.children) {
+      for (var i = 0; i < 4; i++) drawLeafOutlines(ctx, n.children[i]);
+      return;
+    }
+    ctx.strokeRect(ox + n.x * scale, oy + n.y * scale, n.w * scale, n.h * scale);
+  }
+
+  function withCommas(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+  function draw(ctx, s) {
+    var c = s.colors;
+    layout(s);
+    var i, p;
+
+    for (i = 0; i < points.length; i++) { points[i].tested = false; points[i].found = false; }
+
+    // Quadtree query.
+    var st = { visited: 0, tested: 0, found: 0, leaves: [] };
+    query(root, box, st);
+    var treeTested = [];
+    for (i = 0; i < points.length; i++) treeTested.push(points[i].tested);
+
+    // Uniform grid query: every point in every touched cell is tested.
+    var g = gridRange(box);
+    var cols = W / GRID;
+    var cellsVisited = (g.c1 - g.c0 + 1) * (g.r1 - g.r0 + 1);
+    var gridTested = 0;
+    for (var gy = g.r0; gy <= g.r1; gy++) {
+      for (var gx = g.c0; gx <= g.c1; gx++) gridTested += gridCount[gy * cols + gx];
+    }
+
+    treeOut.set(st.visited + ' of ' + countNodes(root) + ' nodes visited, ' + st.tested + ' points tested');
+    gridOut.set(cellsVisited + ' of ' + (cols * (H / GRID)) + ' cells visited, ' + gridTested + ' points tested');
+    allOut.set(withCommas(points.length) + ' points tested' + (points.length >= MAX_POINTS ? ' (the limit)' : ''));
+    foundOut.set(String(st.found));
+
+    // World background.
+    ctx.fillStyle = c.surface2;
+    ctx.fillRect(ox, oy, W * scale, H * scale);
+
+    var showTree = view.value === 'tree';
+    if (debug.value) {
+      ctx.fillStyle = c.topic;
+      ctx.globalAlpha = 0.14;
+      if (showTree) {
+        for (i = 0; i < st.leaves.length; i++) {
+          var n = st.leaves[i];
+          ctx.fillRect(ox + n.x * scale, oy + n.y * scale, n.w * scale, n.h * scale);
+        }
+      } else {
+        ctx.fillRect(ox + g.c0 * GRID * scale, oy + g.r0 * GRID * scale,
+          (g.c1 - g.c0 + 1) * GRID * scale, (g.r1 - g.r0 + 1) * GRID * scale);
+      }
+      ctx.globalAlpha = 1;
+
+      ctx.strokeStyle = c.ink3;
+      ctx.lineWidth = 1;
+      if (showTree) {
+        drawLeafOutlines(ctx, root);
+      } else {
+        ctx.beginPath();
+        for (var x = 0; x <= W; x += GRID) { ctx.moveTo(ox + x * scale, oy); ctx.lineTo(ox + x * scale, oy + H * scale); }
+        for (var y = 0; y <= H; y += GRID) { ctx.moveTo(ox, oy + y * scale); ctx.lineTo(ox + W * scale, oy + y * scale); }
+        ctx.stroke();
+      }
+    }
+
+    // Points.
+    for (i = 0; i < points.length; i++) {
+      p = points[i];
+      var tested = showTree ? treeTested[i] : (
+        Math.floor(p.x / GRID) >= g.c0 && Math.floor(p.x / GRID) <= g.c1 &&
+        Math.floor(p.y / GRID) >= g.r0 && Math.floor(p.y / GRID) <= g.r1);
+      var r = 2;
+      if (p.found) { ctx.fillStyle = c.topic; r = 3; }
+      else if (debug.value && tested) { ctx.fillStyle = c.warn; r = 2.5; }
+      else ctx.fillStyle = debug.value ? c.ink3 : c.ink2;
+      ctx.beginPath();
+      ctx.arc(ox + p.x * scale, oy + p.y * scale, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Query box and its resize handle.
+    var bx = ox + box.x * scale, by = oy + box.y * scale;
+    ctx.strokeStyle = c.topic;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx, by, box.w * scale, box.h * scale);
+    ctx.fillStyle = c.topic;
+    ctx.fillRect(bx + box.w * scale - 6, by + box.h * scale - 6, 12, 12);
+
+    // World border.
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox, oy, W * scale, H * scale);
+  }
+
+  reset();
+
+  handle = DemoKit.canvas('#quadtree', {
+    aspect: 4 / 3,
+    maxHeight: 480,
+    animate: false,
+    drag: true,
+    keys: true,
+    label: 'A field of points with a quadtree drawn over it and a query box you can drag. Visited cells are shaded and the readouts compare the work done by the quadtree, a uniform grid and checking every point. Arrow keys move the box, plus and minus resize it, Space adds a point.',
+    onDown: onDown,
+    onMove: onMove,
+    onUp: onUp,
+    onKey: onKey,
+    draw: draw
+  });
+})();
+</script>
+</body>
+</html>

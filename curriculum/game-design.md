@@ -64,7 +64,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its p
 - [x] **Time to kill** — How the number of hits needed to defeat something changes tactics, tension and the value of aim. Demo: A duel against a computer opponent with a health slider that sets time to kill, and readouts for fight length and how often the first shot wins. (published 2026-12-04, time-to-kill)
 - [x] **Puzzle design and the single insight** — How a good puzzle hides one clear idea behind an obvious wrong approach. Demo: A three-room block pushing puzzle shows the player's move trail, with a toggle that reveals the intended insight and the false lead. (published 2026-12-05, puzzle-single-insight)
 - [x] **Puzzle difficulty and step count** — How the number of steps, options and red herrings controls difficulty better than obscurity does. Demo: A generator builds switch puzzles with sliders for the number of steps and decoys, and a solver shows the size of the search space. (published 2026-12-06, puzzle-difficulty-step-count)
-- [ ] **Emergent systems** — How a few simple rules that interact, such as fire, water and wind, create situations the designer never scripted. Demo: A grid sandbox where you paint grass, water, fire and wind and toggle each interaction rule to see chains of events appear or vanish.
+- [x] **Emergent systems** — How a few simple rules that interact, such as fire, water and wind, create situations the designer never scripted. Demo: A grid sandbox where you paint grass, water, fire and wind and toggle each interaction rule to see chains of events appear or vanish. (published 2026-12-07, emergent-systems-rules)
 
 ## Track 6: Players, accessibility and production
 

@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tunnelling and continuous collision detection in Godot and Unity · Game Dev Daily</title>
+<meta name="description" content="Why fast bodies pass through thin walls between physics ticks, how to predict it, and which Godot and Unity settings sweep the motion to stop it.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-07">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Tunnelling and continuous collision detection in Godot and Unity</h1>
+  <p class="lede">Why fast bodies pass through thin walls between physics ticks, how to predict it, and which Godot and Unity settings sweep the motion to stop it.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your arrow sticks into the fence every time you test it. A player with a stronger bow reports that arrows sometimes fly straight through, but only from certain distances. Your arrow script has no bug: the physics engine never saw the arrow touch the fence.</p>
+</section>
+
+<section data-section="concept">
+  <h2>The engine only looks at the ends of each step</h2>
+  <p>The broad and narrow phase answer one question: which shapes overlap <em>right now</em>? The physics step asks it once per tick. In between, a body does not glide; it jumps to its new position, speed times the tick length further on. This is <dfn>discrete collision detection</dfn>: overlaps are checked at the end of each step, and nothing is checked along the way.</p>
+  <p>If the body was in front of a wall at one tick and fully behind it at the next, no check ever found an overlap. The body has <dfn>tunnelled</dfn>: it passed through without a collision being detected.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Two rows show a bullet approaching a thin wall. In the top row, discrete detection, the bullet is at tick 12 in front of the wall and at tick 13 behind it; neither position overlaps the wall, so no collision is found. In the bottom row, continuous detection, the shape is swept along the whole move from tick 12 to tick 13, the sweep crosses the wall's front face, and the bullet is stopped where it first touches.">
+      <text class="d-label" x="20" y="22">Discrete: check only where the bullet lands</text>
+      <rect class="d-fill" x="360" y="34" width="40" height="76"/>
+      <text class="d-muted" x="380" y="126" text-anchor="middle">wall</text>
+      <path class="d-dash" d="M130 72 H430"/>
+      <circle class="d-stroke" cx="130" cy="72" r="20"/>
+      <circle class="d-stroke" cx="280" cy="72" r="20"/>
+      <circle class="d-accent" cx="430" cy="72" r="20"/>
+      <text class="d-muted" x="130" y="44" text-anchor="middle">tick 11</text>
+      <text class="d-muted" x="280" y="44" text-anchor="middle">tick 12</text>
+      <text class="d-text" x="430" y="44" text-anchor="middle">tick 13</text>
+      <text class="d-muted" x="530" y="72">no overlap</text>
+      <text class="d-muted" x="530" y="88">at either end</text>
+
+      <text class="d-label" x="20" y="152">Continuous: sweep the whole move</text>
+      <rect class="d-fill" x="360" y="164" width="40" height="76"/>
+      <rect class="d-accent-soft" x="260" y="182" width="190" height="40" rx="20"/>
+      <circle class="d-stroke" cx="280" cy="202" r="20"/>
+      <circle class="d-accent" cx="340" cy="202" r="20"/>
+      <path class="d-good" d="M360 176 V228"/>
+      <text class="d-muted" x="280" y="174" text-anchor="middle">tick 12</text>
+      <text class="d-muted" x="470" y="236">swept shape</text>
+      <text class="d-text" x="470" y="196">first contact:</text>
+      <text class="d-text" x="470" y="214">stop here</text>
+    </svg>
+    <figcaption>The demo's default numbers: 1800 pixels per second at 60 ticks per second is 30 pixels per tick, against an 8 pixel wall and a bullet 8 pixels across. Drawn five times larger than the demo.</figcaption>
+  </figure>
+
+  <h3>Predicting it</h3>
+  <p>The bullet's centre overlaps the wall while it is inside a zone as wide as the wall plus the bullet's diameter. Here that is 8 + 8 = 16 pixels. Each tick the bullet moves 30 pixels. Positions spaced 30 apart can step right over a 16 pixel zone, so whether a tick lands inside depends on exactly where the bullet started. That is why tunnelling feels random: it changes with the spawn point and the distance to the target.</p>
+  <p>Two rules follow, and the demo lets you test both:</p>
+  <ul>
+    <li>If the distance per tick is <strong>less than wall thickness plus the body's size</strong>, a tick always lands in the zone, so the overlap is always detected.</li>
+    <li>Detection is not enough. A discrete engine pushes an overlapping body out the <em>nearest</em> way. If the centre has already passed the middle of the wall, nearest is out the back. Getting pushed back the right way needs the step to be under <strong>half the wall plus the radius</strong>, here 8 pixels.</li>
+  </ul>
+
+  <h3>Continuous collision detection</h3>
+  <p><dfn>Continuous collision detection</dfn> (CCD) tests the whole path, not just the end point. The engine sweeps the shape (or a ray from its centre) from the old position to the new one, finds the <dfn>time of impact</dfn>, the fraction of the step at which first contact happens, and stops or bounces the body there. Engines use two main families:</p>
+  <ul>
+    <li><dfn>Swept CCD</dfn> casts the shape along its motion, as in the diagram. Accurate for straight-line motion, and it costs one extra cast per fast body per tick.</li>
+    <li><dfn>Speculative CCD</dfn> looks ahead instead: before solving, it creates contacts for any shape the body <em>could</em> reach this tick, and the solver keeps the gap from closing past zero. It is cheaper, but it can stop a body against a corner it would actually have missed.</li>
+  </ul>
+
+  <div class="callout">
+    <p class="callout-title">Who owns what, and in what order</p>
+    <p>CCD belongs to the physics engine and runs inside the physics step, before your collision signals and callbacks fire. It only covers motion the engine performs: a rigid body moved by its velocity. If you set a body's position directly, you teleported it, and there is no path to sweep.</p>
+  </div>
+
+  <p>Each engine sets it per body, and the default is discrete.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Body</th><th>Property</th><th>Choices</th></tr></thead>
+    <tbody>
+      <tr><td>Godot 4 <code>RigidBody2D</code></td><td><code>continuous_cd</code></td><td>Disabled, Cast Ray (cheaper, less precise), Cast Shape</td></tr>
+      <tr><td>Godot 4 <code>RigidBody3D</code></td><td><code>continuous_cd</code></td><td>on or off</td></tr>
+      <tr><td>Unity <code>Rigidbody2D</code></td><td><code>collisionDetectionMode</code></td><td>Discrete, Continuous</td></tr>
+      <tr><td>Unity <code>Rigidbody</code> (3D)</td><td><code>collisionDetectionMode</code></td><td>Discrete, Continuous, Continuous Dynamic, Continuous Speculative</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Unity's 3D choices differ in what they sweep against. Continuous sweeps against static colliders (colliders with no Rigidbody) only. Continuous Dynamic also sweeps against other bodies set to a continuous mode. Continuous Speculative uses the look-ahead method, and it is the one that also works for kinematic bodies.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>A bullet fires at a thin wall over and over. Each ring is the bullet's position at the end of a tick; the shaded strip is the overlap zone where a tick must land to be noticed. Start in <strong>Discrete</strong> at the default settings and watch the bullet tunnel. Then drag <strong>Spawn offset</strong> slowly from 0 to 40: it tunnels, then hits, then gets pushed out the far side, then tunnels again. Lower the speed below 960 px/s, raise the tick rate, or thicken the wall, and watch the Verdict readout change. Finally switch to <strong>Continuous (swept)</strong>.</p>
+
+  <figure class="demo wide" data-demo="tunnel">
+    <canvas id="tunnel"></canvas>
+    <figcaption>Press Fire (or Space after clicking the canvas) to restart, and Step tick (or the right arrow) to advance one physics tick at a time. With reduced motion turned on, the demo only moves when you step. The model is one circle moving in a straight line at one static box; it leaves out rotation, bouncing and moving targets.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua runs the demo's default scene on a 640 pixel wide window: a 4 pixel radius bullet at 1800 pixels per second, 60 ticks per second, and an 8 pixel wall at x = 400. <code>discreteStep</code> moves and then checks. <code>continuousStep</code> checks the path first, which is a one-dimensional ray cast. Set <code>CONTINUOUS</code> to false to see it tunnel. The Godot and Unity tabs build the same scene and only flip the engine's setting.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- One bullet, one thin wall, fixed physics ticks. Same numbers as the demo.</span>
+local TICK = 1 / 60              <span class="c">-- 60 physics ticks per second</span>
+local SPEED = 1800               <span class="c">-- pixels per second: 30 pixels per tick</span>
+local R = 4                      <span class="c">-- bullet radius</span>
+local WALL_X, WALL_T = 400, 8    <span class="c">-- wall front face and thickness</span>
+local CONTINUOUS = true          <span class="c">-- false: watch it tunnel</span>
+local x, accumulator, result = 24, 0, "in flight"
+
+local function discreteStep()
+  x = x + SPEED * TICK           <span class="c">-- jump straight to the new spot</span>
+<span class="k">  if x + R &gt; WALL_X and x - R &lt; WALL_X + WALL_T then  -- overlap at the end only</span>
+    if x &lt; WALL_X + WALL_T / 2 then
+      x, result = WALL_X - R, "hit"                   <span class="c">-- pushed back out the front</span>
+    else
+      x, result = WALL_X + WALL_T + R, "pushed out the far side"
+    end
+  end
+end
+
+local function continuousStep()
+  local newX = x + SPEED * TICK
+<span class="k">  if x + R &lt;= WALL_X and newX + R &gt;= WALL_X then      -- does the path cross the face?</span>
+    x, result = WALL_X - R, "hit"                     <span class="c">-- stop at first contact</span>
+  else
+    x = newX
+  end
+end
+
+function love.update(dt)
+  accumulator = accumulator + dt
+  while accumulator &gt;= TICK do
+    accumulator = accumulator - TICK
+    if result == "in flight" then
+      if CONTINUOUS then continuousStep() else discreteStep() end
+      if x - R &gt; WALL_X + WALL_T then result = "tunnelled" end
+    end
+  end
+end
+
+function love.draw()
+  love.graphics.rectangle("fill", WALL_X, 100, WALL_T, 160)
+  love.graphics.circle("fill", x, 180, R)
+  love.graphics.print(result, 8, 8)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. New scene, Node2D root, attach this script and run.</span>
+<span class="c"># Turn on Debug &gt; Visible Collision Shapes to see the bodies.</span>
+extends Node2D
+
+const SPEED := 1800.0
+const R := 4.0
+const WALL_X := 400.0
+const WALL_T := 8.0
+var bullet: RigidBody2D
+
+func _ready() -&gt; void:
+    <span class="c"># Project setting physics/common/physics_ticks_per_second, 60 by default.</span>
+    Engine.physics_ticks_per_second = 60
+
+    var box := RectangleShape2D.new()
+    box.size = Vector2(WALL_T, 160)
+    var wall_shape := CollisionShape2D.new()
+    wall_shape.shape = box
+    var wall := StaticBody2D.new()
+    wall.add_child(wall_shape)
+    wall.position = Vector2(WALL_X + WALL_T / 2, 180)   <span class="c"># shapes are centred</span>
+    add_child(wall)
+
+    var circle := CircleShape2D.new()
+    circle.radius = R
+    var bullet_shape := CollisionShape2D.new()
+    bullet_shape.shape = circle
+    bullet = RigidBody2D.new()
+    bullet.add_child(bullet_shape)
+    bullet.gravity_scale = 0.0
+    bullet.position = Vector2(24, 180)
+    bullet.linear_velocity = Vector2(SPEED, 0)
+<span class="k">    bullet.continuous_cd = RigidBody2D.CCD_MODE_CAST_SHAPE   # try CCD_MODE_DISABLED</span>
+    bullet.contact_monitor = true          <span class="c"># needed for body_entered</span>
+    bullet.max_contacts_reported = 1
+    bullet.body_entered.connect(func(_body): print("hit the wall"))
+    add_child(bullet)
+
+func _physics_process(_delta: float) -&gt; void:
+    if bullet.position.x - R &gt; WALL_X + WALL_T:
+        print("tunnelled, now at x = ", bullet.position.x)
+        set_physics_process(false)</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 or 2022 LTS. Add to an empty GameObject in a 2D scene and press Play.</span>
+using UnityEngine;
+
+public class TunnelTest : MonoBehaviour
+{
+    const float PixelsPerUnit = 50f;   <span class="c">// the Lua's pixels become units</span>
+    public bool continuous = true;     <span class="c">// untick in the Inspector to see it tunnel</span>
+    Rigidbody2D bullet;
+    bool reported;
+
+    void Start()
+    {
+        Time.fixedDeltaTime = 1f / 60f;   <span class="c">// Project Settings &gt; Time &gt; Fixed Timestep</span>
+
+        var wall = new GameObject("Wall");
+        wall.transform.position = new Vector2(404f, 180f) / PixelsPerUnit;
+        wall.AddComponent&lt;BoxCollider2D&gt;().size = new Vector2(8f, 160f) / PixelsPerUnit;
+
+        var go = new GameObject("Bullet");
+        go.transform.position = new Vector2(24f, 180f) / PixelsPerUnit;
+        go.AddComponent&lt;CircleCollider2D&gt;().radius = 4f / PixelsPerUnit;
+        bullet = go.AddComponent&lt;Rigidbody2D&gt;();
+        bullet.gravityScale = 0f;
+<span class="k">        bullet.collisionDetectionMode = continuous
+            ? CollisionDetectionMode2D.Continuous
+            : CollisionDetectionMode2D.Discrete;</span>
+        Vector2 v = new Vector2(1800f, 0f) / PixelsPerUnit;
+#if UNITY_6000_0_OR_NEWER
+        bullet.linearVelocity = v;        <span class="c">// Unity 6 name</span>
+#else
+        bullet.velocity = v;              <span class="c">// 2022 LTS name</span>
+#endif
+    }
+
+    void FixedUpdate()
+    {
+        if (reported) return;
+        float x = bullet.position.x * PixelsPerUnit;
+        if (x - 4f &gt; 408f) { reported = true; Debug.Log("Tunnelled, now at x = " + x); }
+        else if (Time.time &gt; 1f) { reported = true; Debug.Log("Stopped by the wall at x = " + x); }
+    }
+}</code></pre>
+  </div>
+  <p>In 3D the line changes to <code>continuous_cd = true</code> on a <code>RigidBody3D</code> in Godot, and <code>collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic</code> on a <code>Rigidbody</code> in Unity when the bullet must also hit moving bodies.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Testing from one spot.</strong> A bullet that always hits from your test position can miss from another. Check the numbers instead: distance per tick against the thinnest wall plus the body's size.</li>
+    <li><strong>Teleporting the body.</strong> Setting <code>position</code> in Godot or <code>transform.position</code> in Unity moves the body without a path, so CCD has nothing to sweep. Give it a velocity, or move it through the engine's own movement calls.</li>
+    <li><strong>Continuous against moving targets in Unity 3D.</strong> Plain Continuous only sweeps against static colliders. A fast bullet that must hit a moving Rigidbody needs Continuous Dynamic, and the target needs a continuous mode as well.</li>
+    <li><strong>Turning CCD on everywhere.</strong> Each continuous body adds sweeps every tick. Enable it on the few small, fast bodies (bullets, arrows, a ball) and leave crates and characters discrete.</li>
+    <li><strong>Raising the tick rate as the fix.</strong> Doubling the tick rate halves the distance per tick but doubles the cost of the whole physics world. It pays off only when many things are fast at once.</li>
+    <li><strong>Assuming a ray covers a fat shape.</strong> Godot's Cast Ray mode casts a ray rather than the full shape, so the edge of a large body can still clip a corner the ray misses. Use Cast Shape when the body is big compared with the gaps it moves through.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Box2D, the library under Unity's 2D physics, prevents tunnelling through static geometry by default and offers a "bullet" flag that extends time of impact tests to fast bodies hitting other moving bodies. Its author, Erin Catto, has presented on continuous collision at GDC.</p>
+  <p>Many shooters dodge the problem for their fastest weapons by not simulating a projectile at all: a <dfn>hitscan</dfn> weapon casts one ray along the whole shot when it fires. Slower projectiles such as grenades and arrows are simulated bodies, and those need CCD or a ray from last tick's position to this tick's.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Find the fastest thing in your project and the thinnest thing it should hit. Work out its distance per tick (speed divided by the physics tick rate) and compare it with the wall thickness plus the body's size. Then fire it ten times from ten slightly different spawn points with CCD off, and count the misses. Turn on the engine's continuous mode for that body only and repeat.</p>
+  <p>You are done when your prediction from the numbers matched what you saw, and the continuous run hit ten times out of ten.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Discrete detection checks overlaps only where a body lands each tick, so a body that moves further than the wall plus its own size in one tick can skip it.</li>
+    <li>Whether it skips depends on where the ticks land, which is why tunnelling looks random.</li>
+    <li>Deep penetration is a problem too: a body pushed out the nearest way can exit through the back of the wall.</li>
+    <li>Continuous detection sweeps the motion and stops the body at the time of impact. Godot calls it <code>continuous_cd</code>, Unity calls it <code>collisionDetectionMode</code>.</li>
+    <li>Use it only on small, fast bodies, and move them with velocity, never by teleporting.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we leave physics and look at memory: how Unity's garbage collector and Godot's reference counting reclaim objects, and why each one can bite.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Christer Ericson, <cite>Real-Time Collision Detection</cite> (Morgan Kaufmann, 2005), the sections on swept volumes and interval halving.</li>
+    <li>Erin Catto, <cite>Continuous Collision</cite>, a talk from the GDC Physics Tutorial (2013).</li>
+    <li>Unity Manual, <cite>Continuous collision detection (CCD)</cite>, and the scripting reference for <cite>Rigidbody2D.collisionDetectionMode</cite>.</li>
+    <li>Godot Engine documentation, the class reference for <cite>RigidBody2D</cite> (the <code>continuous_cd</code> property) and <cite>Physics introduction</cite>.</li>
+    <li>On this site, the Game Physics lessons <cite>Tunnelling</cite> and <cite>Swept AABB tests</cite>, which derive the maths.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // Same numbers as the Lua: radius 4 px, 1800 px/s, 60 ticks/s, 8 px wall, start x = 24.
+  var R = 4;
+  var START_X = 24;
+
+  var ui = DemoKit.controls('[data-demo="tunnel"]');
+  var mode = ui.select({
+    label: 'Detection',
+    options: [
+      { value: 'discrete', label: 'Discrete' },
+      { value: 'continuous', label: 'Continuous (swept)' }
+    ],
+    value: 'discrete',
+    onChange: function () { restart(); }
+  });
+  var speed = ui.slider({ label: 'Bullet speed', min: 200, max: 6000, step: 40, value: 1800, unit: ' px/s',
+    onInput: function () { restart(); } });
+  var rate = ui.select({
+    label: 'Physics ticks per second',
+    options: ['30', '60', '120', '240'],
+    value: '60',
+    onChange: function () { restart(); }
+  });
+  var thick = ui.slider({ label: 'Wall thickness', min: 2, max: 40, step: 1, value: 8, unit: ' px',
+    onInput: function () { restart(); } });
+  var offset = ui.slider({ label: 'Spawn offset', min: 0, max: 40, step: 1, value: 0, unit: ' px',
+    onInput: function () { restart(); } });
+  var playback = ui.slider({ label: 'Playback speed', min: 2, max: 100, step: 1, value: 10, unit: ' %' });
+  ui.button({ label: 'Fire', onClick: function () { auto = true; restart(); } });
+  ui.button({ label: 'Step tick', onClick: function () { stepOnce(); } });
+  var outStep = ui.readout({ label: 'Distance per tick' });
+  var outZone = ui.readout({ label: 'Overlap zone (wall + bullet)' });
+  var outResult = ui.readout({ label: 'Result' });
+  var outVerdict = ui.readout({ label: 'Verdict' });
+
+  var W = 640, H = 300;
+  var wallX = 400;
+  var x = START_X;
+  var ticks = [];       // x after each tick, ticks[0] is the spawn position
+  var result = 'flight';
+  var done = false;
+  var sweepFrom = null; // x where the successful sweep started
+  var gapFrom = null;   // x of the last tick before the wall when it tunnelled
+  var acc = 0;
+  var endTimer = 0;
+  var auto = true;
+  var handle = null;
+
+  function tickLen() { return 1 / Number(rate.value); }
+  function stepDist() { return speed.value * tickLen(); }
+
+  function restart() {
+    wallX = Math.round(W * 0.625);
+    x = START_X + offset.value;
+    ticks = [x];
+    result = 'flight';
+    done = false;
+    sweepFrom = null;
+    gapFrom = null;
+    acc = 0;
+    endTimer = 0;
+    updateReadouts();
+    if (handle) handle.redraw();
+  }
+
+  function physicsTick() {
+    if (done) return;
+    var T = thick.value;
+    var before = x;
+    var d = stepDist();
+    if (mode.value === 'discrete') {
+      x = x + d;
+      if (x + R > wallX && x - R < wallX + T) {
+        if (x < wallX + T / 2) { x = wallX - R; result = 'hit'; }
+        else { x = wallX + T + R; result = 'far'; }
+        done = true;
+      }
+    } else {
+      var newX = x + d;
+      if (x + R <= wallX && newX + R >= wallX) {
+        sweepFrom = x;
+        x = wallX - R;
+        result = 'hit';
+        done = true;
+      } else {
+        x = newX;
+      }
+    }
+    if (!done && result === 'flight' && x - R > wallX + T) {
+      result = 'tunnel';
+      gapFrom = before;
+    }
+    ticks.push(x);
+    if (x - R > W + 10) done = true;
+    updateReadouts();
+  }
+
+  function stepOnce() {
+    auto = false;
+    if (done) restart();
+    else physicsTick();
+    if (handle) handle.redraw();
+  }
+
+  function resultText() {
+    var n = ticks.length - 1;
+    if (result === 'hit') return 'Hit at tick ' + n + ', pushed back';
+    if (result === 'far') return 'Pushed out the far side at tick ' + n;
+    if (result === 'tunnel') return 'Tunnelled, no overlap was ever seen';
+    return 'In flight, tick ' + n;
+  }
+
+  function updateReadouts() {
+    var d = stepDist();
+    var T = thick.value;
+    var zone = T + 2 * R;
+    outStep.set(d.toFixed(1) + ' px');
+    outZone.set(zone + ' px');
+    outResult.set(resultText());
+    if (mode.value === 'continuous') {
+      outVerdict.set('Swept: always stopped at the front face');
+    } else if (d < T / 2 + R) {
+      outVerdict.set('Always detected and pushed back (step < ' + (T / 2 + R) + ' px)');
+    } else if (d < zone) {
+      outVerdict.set('Always detected, but may exit the far side');
+    } else {
+      outVerdict.set('May tunnel: depends on spawn position (step >= ' + zone + ' px)');
+    }
+  }
+
+  handle = DemoKit.canvas('#tunnel', {
+    height: 300,
+    keys: true,
+    label: 'A bullet fired at a thin wall, with a ring drawn at each physics tick position and the overlap zone shaded',
+    onResize: function (s) {
+      W = s.width; H = s.height;
+      restart();
+    },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'space' || key === ' ') { auto = true; restart(); }
+      if (key === 'arrowright') stepOnce();
+    },
+    update: function (dt) {
+      if (!auto) return;
+      if (!done) {
+        acc += dt * playback.value / 100;
+        var len = tickLen();
+        var guard = 0;
+        while (acc >= len && !done && guard < 200) {
+          acc -= len;
+          physicsTick();
+          guard++;
+        }
+      } else {
+        endTimer += dt;
+        if (endTimer > 1.6) restart();
+      }
+    },
+    draw: function (ctx, s) {
+      var col = s.colors;
+      var T = thick.value;
+      var laneY = Math.round(H * 0.5);
+      var wallTop = laneY - 70;
+
+      // Overlap zone: where the bullet's centre must be for discrete detection to see the wall.
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = col.topic;
+      ctx.fillRect(wallX - R, laneY - 16, T + 2 * R, 32);
+      ctx.globalAlpha = 1;
+
+      // Wall.
+      ctx.fillStyle = col.ink2;
+      ctx.fillRect(wallX, wallTop, T, 140);
+
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = col.ink3;
+      ctx.fillText('wall', wallX + T / 2, wallTop - 8);
+      ctx.fillText('overlap zone', wallX + T / 2, wallTop + 140 + 18);
+
+      // Path between tick positions.
+      ctx.strokeStyle = col.ink3;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(ticks[0], laneY);
+      ctx.lineTo(x, laneY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // The jump that skipped the wall.
+      if (gapFrom !== null) {
+        var gapTo = gapFrom + stepDist();
+        ctx.strokeStyle = col.bad;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(gapFrom + R + 2, laneY + 24);
+        ctx.lineTo(gapTo - R - 2, laneY + 24);
+        ctx.stroke();
+        ctx.fillStyle = col.bad;
+        ctx.fillText('no check here', (gapFrom + gapTo) / 2, laneY + 42);
+      }
+
+      // The successful sweep.
+      if (sweepFrom !== null) {
+        ctx.globalAlpha = 0.25;
+        ctx.fillStyle = col.good;
+        ctx.fillRect(sweepFrom, laneY - R, stepDist(), 2 * R);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = col.good;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(wallX - 1, laneY - 14);
+        ctx.lineTo(wallX - 1, laneY + 14);
+        ctx.stroke();
+        ctx.fillStyle = col.good;
+        ctx.fillText('first contact', wallX - 40, laneY + 36);
+      }
+
+      // A ring at every tick position, with tick numbers when there is room.
+      var spacing = stepDist();
+      ctx.lineWidth = 1.5;
+      for (var i = 0; i < ticks.length - 1; i++) {
+        if (ticks[i] - R > W) break;
+        ctx.strokeStyle = col.ink3;
+        ctx.beginPath();
+        ctx.arc(ticks[i], laneY, R, 0, Math.PI * 2);
+        ctx.stroke();
+        if (spacing >= 22 && i > 0) {
+          ctx.fillStyle = col.ink3;
+          ctx.fillText(String(i), ticks[i], laneY - 12);
+        }
+      }
+
+      // The bullet where the physics engine has it now.
+      ctx.fillStyle = result === 'tunnel' || result === 'far' ? col.bad : col.topic;
+      ctx.beginPath();
+      ctx.arc(x, laneY, R, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Status line, top left.
+      ctx.textAlign = 'left';
+      ctx.font = '13px system-ui, sans-serif';
+      var text = (mode.value === 'discrete' ? 'Discrete' : 'Continuous') + ' · ' + resultText();
+      var tw = ctx.measureText(text).width;
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = col.surface;
+      ctx.fillRect(6, 6, Math.min(tw + 12, W - 12), 22);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = col.ink;
+      ctx.fillText(text, 12, 22);
+    }
+  });
+
+  restart();
+})();
+</script>
+</body>
+</html>

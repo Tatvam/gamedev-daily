@@ -64,7 +64,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 - [x] **Bloom** — How extracting bright areas, blurring them and adding them back makes lights glow. Demo: sliders for threshold, radius and intensity come with a view that shows each stage. (published 2026-12-04, bloom-bright-pass)
 - [x] **Gamma and linear colour** — Why lighting maths must happen in linear space and how gamma correction converts the result for display. Demo: an A/B view blends colours and lights with and without gamma correction. (published 2026-12-05, gamma-linear-colour)
 - [x] **Tone mapping** — How bright values above 1 are compressed into the range a screen can show. Demo: an exposure slider and a choice of Reinhard, ACES or plain clamping change a bright scene. (published 2026-12-06, tone-mapping-hdr)
-- [ ] **Colour grading** — How contrast, saturation and tint adjustments, or a lookup table, set the mood of a frame. Demo: sliders for lift, contrast, saturation and tint grade a scene with a split-screen comparison.
+- [x] **Colour grading** — How contrast, saturation and tint adjustments, or a lookup table, set the mood of a frame. Demo: sliders for lift, contrast, saturation and tint grade a scene with a split-screen comparison. (published 2026-12-07, colour-grading-lut)
 
 ## Track 6: Performance and advanced rendering
 

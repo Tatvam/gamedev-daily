@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colour grading: lift, contrast, saturation and tint · Game Dev Daily</title>
+<meta name="description" content="Four small formulas set the mood of a finished frame: lift, contrast, saturation and tint, applied in order. A lookup table can bake them into one read.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-07">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Colour grading: lift, contrast, saturation and tint</h1>
+  <p class="lede">Four small formulas set the mood of a finished frame: lift, contrast, saturation and tint, applied in order. A lookup table can bake them into one read.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your forest level and your haunted forest level use the same trees, the same lights and the same sky, yet one should feel like a picnic and the other like a warning. Repainting every texture is not an option. The usual answer is one last shader that changes the colours of the whole frame.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Grading is a function from colour to colour</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. A grading shader is the simplest kind there is: what goes in is one pixel of the finished frame, what comes out is a new colour for that pixel. <dfn>Colour grading</dfn>, a name borrowed from film, means adjusting the colours of a finished image to set its mood.</p>
+  <p>In this lesson the input is the frame after tone mapping and the sRGB encode: stored values from 0 to 1, the numbers the screen receives. (Unity's URP and HDRP can also grade in HDR, before the tone map; the ideas are the same, the numbers differ.)</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 200" role="img" aria-label="The grade, left to right: the input frame with values from 0 to 1, then lift, which raises the blacks, then contrast, which spreads values away from 0.5, then saturation, which moves colours away from grey, then tint, which multiplies by a warm or cool colour. The result is clamped to 0 to 1 and shown. A lookup table can store all four steps.">
+      <rect class="d-box" x="0" y="40" width="112" height="70" rx="8"/>
+      <text class="d-text" x="56" y="68" text-anchor="middle">Input</text>
+      <text class="d-mono" x="56" y="92" text-anchor="middle">0 to 1</text>
+      <path class="d-stroke" d="M112 75 H129 M124 70 L130 75 L124 80"/>
+      <rect class="d-accent-soft" x="132" y="40" width="112" height="70" rx="8"/>
+      <text class="d-text" x="188" y="68" text-anchor="middle">Lift</text>
+      <text class="d-mono" x="188" y="92" text-anchor="middle">c+l·(1−c)</text>
+      <path class="d-stroke" d="M244 75 H261 M256 70 L262 75 L256 80"/>
+      <rect class="d-accent-soft" x="264" y="40" width="112" height="70" rx="8"/>
+      <text class="d-text" x="320" y="68" text-anchor="middle">Contrast</text>
+      <text class="d-mono" x="320" y="92" text-anchor="middle">(c−0.5)·k+0.5</text>
+      <path class="d-stroke" d="M376 75 H393 M388 70 L394 75 L388 80"/>
+      <rect class="d-accent-soft" x="396" y="40" width="112" height="70" rx="8"/>
+      <text class="d-text" x="452" y="68" text-anchor="middle">Saturation</text>
+      <text class="d-mono" x="452" y="92" text-anchor="middle">mix(luma,c,s)</text>
+      <path class="d-stroke" d="M508 75 H525 M520 70 L526 75 L520 80"/>
+      <rect class="d-accent-soft" x="528" y="40" width="112" height="70" rx="8"/>
+      <text class="d-text" x="584" y="68" text-anchor="middle">Tint</text>
+      <text class="d-mono" x="584" y="92" text-anchor="middle">c × tint</text>
+      <text class="d-muted" x="56" y="134" text-anchor="middle">finished frame</text>
+      <text class="d-muted" x="188" y="134" text-anchor="middle">raises blacks</text>
+      <text class="d-muted" x="320" y="134" text-anchor="middle">spreads from 0.5</text>
+      <text class="d-muted" x="452" y="134" text-anchor="middle">away from grey</text>
+      <text class="d-muted" x="584" y="134" text-anchor="middle">warm or cool</text>
+      <path class="d-dash" d="M132 156 H640"/>
+      <text class="d-label" x="386" y="184" text-anchor="middle">then clamp to 0..1 · a lookup table can store all four</text>
+      <text class="d-muted" x="320" y="22" text-anchor="middle">one pixel in, one pixel out, no neighbours</text>
+    </svg>
+    <figcaption>The four steps run on every pixel, in this order. Each one is a single line of shader code.</figcaption>
+  </figure>
+
+  <h3>Lift: where black sits</h3>
+  <p><dfn>Lift</dfn> moves the dark end of the range and leaves white alone: <code>c + lift * (1 - c)</code>. With a lift of 0.1, black becomes 0.1, 0.5 becomes 0.55, and 1 stays 1. Raised blacks look faded, like old film. A negative lift pushes the darkest values below 0, where they clip to pure black: the shadows are <dfn>crushed</dfn> and their detail is gone.</p>
+
+  <h3>Contrast: a slope around a pivot</h3>
+  <p><dfn>Contrast</dfn> scales the distance from a middle value, the <dfn>pivot</dfn>: <code>(c - 0.5) * contrast + 0.5</code>. At 1.5, 0.2 becomes 0.05 and 0.8 becomes 0.95, while 0.5 does not move. Anything below about 0.17 or above 0.83 now leaves the 0 to 1 range and clips. Below 1, everything slides towards flat grey. Order matters: lift then contrast differs from contrast then lift.</p>
+
+  <h3>Saturation: distance from grey</h3>
+  <p><dfn>Saturation</dfn> is how far a colour is from the grey of the same brightness, so the shader computes that grey and slides towards or away from it with <code>mix</code>. Brightness here is <dfn>luma</dfn>, a weighted sum, because our eyes find green much brighter than blue. The Rec. 709 weights are 0.2126, 0.7152 and 0.0722; they add up to 1, so a grey pixel has a luma equal to itself and saturation never changes greys.</p>
+  <p>An orange of (1.0, 0.5, 0.0) has a luma of 0.57. At saturation 0.5 it becomes (0.79, 0.54, 0.29), halfway to that grey. At 0 it is grey; at 2 it is pushed twice as far away and clips.</p>
+
+  <h3>Tint: a colour multiply</h3>
+  <p>A <dfn>tint</dfn> multiplies each channel by its own number. The demo uses one "warmth" value <code>w</code> and the tint <code>(1 + 0.2w, 1, 1 − 0.2w)</code>: more red and less blue is warm, the reverse is cool. A tint also colours the whites, which is often the point.</p>
+
+  <h3>Baking it all: the lookup table</h3>
+  <p>Since the grade only maps colour to colour, you can compute it in advance. A <dfn>3D lookup table</dfn>, or LUT, is a cube of colours: the input's red, green and blue are coordinates inside the cube, and the colour stored there is the graded result. Many engines store the cube as a 2D strip of slices, one slice per value of blue:</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 220" role="img" aria-label="An identity lookup table with 4 steps per channel, stored as 4 slices side by side. Each slice is a 4 by 4 grid of colours. Blue chooses the slice, red grows to the right inside a slice and green grows downwards. The cell for red 1, green one third, blue two thirds is highlighted in slice 3, column 4, row 2.">
+      <text class="d-muted" x="148" y="32" text-anchor="middle">blue 0</text>
+      <rect x="100" y="44" width="24" height="24" fill="rgb(0,0,0)"/>
+      <rect x="124" y="44" width="24" height="24" fill="rgb(85,0,0)"/>
+      <rect x="148" y="44" width="24" height="24" fill="rgb(170,0,0)"/>
+      <rect x="172" y="44" width="24" height="24" fill="rgb(255,0,0)"/>
+      <rect x="100" y="68" width="24" height="24" fill="rgb(0,85,0)"/>
+      <rect x="124" y="68" width="24" height="24" fill="rgb(85,85,0)"/>
+      <rect x="148" y="68" width="24" height="24" fill="rgb(170,85,0)"/>
+      <rect x="172" y="68" width="24" height="24" fill="rgb(255,85,0)"/>
+      <rect x="100" y="92" width="24" height="24" fill="rgb(0,170,0)"/>
+      <rect x="124" y="92" width="24" height="24" fill="rgb(85,170,0)"/>
+      <rect x="148" y="92" width="24" height="24" fill="rgb(170,170,0)"/>
+      <rect x="172" y="92" width="24" height="24" fill="rgb(255,170,0)"/>
+      <rect x="100" y="116" width="24" height="24" fill="rgb(0,255,0)"/>
+      <rect x="124" y="116" width="24" height="24" fill="rgb(85,255,0)"/>
+      <rect x="148" y="116" width="24" height="24" fill="rgb(170,255,0)"/>
+      <rect x="172" y="116" width="24" height="24" fill="rgb(255,255,0)"/>
+      <text class="d-muted" x="264" y="32" text-anchor="middle">blue 1/3</text>
+      <rect x="216" y="44" width="24" height="24" fill="rgb(0,0,85)"/>
+      <rect x="240" y="44" width="24" height="24" fill="rgb(85,0,85)"/>
+      <rect x="264" y="44" width="24" height="24" fill="rgb(170,0,85)"/>
+      <rect x="288" y="44" width="24" height="24" fill="rgb(255,0,85)"/>
+      <rect x="216" y="68" width="24" height="24" fill="rgb(0,85,85)"/>
+      <rect x="240" y="68" width="24" height="24" fill="rgb(85,85,85)"/>
+      <rect x="264" y="68" width="24" height="24" fill="rgb(170,85,85)"/>
+      <rect x="288" y="68" width="24" height="24" fill="rgb(255,85,85)"/>
+      <rect x="216" y="92" width="24" height="24" fill="rgb(0,170,85)"/>
+      <rect x="240" y="92" width="24" height="24" fill="rgb(85,170,85)"/>
+      <rect x="264" y="92" width="24" height="24" fill="rgb(170,170,85)"/>
+      <rect x="288" y="92" width="24" height="24" fill="rgb(255,170,85)"/>
+      <rect x="216" y="116" width="24" height="24" fill="rgb(0,255,85)"/>
+      <rect x="240" y="116" width="24" height="24" fill="rgb(85,255,85)"/>
+      <rect x="264" y="116" width="24" height="24" fill="rgb(170,255,85)"/>
+      <rect x="288" y="116" width="24" height="24" fill="rgb(255,255,85)"/>
+      <text class="d-muted" x="380" y="32" text-anchor="middle">blue 2/3</text>
+      <rect x="332" y="44" width="24" height="24" fill="rgb(0,0,170)"/>
+      <rect x="356" y="44" width="24" height="24" fill="rgb(85,0,170)"/>
+      <rect x="380" y="44" width="24" height="24" fill="rgb(170,0,170)"/>
+      <rect x="404" y="44" width="24" height="24" fill="rgb(255,0,170)"/>
+      <rect x="332" y="68" width="24" height="24" fill="rgb(0,85,170)"/>
+      <rect x="356" y="68" width="24" height="24" fill="rgb(85,85,170)"/>
+      <rect x="380" y="68" width="24" height="24" fill="rgb(170,85,170)"/>
+      <rect x="404" y="68" width="24" height="24" fill="rgb(255,85,170)"/>
+      <rect x="332" y="92" width="24" height="24" fill="rgb(0,170,170)"/>
+      <rect x="356" y="92" width="24" height="24" fill="rgb(85,170,170)"/>
+      <rect x="380" y="92" width="24" height="24" fill="rgb(170,170,170)"/>
+      <rect x="404" y="92" width="24" height="24" fill="rgb(255,170,170)"/>
+      <rect x="332" y="116" width="24" height="24" fill="rgb(0,255,170)"/>
+      <rect x="356" y="116" width="24" height="24" fill="rgb(85,255,170)"/>
+      <rect x="380" y="116" width="24" height="24" fill="rgb(170,255,170)"/>
+      <rect x="404" y="116" width="24" height="24" fill="rgb(255,255,170)"/>
+      <text class="d-muted" x="496" y="32" text-anchor="middle">blue 1</text>
+      <rect x="448" y="44" width="24" height="24" fill="rgb(0,0,255)"/>
+      <rect x="472" y="44" width="24" height="24" fill="rgb(85,0,255)"/>
+      <rect x="496" y="44" width="24" height="24" fill="rgb(170,0,255)"/>
+      <rect x="520" y="44" width="24" height="24" fill="rgb(255,0,255)"/>
+      <rect x="448" y="68" width="24" height="24" fill="rgb(0,85,255)"/>
+      <rect x="472" y="68" width="24" height="24" fill="rgb(85,85,255)"/>
+      <rect x="496" y="68" width="24" height="24" fill="rgb(170,85,255)"/>
+      <rect x="520" y="68" width="24" height="24" fill="rgb(255,85,255)"/>
+      <rect x="448" y="92" width="24" height="24" fill="rgb(0,170,255)"/>
+      <rect x="472" y="92" width="24" height="24" fill="rgb(85,170,255)"/>
+      <rect x="496" y="92" width="24" height="24" fill="rgb(170,170,255)"/>
+      <rect x="520" y="92" width="24" height="24" fill="rgb(255,170,255)"/>
+      <rect x="448" y="116" width="24" height="24" fill="rgb(0,255,255)"/>
+      <rect x="472" y="116" width="24" height="24" fill="rgb(85,255,255)"/>
+      <rect x="496" y="116" width="24" height="24" fill="rgb(170,255,255)"/>
+      <rect x="520" y="116" width="24" height="24" fill="rgb(255,255,255)"/>
+      <rect class="d-accent" x="402" y="66" width="28" height="28"/>
+      <text class="d-muted" x="40" y="96" text-anchor="middle">green</text>
+      <path class="d-stroke" d="M40 106 V136 M35 131 L40 137 L45 131"/>
+      <text class="d-muted" x="148" y="162" text-anchor="start">red →</text>
+      <text class="d-text" x="320" y="196" text-anchor="middle">Look up (1, 1/3, 2/3): slice 3, column 4, row 2.</text>
+      <text class="d-muted" x="320" y="214" text-anchor="middle">A graded LUT stores a different colour in that cell.</text>
+    </svg>
+    <figcaption>An identity LUT with only 4 steps per channel. Each cell stores its own address as a colour, so looking it up changes nothing. Grading the image of this strip grades every colour at once.</figcaption>
+  </figure>
+
+  <p>Finding the cell for a colour is plain arithmetic. With pixel (0, 0) at the top-left, as in LÖVE image data:</p>
+<pre><code>local N = 16                       <span class="c">-- 16 steps per channel: a 256 x 16 strip</span>
+local function lutPixel(r, g, b)   <span class="c">-- colour from 0 to 1 -> pixel in the strip</span>
+  local slice = math.floor(b * (N - 1) + 0.5)
+  local x = slice * N + math.floor(r * (N - 1) + 0.5)
+  local y = math.floor(g * (N - 1) + 0.5)
+  return x, y
+end</code></pre>
+  <p>A real shader does not round. Linear filtering blends neighbouring cells for red and green inside a slice, and the shader reads two neighbouring slices and mixes them by hand for blue. The workflow that makes LUTs popular: paste an identity strip into a screenshot, grade the screenshot in any image editor, then cut the strip back out.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Tone map, encode, then grade, then draw the UI. Bake to a LUT when the look is final.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Start with a <em>Look</em> preset, then move the four sliders. Turn on <em>Compare</em> to keep the ungraded frame on the left half. Step through <em>Stage</em> to add one line of the shader at a time, and pick stage 6 to see which pixels the grade pushes out of range.</p>
+
+  <figure class="demo wide" data-demo="grade">
+    <canvas id="grade-scene"></canvas>
+    <canvas id="grade-curve"></canvas>
+    <figcaption>The bottom strips are a colour ramp and a grey ramp from 0 to 1. In stage 6, magenta marks values pushed above 1 and cyan values pushed below 0; both are lost detail. The graph shows what the grade does to greys, one line per channel. Saturation does not move greys, so it never changes the graph.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program draws a small scene into a canvas, then draws the canvas through the grading shader. Keys 1 to 5 pick the demo's presets, with the same numbers. LÖVE shows written values as they are (unless <code>gammacorrect</code> is on), so the canvas holds the same kind of stored 0 to 1 values the demo grades.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Keys 1 to 5 choose a look. The numbers match the demo's presets.</span>
+local presets = {
+  { name = "Neutral",         lift = 0,     contrast = 1,    saturation = 1,    warmth = 0 },
+  { name = "Warm afternoon",  lift = 0.03,  contrast = 1.1,  saturation = 1.15, warmth = 0.6 },
+  { name = "Cold horror",     lift = -0.05, contrast = 1.3,  saturation = 0.35, warmth = -0.7 },
+  { name = "Faded flashback", lift = 0.2,   contrast = 0.8,  saturation = 0.5,  warmth = 0.3 },
+  { name = "Punchy arcade",   lift = 0,     contrast = 1.35, saturation = 1.6,  warmth = 0 },
+}
+local look = presets[1]
+local canvas, shader
+
+local code = [[
+uniform float u_lift;
+uniform float u_contrast;
+uniform float u_saturation;
+uniform float u_warmth;
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec3 c = Texel(tex, texture_coords).rgb;              // stored value, 0 to 1
+  c = c + u_lift * (1.0 - c);                           // lift
+  c = (c - 0.5) * u_contrast + 0.5;                     // contrast
+  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(luma), c, u_saturation);                 // saturation
+  c = c * vec3(1.0 + 0.2 * u_warmth, 1.0, 1.0 - 0.2 * u_warmth);   // tint
+<span class="k">  return vec4(clamp(c, 0.0, 1.0), 1.0);</span>
+}
+]]
+
+function love.load()
+  canvas = love.graphics.newCanvas()   <span class="c">-- the size of the window</span>
+  shader = love.graphics.newShader(code)
+end
+
+function love.keypressed(key)
+  local i = tonumber(key)
+  if i and presets[i] then look = presets[i] end
+end
+
+local function drawScene(w, h)
+  love.graphics.clear(0.25, 0.45, 0.8)                        <span class="c">-- sky</span>
+  love.graphics.setColor(1.0, 0.95, 0.82)
+  love.graphics.circle("fill", w * 0.7, h * 0.3, h * 0.07)    <span class="c">-- sun</span>
+  love.graphics.setColor(0.36, 0.62, 0.22)
+  love.graphics.rectangle("fill", 0, h * 0.6, w, h * 0.3)     <span class="c">-- grass</span>
+  love.graphics.setColor(0.85, 0.12, 0.08)
+  love.graphics.circle("fill", w * 0.55, h * 0.7, h * 0.07)   <span class="c">-- red ball</span>
+  for i = 0, 15 do                                            <span class="c">-- grey ramp, 0 to 1</span>
+    local v = i / 15
+    love.graphics.setColor(v, v, v)
+    love.graphics.rectangle("fill", i * w / 16, h * 0.9, w / 16 + 1, h * 0.1)
+  end
+  love.graphics.setColor(1, 1, 1)
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  love.graphics.setCanvas(canvas)
+  drawScene(w, h)
+  love.graphics.setCanvas()
+
+  shader:send("u_lift", look.lift)
+  shader:send("u_contrast", look.contrast)
+  shader:send("u_saturation", look.saturation)
+  shader:send("u_warmth", look.warmth)
+  love.graphics.setShader(shader)
+  love.graphics.draw(canvas, 0, 0)
+  love.graphics.setShader()
+  love.graphics.print(look.name, 10, 10)   <span class="c">-- the UI is drawn after the grade</span>
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_lift;        // -0.15 to 0.3: raises (or crushes) the blacks
+uniform float u_contrast;    // 0.5 to 2: slope around 0.5
+uniform float u_saturation;  // 0 grey, 1 unchanged, 2 double
+uniform float u_warmth;      // -1 cool to 1 warm
+uniform float u_stage;       // 0 input, 1 +lift, 2 +contrast, 3 +saturation, 4 +tint, 5 clipping
+uniform float u_split;       // 1: the left half shows the ungraded input
+
+float fill(float d, float px) {           // d is negative inside a shape: 1 inside, 0 outside
+  return clamp(0.5 - d / px, 0.0, 1.0);
+}
+
+vec3 hue(float h) {                       // a fully saturated colour for h from 0 to 1
+  return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+}
+
+vec3 scene(vec2 p, float px) {            // the finished frame: stored values from 0 to 1
+  float t = clamp((p.y + 0.05) / 0.55, 0.0, 1.0);
+  vec3 col = mix(vec3(0.95, 0.72, 0.5), vec3(0.25, 0.45, 0.8), t);            // sky
+  col = mix(col, vec3(1.0, 0.95, 0.82), fill(length(p - vec2(0.38, 0.2)) - 0.07, px));  // sun
+  float h1 = -0.02 + 0.05 * sin(p.x * 6.0 + 1.0) + 0.02 * sin(p.x * 15.0);
+  col = mix(col, vec3(0.45, 0.42, 0.62), fill(p.y - h1, px));                 // far hills
+  float h2 = -0.14 + 0.06 * sin(p.x * 3.0 - 0.5);
+  vec3 grass = mix(vec3(0.06, 0.13, 0.05), vec3(0.36, 0.62, 0.22), clamp((p.y + 0.36) / 0.26, 0.0, 1.0));
+  col = mix(col, grass, fill(p.y - h2, px));                                  // near hill
+  vec2 tp = p - vec2(-0.42, 0.0);                                             // tree
+  float trunk = max(abs(tp.x) - 0.018, abs(tp.y + 0.12) - 0.12);
+  col = mix(col, vec3(0.3, 0.18, 0.1), fill(trunk, px));
+  float crown = length(tp - vec2(0.0, 0.06)) - 0.1;
+  vec3 leaf = mix(vec3(0.08, 0.22, 0.08), vec3(0.25, 0.5, 0.18), clamp(0.5 + (tp.x + tp.y - 0.06) * 4.0, 0.0, 1.0));
+  col = mix(col, leaf, fill(crown, px));
+  vec2 q = p - vec2(0.12, -0.2);                                              // red ball
+  float r = 0.07;
+  vec3 n = vec3(q / r, sqrt(max(1.0 - dot(q, q) / (r * r), 0.0)));
+  float diff = clamp(dot(n, normalize(vec3(0.6, 0.5, 0.6))), 0.0, 1.0);  // outside the ball, n is huge
+  vec3 ball = vec3(0.85, 0.12, 0.08) * (0.25 + 0.75 * diff) + vec3(0.5) * pow(diff, 40.0);
+  col = mix(col, ball, fill(length(q) - r, px));
+  return clamp(col, 0.0, 1.0);
+}
+
+vec3 grade(vec3 c, float upTo) {          // not clamped yet: values may leave 0 to 1
+  if (upTo &gt; 0.5) c = c + u_lift * (1.0 - c);                                 // lift
+  if (upTo &gt; 1.5) c = (c - 0.5) * u_contrast + 0.5;                           // contrast
+  if (upTo &gt; 2.5) c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, u_saturation);
+  if (upTo &gt; 3.5) c = c * vec3(1.0 + 0.2 * u_warmth, 1.0, 1.0 - 0.2 * u_warmth);  // tint
+  return c;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;                          // (0, 0) bottom-left
+  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;  // centred, y up
+  float px = 1.0 / u_resolution.y;
+  vec3 c;
+  if (uv.y &lt; 0.06) c = mix(vec3(0.55), hue(uv.x), 0.6);              // colour ramp
+  else if (uv.y &lt; 0.12) c = vec3(uv.x);                              // grey ramp, 0 to 1
+  else if (uv.y &lt; 0.13) { gl_FragColor = vec4(0.08, 0.08, 0.08, 1.0); return; }
+  else c = scene(p, px);
+
+  float stage = u_stage;
+  if (u_split &gt; 0.5) {
+    if (abs(gl_FragCoord.x - 0.5 * u_resolution.x) &lt; 1.0) { gl_FragColor = vec4(1.0); return; }
+    if (uv.x &lt; 0.5) stage = 0.0;                                     // left: ungraded
+  }
+
+  vec3 g = grade(c, min(stage, 4.0));
+  if (stage &gt; 4.5) {                                                 // where the grade clips
+    float y = dot(clamp(g, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
+    vec3 v = vec3(0.2 + 0.5 * y);
+    if (min(g.r, min(g.g, g.b)) &lt; -0.001) v = vec3(0.1, 0.8, 0.9);   // below 0: cyan
+    if (max(g.r, max(g.g, g.b)) &gt; 1.001) v = vec3(0.9, 0.2, 0.8);    // above 1: magenta
+    gl_FragColor = vec4(v, 1.0);
+    return;
+  }
+  gl_FragColor = vec4(clamp(g, 0.0, 1.0), 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4, on a ColorRect that covers the screen, drawn above the game,
+// with the HDR 2D project setting off: the screen texture then holds
+// stored 0 to 1 values, like the demo.
+// For 3D, the Environment resource has an Adjustments section with
+// brightness, contrast, saturation and a colour correction LUT.
+shader_type canvas_item;
+
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+uniform float lift : hint_range(-0.15, 0.3) = 0.0;
+uniform float contrast : hint_range(0.5, 2.0) = 1.0;
+uniform float saturation : hint_range(0.0, 2.0) = 1.0;
+uniform float warmth : hint_range(-1.0, 1.0) = 0.0;
+
+void fragment() {
+    vec3 c = texture(screen_tex, SCREEN_UV).rgb;
+    c = c + lift * (1.0 - c);
+    c = (c - 0.5) * contrast + 0.5;
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(luma), c, saturation);
+    c = c * vec3(1.0 + 0.2 * warmth, 1.0, 1.0 - 0.2 * warmth);
+    COLOR = vec4(clamp(c, 0.0, 1.0), 1.0);
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline. Put it on a material and run it from a
+// script on the camera:
+//   void OnRenderImage(RenderTexture src, RenderTexture dst)
+//   { Graphics.Blit(src, dst, material); }
+// With Color Space set to Linear the frame holds amounts of light, so the
+// shader encodes before grading and decodes after, to grade the same
+// values as the demo. In URP, use Volume overrides instead:
+// Color Adjustments, Lift Gamma Gain, White Balance and Color Lookup.
+Shader "GameDevDaily/ColourGrade"
+{
+    Properties
+    {
+        _MainTex ("Frame", 2D) = "white" {}
+        _Lift ("Lift", Range(-0.15, 0.3)) = 0
+        _Contrast ("Contrast", Range(0.5, 2)) = 1
+        _Saturation ("Saturation", Range(0, 2)) = 1
+        _Warmth ("Warmth", Range(-1, 1)) = 0
+    }
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            float _Lift, _Contrast, _Saturation, _Warmth;
+
+            float4 frag (v2f_img i) : SV_Target
+            {
+                float3 c = saturate(tex2D(_MainTex, i.uv).rgb);
+            #if !defined(UNITY_COLORSPACE_GAMMA)
+                c = LinearToGammaSpace(c);
+            #endif
+                c = c + _Lift * (1.0 - c);
+                c = (c - 0.5) * _Contrast + 0.5;
+                float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+                c = lerp(luma.xxx, c, _Saturation);
+                c = c * float3(1.0 + 0.2 * _Warmth, 1.0, 1.0 - 0.2 * _Warmth);
+                c = saturate(c);
+            #if !defined(UNITY_COLORSPACE_GAMMA)
+                c = GammaToLinearSpace(c);
+            #endif
+<span class="k">                return float4(c, 1);</span>
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>Coordinates do not matter here, because the grade never asks where a pixel is. They matter only for the demo's ramps and compare split: <code>gl_FragCoord</code> starts at the bottom-left in WebGL, while LÖVE's <code>screen_coords</code> and Godot's <code>SCREEN_UV</code> start at the top-left.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Grading the UI.</strong> A warm grade turns white text cream. Draw the interface after the grading pass, as the LÖVE example does.</li>
+    <li><strong>Silent clipping.</strong> Strong contrast, saturation or tint pushes values past 0 or 1, and everything past the edge becomes the same colour. Stage 6 of the demo shows it.</li>
+    <li><strong>A plain average for saturation.</strong> <code>(r + g + b) / 3</code> treats blue as bright as green, so desaturated blue skies look too light and greens too dark. Use the luma weights.</li>
+    <li><strong>The wrong space.</strong> These numbers assume stored 0 to 1 values. On linear HDR values a pivot of 0.5 is no longer the middle. Grade in the space your formulas or LUT were made for.</li>
+    <li><strong>A LUT that is not an identity.</strong> Before grading anything, check that the untouched LUT changes nothing. Texture compression, mipmaps, sRGB import flags and repeat wrapping all quietly break a LUT: import it uncompressed, without mipmaps, with clamp wrapping.</li>
+  </ul>
+  <h3>What it costs</h3>
+  <p>The maths is a few multiply-adds and one dot product per pixel, which is close to free even on a phone. The expensive part of any full-screen pass on mobile is reading and writing every pixel of the frame, so do not give the grade its own pass. Put it at the end of the tone mapping shader, which already touches every pixel. A LUT costs one or two texture reads, no matter how many adjustments it holds, and a 32-step strip at 8 bits per channel is only 128 KB.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Unity's URP has Volume overrides for Color Adjustments (contrast, colour filter, hue shift, saturation), Lift Gamma Gain, White Balance and Color Lookup, which applies a LUT texture. Godot 4's Environment has an Adjustments section with brightness, contrast, saturation and a colour correction texture that can be a 1D gradient or a 3D LUT. Unreal Engine's post process settings accept a colour grading LUT strip as well. Because volumes blend as the camera moves between them, a game can give each area its own grade.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Make the grade react to the player's health in the LÖVE program.</p>
+  <ol>
+    <li>Add <code>local health = 1</code>, and in <code>love.keypressed</code> lower it with <code>health = math.max(health - 0.25, 0)</code> when <code>key == "space"</code>.</li>
+    <li>Before sending the uniforms, compute <code>local s = 0.2 + 0.8 * health</code> and send <code>look.saturation * s</code> as <code>u_saturation</code>.</li>
+    <li>Send <code>look.lift - 0.05 * (1 - health)</code> as <code>u_lift</code>, so the shadows crush as the player weakens.</li>
+  </ol>
+  <p>You are done when, on the Neutral look, four presses of space leave the red ball a dull grey brown (saturation 0.2), the grey ramp stays perfectly grey, and its second step, 1/15 or about 0.067, drops to about 0.02.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A grade is a function from one colour to another; it never looks at position or neighbours.</li>
+    <li>Lift moves black, contrast scales around a pivot, saturation slides away from the luma grey, tint multiplies each channel.</li>
+    <li>Order matters and so does space: grade the values your formulas were designed for, then draw the UI.</li>
+    <li>A 3D LUT bakes any grade, even one made in a paint program, into one or two texture reads.</li>
+    <li>The maths is nearly free. Fold it into an existing full-screen pass instead of adding one.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, the performance track begins with overdraw: why drawing the same pixel many times with transparency is expensive, and how to see it.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Jeremy Selan, <cite>Using Lookup Tables to Accelerate Color Transformations</cite>, GPU Gems 2, chapter 24.</li>
+    <li>ITU-R, <cite>Recommendation BT.709</cite>, for the luma weights.</li>
+    <li>Unity documentation, <cite>Color Adjustments</cite>, <cite>Lift Gamma Gain</cite>, <cite>White Balance</cite> and <cite>Color Lookup</cite> Volume overrides for URP.</li>
+    <li>Godot documentation, <cite>Environment and post-processing</cite>, the Adjustments section.</li>
+    <li>Unreal Engine documentation, <cite>Using Lookup Tables (LUTs) for Color Grading</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform float u_lift;        // -0.15 to 0.3: raises (or crushes) the blacks",
+    "uniform float u_contrast;    // 0.5 to 2: slope around 0.5",
+    "uniform float u_saturation;  // 0 grey, 1 unchanged, 2 double",
+    "uniform float u_warmth;      // -1 cool to 1 warm",
+    "uniform float u_stage;       // 0 input, 1 +lift, 2 +contrast, 3 +saturation, 4 +tint, 5 clipping",
+    "uniform float u_split;       // 1: the left half shows the ungraded input",
+    "",
+    "float fill(float d, float px) {           // d is negative inside a shape: 1 inside, 0 outside",
+    "  return clamp(0.5 - d / px, 0.0, 1.0);",
+    "}",
+    "",
+    "vec3 hue(float h) {                       // a fully saturated colour for h from 0 to 1",
+    "  return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);",
+    "}",
+    "",
+    "vec3 scene(vec2 p, float px) {            // the finished frame: stored values from 0 to 1",
+    "  float t = clamp((p.y + 0.05) / 0.55, 0.0, 1.0);",
+    "  vec3 col = mix(vec3(0.95, 0.72, 0.5), vec3(0.25, 0.45, 0.8), t);            // sky",
+    "  col = mix(col, vec3(1.0, 0.95, 0.82), fill(length(p - vec2(0.38, 0.2)) - 0.07, px));  // sun",
+    "  float h1 = -0.02 + 0.05 * sin(p.x * 6.0 + 1.0) + 0.02 * sin(p.x * 15.0);",
+    "  col = mix(col, vec3(0.45, 0.42, 0.62), fill(p.y - h1, px));                 // far hills",
+    "  float h2 = -0.14 + 0.06 * sin(p.x * 3.0 - 0.5);",
+    "  vec3 grass = mix(vec3(0.06, 0.13, 0.05), vec3(0.36, 0.62, 0.22), clamp((p.y + 0.36) / 0.26, 0.0, 1.0));",
+    "  col = mix(col, grass, fill(p.y - h2, px));                                  // near hill",
+    "  vec2 tp = p - vec2(-0.42, 0.0);                                             // tree",
+    "  float trunk = max(abs(tp.x) - 0.018, abs(tp.y + 0.12) - 0.12);",
+    "  col = mix(col, vec3(0.3, 0.18, 0.1), fill(trunk, px));",
+    "  float crown = length(tp - vec2(0.0, 0.06)) - 0.1;",
+    "  vec3 leaf = mix(vec3(0.08, 0.22, 0.08), vec3(0.25, 0.5, 0.18), clamp(0.5 + (tp.x + tp.y - 0.06) * 4.0, 0.0, 1.0));",
+    "  col = mix(col, leaf, fill(crown, px));",
+    "  vec2 q = p - vec2(0.12, -0.2);                                              // red ball",
+    "  float r = 0.07;",
+    "  vec3 n = vec3(q / r, sqrt(max(1.0 - dot(q, q) / (r * r), 0.0)));",
+    "  float diff = clamp(dot(n, normalize(vec3(0.6, 0.5, 0.6))), 0.0, 1.0);  // outside the ball, n is huge",
+    "  vec3 ball = vec3(0.85, 0.12, 0.08) * (0.25 + 0.75 * diff) + vec3(0.5) * pow(diff, 40.0);",
+    "  col = mix(col, ball, fill(length(q) - r, px));",
+    "  return clamp(col, 0.0, 1.0);",
+    "}",
+    "",
+    "vec3 grade(vec3 c, float upTo) {          // not clamped yet: values may leave 0 to 1",
+    "  if (upTo > 0.5) c = c + u_lift * (1.0 - c);                                 // lift",
+    "  if (upTo > 1.5) c = (c - 0.5) * u_contrast + 0.5;                           // contrast",
+    "  if (upTo > 2.5) c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, u_saturation);",
+    "  if (upTo > 3.5) c = c * vec3(1.0 + 0.2 * u_warmth, 1.0, 1.0 - 0.2 * u_warmth);  // tint",
+    "  return c;",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;                          // (0, 0) bottom-left",
+    "  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;  // centred, y up",
+    "  float px = 1.0 / u_resolution.y;",
+    "  vec3 c;",
+    "  if (uv.y < 0.06) c = mix(vec3(0.55), hue(uv.x), 0.6);              // colour ramp",
+    "  else if (uv.y < 0.12) c = vec3(uv.x);                              // grey ramp, 0 to 1",
+    "  else if (uv.y < 0.13) { gl_FragColor = vec4(0.08, 0.08, 0.08, 1.0); return; }",
+    "  else c = scene(p, px);",
+    "",
+    "  float stage = u_stage;",
+    "  if (u_split > 0.5) {",
+    "    if (abs(gl_FragCoord.x - 0.5 * u_resolution.x) < 1.0) { gl_FragColor = vec4(1.0); return; }",
+    "    if (uv.x < 0.5) stage = 0.0;                                     // left: ungraded",
+    "  }",
+    "",
+    "  vec3 g = grade(c, min(stage, 4.0));",
+    "  if (stage > 4.5) {                                                 // where the grade clips",
+    "    float y = dot(clamp(g, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));",
+    "    vec3 v = vec3(0.2 + 0.5 * y);",
+    "    if (min(g.r, min(g.g, g.b)) < -0.001) v = vec3(0.1, 0.8, 0.9);   // below 0: cyan",
+    "    if (max(g.r, max(g.g, g.b)) > 1.001) v = vec3(0.9, 0.2, 0.8);    // above 1: magenta",
+    "    gl_FragColor = vec4(v, 1.0);",
+    "    return;",
+    "  }",
+    "  gl_FragColor = vec4(clamp(g, 0.0, 1.0), 1.0);",
+    "}"
+  ].join("\n");
+
+  var handles = [];
+  var ui = DemoKit.controls('[data-demo="grade"]');
+
+  function changed() {
+    for (var i = 0; i < handles.length; i++) handles[i].redraw();
+    updateReadout();
+  }
+
+  // The same numbers as the Lua presets.
+  var presets = {
+    neutral: { lift: 0, contrast: 1, saturation: 1, warmth: 0 },
+    warm: { lift: 0.03, contrast: 1.1, saturation: 1.15, warmth: 0.6 },
+    horror: { lift: -0.05, contrast: 1.3, saturation: 0.35, warmth: -0.7 },
+    faded: { lift: 0.2, contrast: 0.8, saturation: 0.5, warmth: 0.3 },
+    arcade: { lift: 0, contrast: 1.35, saturation: 1.6, warmth: 0 }
+  };
+
+  var look = ui.select({
+    label: 'Look',
+    options: [
+      { value: 'neutral', label: 'Neutral' },
+      { value: 'warm', label: 'Warm afternoon' },
+      { value: 'horror', label: 'Cold horror' },
+      { value: 'faded', label: 'Faded flashback' },
+      { value: 'arcade', label: 'Punchy arcade' },
+      { value: 'custom', label: 'Custom' }
+    ],
+    value: 'neutral',
+    onChange: function (v) {
+      var p = presets[v];
+      if (p) {
+        lift.set(p.lift);
+        contrast.set(p.contrast);
+        saturation.set(p.saturation);
+        warmth.set(p.warmth);
+      }
+      changed();
+    }
+  });
+  function custom() { look.set('custom'); changed(); }
+  var lift = ui.slider({ label: 'Lift', min: -0.15, max: 0.3, step: 0.01, value: 0, onInput: custom });
+  var contrast = ui.slider({ label: 'Contrast', min: 0.5, max: 2, step: 0.05, value: 1, onInput: custom });
+  var saturation = ui.slider({ label: 'Saturation', min: 0, max: 2, step: 0.05, value: 1, onInput: custom });
+  var warmth = ui.slider({ label: 'Tint warmth', min: -1, max: 1, step: 0.05, value: 0, onInput: custom });
+  var split = ui.toggle({ label: 'Compare: ungraded on the left half', value: false, onChange: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Input frame' },
+      { value: '1', label: '2. + lift' },
+      { value: '2', label: '3. + contrast' },
+      { value: '3', label: '4. + saturation' },
+      { value: '4', label: '5. + tint (final)' },
+      { value: '5', label: '6. Where the grade clips' }
+    ],
+    value: '4',
+    onChange: changed
+  });
+  var readout = ui.readout({ label: 'Greys after the grade (r, g, b)' });
+
+  // The same maths as the shader, for the graph and the readout. Input is a grey x.
+  function gradeGrey(x) {
+    var c = [x, x, x];
+    var upTo = Math.min(Number(stage.value), 4);
+    var tint = [1 + 0.2 * warmth.value, 1, 1 - 0.2 * warmth.value];
+    var i;
+    for (i = 0; i < 3; i++) {
+      if (upTo > 0.5) c[i] = c[i] + lift.value * (1 - c[i]);
+      if (upTo > 1.5) c[i] = (c[i] - 0.5) * contrast.value + 0.5;
+    }
+    // Saturation leaves a grey unchanged when all three channels are equal, which they are here.
+    for (i = 0; i < 3; i++) {
+      if (upTo > 3.5) c[i] = c[i] * tint[i];
+    }
+    return c;
+  }
+  function clamp01(v) { return Math.min(Math.max(v, 0), 1); }
+
+  function updateReadout() {
+    var parts = [['black', 0], ['0.5', 0.5], ['white', 1]].map(function (m) {
+      var c = gradeGrey(m[1]).map(function (v) { return clamp01(v).toFixed(2); });
+      return m[0] + ' → (' + c.join(', ') + ')';
+    });
+    readout.set(parts.join(' · '));
+  }
+
+  handles.push(DemoKit.shader('#grade-scene', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 240,
+    maxHeight: 440,
+    animate: false,
+    label: 'Live shader of a small landscape: an evening sky with a sun, purple far hills, a green hill, a tree and a red ball, above a colour ramp and a grey ramp. The chosen colour grade is applied to every pixel.',
+    uniforms: {
+      u_lift: function () { return lift.value; },
+      u_contrast: function () { return contrast.value; },
+      u_saturation: function () { return saturation.value; },
+      u_warmth: function () { return warmth.value; },
+      u_stage: function () { return Number(stage.value); },
+      u_split: function () { return split.value ? 1 : 0; }
+    }
+  }));
+
+  handles.push(DemoKit.canvas('#grade-curve', {
+    height: 240,
+    animate: false,
+    label: 'Graph of the grade applied to greys: output from 0 to 1 against input from 0 to 1, with one line for each of red, green and blue, and a dashed diagonal for no change.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var L = 40, R = 16, T = 28, B = 36;
+      var w = Math.max(10, s.width - L - R);
+      var h = Math.max(10, s.height - T - B);
+      function X(v) { return L + v * w; }
+      function Y(v) { return T + (1 - v) * h; }
+
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = c.line;
+      ctx.fillStyle = c.ink2;
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'center';
+      [0, 0.25, 0.5, 0.75, 1].forEach(function (v) {
+        ctx.beginPath();
+        ctx.moveTo(X(v), T);
+        ctx.lineTo(X(v), T + h);
+        ctx.stroke();
+        ctx.fillText(String(v), X(v), T + h + 16);
+      });
+      ctx.textAlign = 'right';
+      [0, 0.5, 1].forEach(function (v) {
+        ctx.beginPath();
+        ctx.moveTo(L, Y(v));
+        ctx.lineTo(L + w, Y(v));
+        ctx.stroke();
+        ctx.fillText(String(v), L - 6, Y(v) + 4);
+      });
+      ctx.textAlign = 'left';
+      ctx.fillText('output', L, 16);
+      ctx.textAlign = 'right';
+      ctx.fillText('input grey', L + w, T + h + 32);
+
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = c.ink3;
+      ctx.beginPath();
+      ctx.moveTo(X(0), Y(0));
+      ctx.lineTo(X(1), Y(1));
+      ctx.stroke();
+      ctx.restore();
+
+      var lineColours = ['#e0484a', '#2fa84f', '#3b7be0'];
+      var names = ['red', 'green', 'blue'];
+      ctx.lineWidth = 2.5;
+      for (var k = 0; k < 3; k++) {
+        ctx.strokeStyle = lineColours[k];
+        ctx.beginPath();
+        for (var i = 0; i <= 100; i++) {
+          var x = i / 100;
+          var px = X(x), py = Y(clamp01(gradeGrey(x)[k]));
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      ctx.textAlign = 'right';
+      for (k = 0; k < 3; k++) {
+        ctx.fillStyle = lineColours[k];
+        ctx.fillText(names[k], L + w - 4 - (2 - k) * 46, 16);
+      }
+    }
+  }));
+
+  changed();
+})();
+</script>
+</body>
+</html>

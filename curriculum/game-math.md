@@ -64,7 +64,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 - [x] **Closest point on a segment** — How projection and clamping find the nearest point on a line segment. Demo: drag a point near a segment to see the closest point and the distance. (published 2026-12-04, closest-point-segment)
 - [x] **Line and segment intersection** — How to calculate where two lines cross and whether the crossing lies on both segments. Demo: drag four end points and see the intersection point and its two parameters. (published 2026-12-05, segment-intersection)
 - [x] **Point in polygon** — How counting ray crossings tells whether a point is inside any polygon. Demo: drag the vertices of a polygon and move the mouse to see the crossings counted. (published 2026-12-06, point-in-polygon)
-- [ ] **Barycentric coordinates** — How three weights locate a point inside a triangle and blend values across it. Demo: drag a point in a triangle to read its weights and the blended colour.
+- [x] **Barycentric coordinates** — How three weights locate a point inside a triangle and blend values across it. Demo: drag a point in a triangle to read its weights and the blended colour. (published 2026-12-07, barycentric-coordinates)
 - [ ] **Polygon area and winding order** — How the shoelace formula gives the area of a polygon and the direction of its vertices. Demo: drag vertices to see the signed area flip when the order reverses.
 
 ## Track 6: Grids, probability, and balance

@@ -68,7 +68,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 ## Track 6: Scale, special simulations, and determinism
 
 - [x] **Broad phase with a uniform grid** — How sorting bodies into grid cells avoids testing every pair. Demo: a slider sets the number of balls and a toggle switches between brute force and grid while a counter shows the pair tests. (published 2026-12-06, broad-phase-grid)
-- [ ] **Quadtrees** — How a tree that subdivides crowded areas speeds up spatial queries. Demo: click to add points and drag a query box to see which nodes are visited.
+- [x] **Quadtrees** — How a tree that subdivides crowded areas speeds up spatial queries. Demo: click to add points and drag a query box to see which nodes are visited. (published 2026-12-07, quadtrees-spatial-queries)
 - [ ] **Sweep and prune** — How sorting box edges along one axis finds overlapping pairs quickly. Demo: drag boxes and watch their sorted intervals on the x axis and the list of candidate pairs.
 - [ ] **Sleeping bodies** — How resting bodies are put to sleep to save work and what wakes them up. Demo: drop boxes that turn grey when asleep, with a sleep threshold slider and a click to wake them.
 - [ ] **Projectiles and ballistic aiming** — How to calculate the launch angle needed to hit a target at a given speed. Demo: drag a target and adjust the launch speed to see both the low and the high arc.
