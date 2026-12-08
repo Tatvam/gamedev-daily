@@ -68,7 +68,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its p
 
 ## Track 6: Players, accessibility and production
 
-- [ ] **Player motivation models** — How models such as autonomy, competence and relatedness, and player type surveys, explain why different people play. Demo: A small collecting game with toggles that add score feedback, a choice of routes and a ghost rival, with a short rating after each run.
+- [x] **Player motivation models** — How models such as autonomy, competence and relatedness, and player type surveys, explain why different people play. Demo: A small collecting game with toggles that add score feedback, a choice of routes and a ghost rival, with a short rating after each run. (published 2026-12-08, player-motivation-models)
 - [ ] **Onboarding and the first five minutes** — How to order the first goals, controls and rewards so that new players stay. Demo: Rearrange five onboarding steps on a timeline and play the resulting opening, with a meter estimating how much the player has to remember at each point.
 - [ ] **Readable interfaces and feedback** — How a heads-up display shows only what matters at the moment it matters. Demo: A busy action scene with toggles for a cluttered display, a minimal display and a display that shows elements only when they change.
 - [ ] **Control remapping and input options** — Why letting players rebind keys, switch hold to toggle and play one-handed opens a game to more people. Demo: A small game with a rebinding panel, a hold or toggle switch for sprint and a one-handed preset.

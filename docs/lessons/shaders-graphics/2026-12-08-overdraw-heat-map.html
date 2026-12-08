@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overdraw: why stacked transparency is expensive · Game Dev Daily</title>
+<meta name="description" content="Every transparent layer runs the fragment shader again on the same pixels. Count those runs with a heat map, then cut them with smaller, tighter meshes.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-08">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Overdraw: why stacked transparency is expensive</h1>
+  <p class="lede">Every transparent layer runs the fragment shader again on the same pixels. Count those runs with a heat map, then cut them with smaller, tighter meshes.</p>
+</header>
+
+<section data-section="hook">
+  <p>The game runs smoothly until the player throws a smoke grenade, or walks into a fog bank, or opens three menus on top of each other. Then the frame rate halves, even though there are hardly any extra triangles. The cost is not in the shapes. It is in how many times each pixel gets painted.</p>
+</section>
+
+<section data-section="concept">
+  <h2>One pixel, many shader runs</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. That sentence has a catch: it runs once per pixel <em>per triangle that covers the pixel</em>. If five sprites overlap a pixel, the GPU runs a fragment shader there five times. <dfn>Overdraw</dfn> is the number of times a pixel is shaded in one frame, beyond the first.</p>
+  <p>For opaque objects, the GPU can often avoid this. The <dfn>depth buffer</dfn> stores how far away the nearest surface drawn so far is at each pixel. If you draw opaque objects from front to back, a fragment behind something already drawn fails the depth test, and most GPUs reject it before the fragment shader runs. This is called the <dfn>early depth test</dfn>.</p>
+  <p>Transparent objects cannot use that trick. A pane of glass does not hide what is behind it, so everything behind it must be drawn first, and the glass is then blended on top. Transparent things are drawn back to front, and every layer is shaded in full.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Left: four opaque surfaces in front of the eye, drawn front to back. Only the front one is shaded; the depth test rejects the three behind it, so the pixel costs one fragment shader run. Right: four transparent surfaces drawn back to front. All four are shaded and blended, so the pixel costs four runs.">
+      <text class="d-text" x="160" y="24" text-anchor="middle">Opaque, drawn front to back</text>
+      <circle class="d-stroke" cx="34" cy="125" r="9"/>
+      <circle class="d-accent-fill" cx="38" cy="125" r="3"/>
+      <path class="d-accent" d="M46 125 H300"/>
+      <rect class="d-accent-soft" x="96" y="75" width="10" height="100"/>
+      <path class="d-dash" d="M151 75 V175 M201 75 V175 M251 75 V175"/>
+      <text class="d-muted" x="101" y="62" text-anchor="middle">1</text>
+      <text class="d-muted" x="151" y="62" text-anchor="middle">2</text>
+      <text class="d-muted" x="201" y="62" text-anchor="middle">3</text>
+      <text class="d-muted" x="251" y="62" text-anchor="middle">4</text>
+      <text class="d-muted" x="101" y="196" text-anchor="middle">shaded</text>
+      <text class="d-muted" x="201" y="196" text-anchor="middle">rejected by depth</text>
+      <text class="d-label" x="160" y="232" text-anchor="middle">1 shader run</text>
+
+      <path class="d-thin" d="M320 40 V215"/>
+
+      <text class="d-text" x="480" y="24" text-anchor="middle">Transparent, back to front</text>
+      <circle class="d-stroke" cx="354" cy="125" r="9"/>
+      <circle class="d-accent-fill" cx="358" cy="125" r="3"/>
+      <path class="d-accent" d="M366 125 H620"/>
+      <rect class="d-accent-soft" x="416" y="75" width="10" height="100"/>
+      <rect class="d-accent-soft" x="466" y="75" width="10" height="100"/>
+      <rect class="d-accent-soft" x="516" y="75" width="10" height="100"/>
+      <rect class="d-accent-soft" x="566" y="75" width="10" height="100"/>
+      <text class="d-muted" x="421" y="62" text-anchor="middle">4</text>
+      <text class="d-muted" x="471" y="62" text-anchor="middle">3</text>
+      <text class="d-muted" x="521" y="62" text-anchor="middle">2</text>
+      <text class="d-muted" x="571" y="62" text-anchor="middle">1</text>
+      <text class="d-muted" x="496" y="196" text-anchor="middle">every layer shaded and blended</text>
+      <text class="d-label" x="480" y="232" text-anchor="middle">4 shader runs</text>
+    </svg>
+    <figcaption>The small numbers give the drawing order. Transparent layers all pay in full, plus blending: reading the colour on screen and writing the mix back.</figcaption>
+  </figure>
+
+  <h3>What it costs</h3>
+  <p>The work grows with the area covered, not with the number of objects. A phone screen of 1080 by 2400 pixels has about 2.6 million pixels. One transparent layer over the whole screen at 60 frames per second is about 156 million extra shader runs every second, each with a read and a write of the frame. Ten layers of full-screen smoke is ten times that. Mobile GPUs have much less of this <dfn>fill rate</dfn> (pixels shaded and written per second) than desktop cards, which is why overdraw is often the first thing that hurts on a phone.</p>
+  <p>Some mobile GPUs remove hidden opaque fragments in hardware before shading. None of that helps transparent layers, because each one changes the final colour.</p>
+
+  <h3>The invisible part of a sprite</h3>
+  <p>A soft round particle is usually a square texture on a <dfn>quad</dfn>, two triangles forming a square. The GPU shades every pixel of the quad, including corners where alpha is 0. A disc of radius r has an area of 3.14 r²; its quad has 4 r². About 21% of every puff's work paints nothing.</p>
+
+  <figure class="diagram compact">
+    <svg viewBox="0 0 360 210" role="img" aria-label="A disc of radius r inside a square quad: the square has area 4 r squared and 21 percent of it is outside the disc. The same disc inside an octagon mesh: the octagon has area 3.31 r squared and only 5 percent is outside the disc.">
+      <text class="d-muted" x="180" y="18" text-anchor="middle">visible disc: 3.14 r²</text>
+      <rect class="d-bad-fill" x="30" y="35" width="120" height="120" fill-opacity="0.3"/>
+      <rect class="d-stroke" x="30" y="35" width="120" height="120"/>
+      <circle class="d-accent-soft" cx="90" cy="95" r="60"/>
+      <polygon class="d-bad-fill" fill-opacity="0.3" points="245.15,35 294.85,35 330,70.15 330,119.85 294.85,155 245.15,155 210,119.85 210,70.15"/>
+      <polygon class="d-stroke" points="245.15,35 294.85,35 330,70.15 330,119.85 294.85,155 245.15,155 210,119.85 210,70.15"/>
+      <circle class="d-accent-soft" cx="270" cy="95" r="60"/>
+      <text class="d-text" x="90" y="180" text-anchor="middle">Quad: 4.00 r²</text>
+      <text class="d-text" x="270" y="180" text-anchor="middle">Octagon: 3.31 r²</text>
+      <text class="d-muted" x="90" y="200" text-anchor="middle">21% shaded for nothing</text>
+      <text class="d-muted" x="270" y="200" text-anchor="middle">5% shaded for nothing</text>
+    </svg>
+    <figcaption>Red is shaded but invisible. A mesh that hugs the visible shape costs a few more vertices and saves many fragments.</figcaption>
+  </figure>
+
+  <h3>Seeing it: the overdraw heat map</h3>
+  <p>You cannot see overdraw in the finished frame, so you draw a second picture that counts it. Replace every object's shader with one that ignores the texture and returns a small constant, say 1/32, and set the blend mode to <dfn>additive</dfn>, where each fragment adds its colour to what is already there. After the frame, a pixel shaded seven times holds 7/32. A last full-screen pass multiplies by 32 and maps the count to colours: blue for once, green for a few, yellow, red, and white for "far too many".</p>
+  <p>The counting shader returns its constant even where the sprite is see-through: it counts shader runs, not visible paint.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Overdraw cost is area times layers. Large particles close to the camera are the worst case, because one of them can cover the whole screen.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Smoke puffs rise from a fire, all computed in one shader. Switch <em>Stage</em> to the heat map and raise <em>Layers</em>: the column turns yellow and red where puffs pile up. Raise <em>Puff size</em> and the average climbs fast, because area grows with the square of the size. Then turn on <em>Octagon meshes</em>: the final colour does not change, but the heat map shrinks and the see-through share drops.</p>
+
+  <figure class="demo wide" data-demo="overdraw">
+    <canvas id="overdraw-scene"></canvas>
+    <canvas id="overdraw-chart"></canvas>
+    <figcaption>Stages 1 to 3 show what the last quad to cover each pixel computed: its UVs, its distance from the centre (orange ring at 1, the visible edge), and its mask, where red is shaded but invisible. The bar averages shader runs per pixel over a grid of sample points.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program draws the same smoke column with the same numbers, using a soft puff image on a square or octagonal mesh. Tab switches to the overdraw view: a counting shader with additive blending into a canvas, then a heat shader over it. The sky and fire glow are left out.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Tab: overdraw view. Up / down: number of layers. T: octagon meshes.</span>
+local LAYERS_MAX = 32
+local layers = 20
+local size = 0.12              <span class="c">-- half the width of a new puff, in screen heights</span>
+local trim = false
+local showHeat = false
+local time = 0
+local puff, quad, octagon, countCanvas, countShader, heatShader
+
+local countCode = [[
+uniform float u_step;
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  return vec4(u_step, 0.0, 0.0, 1.0);   // counts every fragment, even see-through ones
+}
+]]
+
+local heatCode = [[
+uniform float u_steps;
+vec3 heat(float n) {
+  if (n &lt; 0.5) return vec3(0.0);
+  float t = clamp(log2(n + 1.0) / 5.0, 0.0, 1.0);
+  vec3 c = mix(vec3(0.1, 0.2, 0.7), vec3(0.1, 0.7, 0.5), smoothstep(0.2, 0.4, t));
+  c = mix(c, vec3(0.95, 0.85, 0.2), smoothstep(0.4, 0.6, t));
+  c = mix(c, vec3(0.9, 0.25, 0.15), smoothstep(0.6, 0.8, t));
+  return mix(c, vec3(1.0), smoothstep(0.8, 1.0, t));
+}
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  float count = Texel(tex, texture_coords).r * u_steps;   // undo the 1/32 steps
+  return vec4(heat(count), 1.0);
+}
+]]
+
+local function makeMesh(points)  <span class="c">-- corners from -1 to 1 -> a fan over the 64 x 64 puff</span>
+  local verts = {}
+  for k = 1, #points, 2 do
+    local x, y = points[k], points[k + 1]
+    verts[#verts + 1] = { x * 32 + 32, y * 32 + 32, x * 0.5 + 0.5, y * 0.5 + 0.5 }
+  end
+  local mesh = love.graphics.newMesh(verts, "fan")
+  mesh:setTexture(puff)
+  return mesh
+end
+
+function love.load()
+  local data = love.image.newImageData(64, 64)
+  data:mapPixel(function(x, y)
+    local dx, dy = (x + 0.5) / 32 - 1, (y + 0.5) / 32 - 1
+    local d = math.sqrt(dx * dx + dy * dy)      <span class="c">-- 0 centre, 1 edge of the puff</span>
+    return 1, 1, 1, math.max(0, math.min(1, (1 - d) / 0.4))
+  end)
+  puff = love.graphics.newImage(data)
+  quad = makeMesh({ -1, -1, 1, -1, 1, 1, -1, 1 })
+  local t = 0.4142                              <span class="c">-- tan(22.5 degrees)</span>
+  octagon = makeMesh({ -t, -1, t, -1, 1, -t, 1, t, t, 1, -t, 1, -1, t, -1, -t })
+  countCanvas = love.graphics.newCanvas()
+  countShader = love.graphics.newShader(countCode)
+  heatShader = love.graphics.newShader(heatCode)
+  countShader:send("u_step", 1 / LAYERS_MAX)
+  heatShader:send("u_steps", LAYERS_MAX)
+end
+
+function love.keypressed(key)
+  if key == "tab" then showHeat = not showHeat end
+  if key == "t" then trim = not trim end
+  if key == "up" then layers = math.min(layers + 1, LAYERS_MAX) end
+  if key == "down" then layers = math.max(layers - 1, 1) end
+end
+
+function love.update(dt)
+  time = time + dt
+end
+
+local function drawPuffs(w, h, withColour)
+  local mesh = trim and octagon or quad
+  for i = 0, layers - 1 do                      <span class="c">-- drawn in order, like the demo</span>
+    local phase = (i * 0.618034 + time * 0.1) % 1
+    local cx = (0.05 + 0.25 * phase) * math.sin(i * 2.4 + phase * 3)
+    local cy = -0.38 + 0.8 * phase
+    local hs = size * (0.5 + phase)
+    if withColour then
+      local alpha = 0.5 * (1 - phase) * math.min(phase / 0.1, 1)
+      love.graphics.setColor(0.72, 0.72, 0.76, alpha)
+    end
+    local s = hs * h / 32                       <span class="c">-- 64 px image -> 2 * hs screen heights</span>
+    <span class="c">-- the demo's y points up, LÖVE's y points down, hence h / 2 - cy * h</span>
+    love.graphics.draw(mesh, w / 2 + cx * h, h / 2 - cy * h, 0, s, s, 32, 32)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  if showHeat then
+    love.graphics.setCanvas(countCanvas)
+    love.graphics.clear(0, 0, 0, 1)
+<span class="k">    love.graphics.setBlendMode("add")           -- each fragment adds 1/32</span>
+    love.graphics.setShader(countShader)
+    drawPuffs(w, h, false)
+    love.graphics.setShader()
+    love.graphics.setBlendMode("alpha")
+    love.graphics.setCanvas()
+    love.graphics.setShader(heatShader)
+    love.graphics.draw(countCanvas, 0, 0)
+    love.graphics.setShader()
+  else
+    love.graphics.clear(0.05, 0.06, 0.12)
+    drawPuffs(w, h, true)
+  end
+  love.graphics.print(layers .. " layers", 10, 10)
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform float u_layers;   // 1 to 32 puffs, drawn one after another
+uniform float u_size;     // half the width of a new puff, in screen heights
+uniform float u_trim;     // 1: each puff is an octagon mesh instead of a square quad
+uniform float u_stage;    // 0 UVs, 1 distance, 2 mask, 3 overdraw heat map, 4 final colour
+
+vec3 heat(float n) {      // shade count -&gt; colour: 1 blue, 3 green, 7 yellow, 15 red, 31 white
+  if (n &lt; 0.5) return vec3(0.0);                        // never shaded
+  float t = clamp(log2(n + 1.0) / 5.0, 0.0, 1.0);
+  vec3 c = mix(vec3(0.1, 0.2, 0.7), vec3(0.1, 0.7, 0.5), smoothstep(0.2, 0.4, t));
+  c = mix(c, vec3(0.95, 0.85, 0.2), smoothstep(0.4, 0.6, t));
+  c = mix(c, vec3(0.9, 0.25, 0.15), smoothstep(0.6, 0.8, t));
+  return mix(c, vec3(1.0), smoothstep(0.8, 1.0, t));
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;                          // (0, 0) bottom-left
+  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;  // centred, y up
+  float px = 1.0 / u_resolution.y;
+
+  vec3 col = mix(vec3(0.05, 0.06, 0.12), vec3(0.2, 0.22, 0.34), uv.y);          // night sky
+  col += vec3(1.0, 0.45, 0.1) * 0.5 * exp(-8.0 * length(p - vec2(0.0, -0.42)));  // fire glow
+  col = mix(col, vec3(0.12, 0.08, 0.06), step(p.y, -0.42));                      // ground
+
+  float count = 0.0;        // how many times this pixel was shaded
+  float covered = 0.0;      // 1 once any quad has covered this pixel
+  vec2 lastUV = vec2(0.0);  // what the last quad to cover this pixel computed
+  float lastD = 0.0;
+  float lastShape = 0.0;
+  float lastSize = 1.0;
+
+  for (int i = 0; i &lt; 32; i++) {
+    float fi = float(i);
+    if (fi &gt;= u_layers) break;
+    float phase = fract(fi * 0.618034 + u_time * 0.1);         // 0 when born, 1 when gone
+    vec2 centre = vec2((0.05 + 0.25 * phase) * sin(fi * 2.4 + phase * 3.0), -0.38 + 0.8 * phase);
+    float hs = u_size * (0.5 + phase);                          // puffs grow as they rise
+    vec2 q = (p - centre) / hs;                                 // -1 to 1 inside the quad
+    vec2 a = abs(q);
+    float inMesh = step(max(a.x, a.y), 1.0);                    // inside the square quad
+    if (u_trim &gt; 0.5) inMesh *= step(a.x + a.y, 1.4142);        // cut the corners: an octagon
+    if (inMesh &gt; 0.5) {                                         // the GPU runs the shader here
+      count += 1.0;
+      float d = length(q);                                      // 0 centre, 1 edge of the puff
+      float shape = clamp((1.0 - d) / 0.4, 0.0, 1.0);           // soft disc, 0 in the corners
+      float alpha = shape * 0.5 * (1.0 - phase) * clamp(phase / 0.1, 0.0, 1.0);
+      col = mix(col, vec3(0.72, 0.72, 0.76), alpha);            // blend over what is there
+      covered = 1.0;
+      lastUV = q * 0.5 + 0.5;
+      lastD = d;
+      lastShape = shape;
+      lastSize = hs;
+    }
+  }
+
+  vec3 empty = vec3(0.08);
+  if (u_stage &lt; 0.5) {                                          // 1. each quad's UVs
+    col = mix(empty, vec3(lastUV, 0.0), covered);
+  } else if (u_stage &lt; 1.5) {                                   // 2. distance from the centre
+    float bands = 0.75 + 0.25 * step(0.5, fract(lastD * 5.0));
+    float ring = 1.0 - smoothstep(0.0, 1.5 * px, abs(lastD - 1.0) * lastSize);
+    vec3 dist = mix(vec3(lastD / 1.4142) * bands, vec3(1.0, 0.55, 0.1), ring);
+    col = mix(empty, dist, covered);
+  } else if (u_stage &lt; 2.5) {                                   // 3. shaded (red) vs visible (white)
+    col = mix(empty, mix(vec3(0.6, 0.15, 0.15), vec3(1.0), lastShape), covered);
+  } else if (u_stage &lt; 3.5) {                                   // 4. overdraw heat map
+    col = heat(count);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4. A counting shader for 2D: put it on each sprite or particle
+// node you want to measure, inside a SubViewport with a black
+// background, then draw that viewport's texture through a heat shader
+// like the one in the Lua tab.
+// For 3D there is a built-in view: the editor viewport's Display
+// Overdraw option, or from code
+//   get_viewport().debug_draw = Viewport.DEBUG_DRAW_OVERDRAW
+shader_type canvas_item;
+render_mode blend_add;
+
+void fragment() {
+    COLOR = vec4(1.0 / 32.0, 0.0, 0.0, 1.0);   // every fragment adds one step
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline. The Scene view's draw mode menu already
+// has an Overdraw view; this is the same idea for your own tools.
+// Render a camera with a black background into a RenderTexture with
+//   cam.SetReplacementShader(countShader, "");
+// so every object is drawn with this shader, then show the result
+// through a heat shader like the one in the Lua tab.
+Shader "GameDevDaily/OverdrawCount"
+{
+    SubShader
+    {
+        Cull Off ZWrite Off ZTest Always   // count every fragment
+        Blend One One                      // additive
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            float4 vert (float4 vertex : POSITION) : SV_POSITION
+            {
+                return UnityObjectToClipPos(vertex);
+            }
+
+            float4 frag (float4 pos : SV_POSITION) : SV_Target
+            {
+<span class="k">                return float4(1.0 / 32.0, 0, 0, 1);</span>
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>The count lives in an 8-bit canvas, so it reads back about 0.4% high and tops out at 32; harmless for a heat map. <code>gl_FragCoord</code> in WebGL starts at the bottom-left with y up, while LÖVE's screen and Godot's canvas start at the top-left with y down.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Counting triangles instead of pixels.</strong> A thousand tiny sparks can be cheaper than ten huge smoke puffs. The heat map, not the particle count, tells you the cost.</li>
+    <li><strong>Hoping <code>discard</code> or alpha 0 saves work.</strong> By the time a shader discards a fragment or returns alpha 0, it has already run. On many GPUs, a shader that may discard also stops the early depth test from rejecting fragments ahead of time, so it can make opaque overdraw worse.</li>
+    <li><strong>Unsorted opaque objects.</strong> Drawn back to front, opaque objects pay for overdraw just like transparent ones. Engines sort opaque objects roughly front to back for this reason, and many draw the sky after the opaque scene, so the depth test skips every pixel that is already covered.</li>
+    <li><strong>Full-screen UI layers.</strong> A dimmed backdrop, a panel and a frame are three full-screen transparent layers. Hide what is fully covered.</li>
+    <li><strong>Trimming too far.</strong> Hundreds of vertices hugging a sprite move the cost to the vertex stage. A handful, as in the octagon, is usually enough.</li>
+  </ul>
+  <h3>Cheap fixes, in order</h3>
+  <p>Use fewer and smaller particles, especially near the camera, and remove them before they grow huge. Use tight meshes for big sprites. One puff texture that already looks like three puffs costs one layer, not three. For heavy smoke, render particles into a quarter resolution buffer, which has one sixteenth of the pixels, and blend it over the frame.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Engines ship overdraw views because the problem is so common: Unity's Scene view has an Overdraw draw mode in the Built-in pipeline, Godot's 3D viewport has Display Overdraw, and Unreal Engine has Shader Complexity and Quad Overdraw view modes. Unity's sprite import settings offer a Tight mesh type that follows the visible pixels, and Godot can convert a Sprite2D into a MeshInstance2D that hugs its opaque pixels; both cut the see-through work shown in the demo.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Find the worst pixel in the LÖVE program.</p>
+  <ol>
+    <li>In <code>love.draw</code>, after drawing into <code>countCanvas</code>, read it back with <code>local img = countCanvas:newImageData()</code> once per second (keep a timer in <code>love.update</code>; reading back is slow).</li>
+    <li>Loop over the pixels with <code>img:getPixel(x, y)</code>, keep the largest red value, and print <code>math.floor(maxRed * 32 + 0.5)</code> on screen as "worst pixel".</li>
+    <li>Press up until all 32 layers are on, note the worst pixel, then press T.</li>
+  </ol>
+  <p>You are done when the count rises as you add layers and drops when the octagons are on, while the smoke looks the same.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>The fragment shader runs once per pixel for every triangle that covers it, so stacked layers multiply the cost.</li>
+    <li>Opaque objects drawn front to back are mostly rejected by the early depth test; transparent layers are always shaded and blended.</li>
+    <li>Cost is covered area times layers. Big particles near the camera and full-screen UI layers are the usual culprits.</li>
+    <li>See it with a heat map: a constant colour, additive blending, then a colour ramp.</li>
+    <li>Transparent corners of a quad still cost full price; a tighter mesh removes most of them.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next comes the cost on the CPU side of drawing: why many small draw calls are slow and how batching sprites into one buffer helps.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Iain Cantlay, <cite>High-Speed, Off-Screen Particles</cite>, GPU Gems 3, chapter 23, on rendering particles at lower resolution.</li>
+    <li>Arm, <cite>Mali GPU Best Practices Developer Guide</cite>, the sections on overdraw and on discard.</li>
+    <li>Godot documentation, <cite>GPU optimization</cite>, and the <cite>2D meshes</cite> page on converting sprites to meshes.</li>
+    <li>Unity Manual, the Scene view draw modes, and the Sprite import settings for Mesh Type.</li>
+    <li>Unreal Engine documentation, <cite>View Modes</cite>, for Shader Complexity and Quad Overdraw.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform float u_time;",
+    "uniform float u_layers;   // 1 to 32 puffs, drawn one after another",
+    "uniform float u_size;     // half the width of a new puff, in screen heights",
+    "uniform float u_trim;     // 1: each puff is an octagon mesh instead of a square quad",
+    "uniform float u_stage;    // 0 UVs, 1 distance, 2 mask, 3 overdraw heat map, 4 final colour",
+    "",
+    "vec3 heat(float n) {      // shade count -> colour: 1 blue, 3 green, 7 yellow, 15 red, 31 white",
+    "  if (n < 0.5) return vec3(0.0);                        // never shaded",
+    "  float t = clamp(log2(n + 1.0) / 5.0, 0.0, 1.0);",
+    "  vec3 c = mix(vec3(0.1, 0.2, 0.7), vec3(0.1, 0.7, 0.5), smoothstep(0.2, 0.4, t));",
+    "  c = mix(c, vec3(0.95, 0.85, 0.2), smoothstep(0.4, 0.6, t));",
+    "  c = mix(c, vec3(0.9, 0.25, 0.15), smoothstep(0.6, 0.8, t));",
+    "  return mix(c, vec3(1.0), smoothstep(0.8, 1.0, t));",
+    "}",
+    "",
+    "void main() {",
+    "  vec2 uv = gl_FragCoord.xy / u_resolution;                          // (0, 0) bottom-left",
+    "  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;  // centred, y up",
+    "  float px = 1.0 / u_resolution.y;",
+    "",
+    "  vec3 col = mix(vec3(0.05, 0.06, 0.12), vec3(0.2, 0.22, 0.34), uv.y);          // night sky",
+    "  col += vec3(1.0, 0.45, 0.1) * 0.5 * exp(-8.0 * length(p - vec2(0.0, -0.42)));  // fire glow",
+    "  col = mix(col, vec3(0.12, 0.08, 0.06), step(p.y, -0.42));                      // ground",
+    "",
+    "  float count = 0.0;        // how many times this pixel was shaded",
+    "  float covered = 0.0;      // 1 once any quad has covered this pixel",
+    "  vec2 lastUV = vec2(0.0);  // what the last quad to cover this pixel computed",
+    "  float lastD = 0.0;",
+    "  float lastShape = 0.0;",
+    "  float lastSize = 1.0;",
+    "",
+    "  for (int i = 0; i < 32; i++) {",
+    "    float fi = float(i);",
+    "    if (fi >= u_layers) break;",
+    "    float phase = fract(fi * 0.618034 + u_time * 0.1);         // 0 when born, 1 when gone",
+    "    vec2 centre = vec2((0.05 + 0.25 * phase) * sin(fi * 2.4 + phase * 3.0), -0.38 + 0.8 * phase);",
+    "    float hs = u_size * (0.5 + phase);                          // puffs grow as they rise",
+    "    vec2 q = (p - centre) / hs;                                 // -1 to 1 inside the quad",
+    "    vec2 a = abs(q);",
+    "    float inMesh = step(max(a.x, a.y), 1.0);                    // inside the square quad",
+    "    if (u_trim > 0.5) inMesh *= step(a.x + a.y, 1.4142);        // cut the corners: an octagon",
+    "    if (inMesh > 0.5) {                                         // the GPU runs the shader here",
+    "      count += 1.0;",
+    "      float d = length(q);                                      // 0 centre, 1 edge of the puff",
+    "      float shape = clamp((1.0 - d) / 0.4, 0.0, 1.0);           // soft disc, 0 in the corners",
+    "      float alpha = shape * 0.5 * (1.0 - phase) * clamp(phase / 0.1, 0.0, 1.0);",
+    "      col = mix(col, vec3(0.72, 0.72, 0.76), alpha);            // blend over what is there",
+    "      covered = 1.0;",
+    "      lastUV = q * 0.5 + 0.5;",
+    "      lastD = d;",
+    "      lastShape = shape;",
+    "      lastSize = hs;",
+    "    }",
+    "  }",
+    "",
+    "  vec3 empty = vec3(0.08);",
+    "  if (u_stage < 0.5) {                                          // 1. each quad's UVs",
+    "    col = mix(empty, vec3(lastUV, 0.0), covered);",
+    "  } else if (u_stage < 1.5) {                                   // 2. distance from the centre",
+    "    float bands = 0.75 + 0.25 * step(0.5, fract(lastD * 5.0));",
+    "    float ring = 1.0 - smoothstep(0.0, 1.5 * px, abs(lastD - 1.0) * lastSize);",
+    "    vec3 dist = mix(vec3(lastD / 1.4142) * bands, vec3(1.0, 0.55, 0.1), ring);",
+    "    col = mix(empty, dist, covered);",
+    "  } else if (u_stage < 2.5) {                                   // 3. shaded (red) vs visible (white)",
+    "    col = mix(empty, mix(vec3(0.6, 0.15, 0.15), vec3(1.0), lastShape), covered);",
+    "  } else if (u_stage < 3.5) {                                   // 4. overdraw heat map",
+    "    col = heat(count);",
+    "  }",
+    "  gl_FragColor = vec4(col, 1.0);",
+    "}"
+  ].join("\n");
+
+  var ui = DemoKit.controls('[data-demo="overdraw"]');
+  var layers = ui.slider({ label: 'Layers', min: 1, max: 32, step: 1, value: 20, onInput: changed });
+  var size = ui.slider({ label: 'Puff size', min: 0.04, max: 0.2, step: 0.01, value: 0.12, onInput: changed });
+  var trim = ui.toggle({ label: 'Octagon meshes', value: false, onChange: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Each quad’s UVs' },
+      { value: '1', label: '2. Distance from the centre' },
+      { value: '2', label: '3. Mask: shaded vs visible' },
+      { value: '3', label: '4. Overdraw heat map' },
+      { value: '4', label: '5. Final colour' }
+    ],
+    value: '4',
+    onChange: changed
+  });
+  var readout = ui.readout({ label: 'Shader runs per screen pixel' });
+
+  var stats = { avg: 0, worst: 0, waste: 0 };
+  var scene = null;
+  var chart = null;
+  var sinceStats = 0;
+
+  function fract(x) { return x - Math.floor(x); }
+  function smoothstep(a, b, x) {
+    var t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+    return t * t * (3 - 2 * t);
+  }
+  function mix3(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  // The same ramp as heat() in the shader.
+  function heat(n) {
+    if (n < 0.5) return [0, 0, 0];
+    var t = Math.min(Math.max(Math.log(n + 1) / Math.LN2 / 5, 0), 1);
+    var c = mix3([0.1, 0.2, 0.7], [0.1, 0.7, 0.5], smoothstep(0.2, 0.4, t));
+    c = mix3(c, [0.95, 0.85, 0.2], smoothstep(0.4, 0.6, t));
+    c = mix3(c, [0.9, 0.25, 0.15], smoothstep(0.6, 0.8, t));
+    return mix3(c, [1, 1, 1], smoothstep(0.8, 1, t));
+  }
+  function rgb(c) {
+    return 'rgb(' + Math.round(c[0] * 255) + ',' + Math.round(c[1] * 255) + ',' + Math.round(c[2] * 255) + ')';
+  }
+
+  // The same puffs as the shader, sampled on a grid, to count shader runs per pixel.
+  function measure() {
+    var st = scene ? scene.state : null;
+    var time = st ? st.time : 0;
+    var aspect = st && st.height > 0 ? st.width / st.height : 1.6;
+    var rows = 40;
+    var cols = Math.max(1, Math.round(rows * aspect));
+    var n = Math.round(layers.value);
+    var puffs = [];
+    var i;
+    for (i = 0; i < n; i++) {
+      var phase = fract(i * 0.618034 + time * 0.1);
+      puffs.push({
+        x: (0.05 + 0.25 * phase) * Math.sin(i * 2.4 + phase * 3),
+        y: -0.38 + 0.8 * phase,
+        hs: size.value * (0.5 + phase)
+      });
+    }
+    var total = 0, wasted = 0, worst = 0;
+    for (var gy = 0; gy < rows; gy++) {
+      var py = (gy + 0.5) / rows - 0.5;
+      for (var gx = 0; gx < cols; gx++) {
+        var px = ((gx + 0.5) / cols - 0.5) * aspect;
+        var count = 0;
+        for (i = 0; i < n; i++) {
+          var qx = (px - puffs[i].x) / puffs[i].hs;
+          var qy = (py - puffs[i].y) / puffs[i].hs;
+          var ax = Math.abs(qx), ay = Math.abs(qy);
+          if (Math.max(ax, ay) > 1) continue;
+          if (trim.value && ax + ay > 1.4142) continue;
+          count++;
+          if (qx * qx + qy * qy >= 1) wasted++;
+        }
+        total += count;
+        if (count > worst) worst = count;
+      }
+    }
+    stats.avg = total / (rows * cols);
+    stats.worst = worst;
+    stats.waste = total > 0 ? wasted / total : 0;
+    readout.set(stats.avg.toFixed(2) + ' on average · worst sampled pixel ' + worst +
+      ' · ' + Math.round(stats.waste * 100) + '% on see-through pixels');
+    if (chart) chart.redraw();
+  }
+
+  function changed() {
+    if (scene) scene.redraw();
+    measure();
+  }
+
+  scene = DemoKit.shader('#overdraw-scene', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 260,
+    maxHeight: 440,
+    label: 'Live shader of a column of grey smoke puffs rising from a fire into a night sky. Each puff is a soft disc drawn on a square or octagonal mesh. Other stages show the UVs, distance field and mask of the quads, or a heat map that colours each pixel by how many quads were shaded there.',
+    uniforms: {
+      u_layers: function () { return layers.value; },
+      u_size: function () { return size.value; },
+      u_trim: function () { return trim.value ? 1 : 0; },
+      u_stage: function () { return Number(stage.value); }
+    },
+    update: function (dt) {
+      sinceStats += dt;
+      if (sinceStats > 0.25) {
+        sinceStats = 0;
+        measure();
+      }
+    }
+  });
+
+  chart = DemoKit.canvas('#overdraw-chart', {
+    height: 160,
+    animate: false,
+    label: 'Heat map colour key from 1 to 31 shader runs, and a bar showing the average number of shader runs per screen pixel, split into work that paints smoke and work spent on see-through pixels.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var L = 12, R = 12;
+      var w = Math.max(10, s.width - L - R);
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textBaseline = 'alphabetic';
+
+      // Colour key, on the same log scale as the shader.
+      ctx.fillStyle = c.ink2;
+      ctx.textAlign = 'left';
+      ctx.fillText('Heat map key: shader runs at a pixel', L, 16);
+      var steps = 120;
+      for (var k = 0; k < steps; k++) {
+        var t = 0.2 + 0.8 * (k + 0.5) / steps;
+        var n = Math.pow(2, 5 * t) - 1;
+        ctx.fillStyle = rgb(heat(n));
+        ctx.fillRect(L + w * k / steps, 24, w / steps + 1, 16);
+      }
+      ctx.strokeStyle = c.line;
+      ctx.strokeRect(L + 0.5, 24.5, w - 1, 16);
+      ctx.fillStyle = c.ink2;
+      ctx.textAlign = 'center';
+      [1, 3, 7, 15, 31].forEach(function (v) {
+        var x = L + w * (Math.log(v + 1) / Math.LN2 / 5 - 0.2) / 0.8;
+        ctx.fillText(String(v), Math.min(Math.max(x, L + 6), L + w - 8), 56);
+      });
+
+      // Average shader runs per pixel.
+      var scale = Math.max(2, Math.ceil(stats.avg));
+      var y = 92, h = 18;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('Average shader runs per screen pixel', L, y - 8);
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(L, y, w, h);
+      var useful = stats.avg * (1 - stats.waste);
+      ctx.fillStyle = c.ink3;
+      ctx.fillRect(L, y, w * useful / scale, h);
+      ctx.fillStyle = c.bad;
+      ctx.fillRect(L + w * useful / scale, y, w * (stats.avg - useful) / scale, h);
+      ctx.strokeStyle = c.line;
+      ctx.strokeRect(L + 0.5, y + 0.5, w - 1, h - 1);
+      ctx.fillStyle = c.ink3;
+      ctx.textAlign = 'center';
+      for (var v = 0; v <= scale; v++) {
+        var tx = L + w * v / scale;
+        ctx.fillRect(tx, y + h, 1, 4);
+        ctx.fillText(String(v), Math.min(Math.max(tx, L + 4), L + w - 4), y + h + 16);
+      }
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.ink3;
+      ctx.fillRect(L, y + h + 26, 10, 10);
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('paints smoke', L + 14, y + h + 35);
+      ctx.fillStyle = c.bad;
+      ctx.fillRect(L + 110, y + h + 26, 10, 10);
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('see-through', L + 124, y + h + 35);
+    }
+  });
+
+  measure();
+})();
+</script>
+</body>
+</html>

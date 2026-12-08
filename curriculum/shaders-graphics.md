@@ -68,7 +68,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 
 ## Track 6: Performance and advanced rendering
 
-- [ ] **Overdraw** — Why drawing the same pixel many times with transparency is expensive and how to see it. Demo: a layer count slider stacks transparent quads in a heat map view that shows how often each pixel is shaded.
+- [x] **Overdraw** — Why drawing the same pixel many times with transparency is expensive and how to see it. Demo: a layer count slider stacks transparent quads in a heat map view that shows how often each pixel is shaded. (published 2026-12-08, overdraw-heat-map)
 - [ ] **Draw calls and batching** — Why many small draw calls are slow and how batching sprites into one buffer helps. Demo: a sprite count slider and a batching toggle show the frame time for each approach.
 - [ ] **Precision** — How lowp, mediump and highp affect accuracy and why large coordinates or time values break patterns on mobile hardware. Demo: a time offset slider pushes coordinates to large values until the pattern breaks up, with a toggle that simulates medium precision.
 - [ ] **Branching and cheap maths** — When if statements cost performance and how step and mix can replace them. Demo: an A/B view runs the same effect with and without branches while an iteration slider raises the load and a frame time readout compares them.

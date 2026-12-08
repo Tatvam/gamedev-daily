@@ -65,7 +65,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 - [x] **Walk cycles** — How the contact, down, passing and up poses combine into a looping walk. Demo: scrub through a labelled walk cycle frame by frame and toggle between 4 and 8 frame versions. (published 2026-12-05, walk-cycles)
 - [x] **Squash and stretch** — How deforming a sprite while keeping its volume adds weight and energy. Demo: a slider sets the amount of squash and stretch on a jumping slime from none to extreme. (published 2026-12-06, squash-and-stretch)
 - [x] **Sub-pixel animation** — How shifting colours inside a sprite suggests movement smaller than one pixel. Demo: an A/B view compares a whole pixel bob with a sub-pixel bob at the same speed. (published 2026-12-07, sub-pixel-animation)
-- [ ] **Anticipation and smears** — How a wind-up pose and a smear frame make a fast attack readable. Demo: toggle anticipation and smear frames on and off in a sword swing and step through the result.
+- [x] **Anticipation and smears** — How a wind-up pose and a smear frame make a fast attack readable. Demo: toggle anticipation and smear frames on and off in a sword swing and step through the result. (published 2026-12-08, anticipation-and-smears)
 
 ## Track 6: UI and game integration
 

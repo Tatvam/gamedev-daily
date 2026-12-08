@@ -1,0 +1,703 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory management: garbage collection in Unity, reference counting in Godot · Game Dev Daily</title>
+<meta name="description" content="How Unity's C# collector and Godot's reference counting reclaim memory, why per-frame garbage causes hitches in one and cycles cause leaks in the other.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-08">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Memory management: garbage collection in Unity, reference counting in Godot</h1>
+  <p class="lede">How Unity's C# collector and Godot's reference counting reclaim memory, why per-frame garbage causes hitches in one and cycles cause leaks in the other.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your Unity game runs at a steady 60 frames per second, except that every two or three seconds one frame takes twice as long and the camera stutters. Nothing happens on screen at that moment. Meanwhile, in a Godot project, the object count in the debugger creeps up a little every time a level restarts, even though every level is freed properly.</p>
+  <p>Both problems come from the same question: who decides when a piece of memory is no longer needed, and when does that decision run?</p>
+</section>
+
+<section data-section="concept">
+  <h2>Two ways to find memory nobody needs</h2>
+  <p>Objects that live longer than one function call are stored on the <dfn>heap</dfn>, a large area of memory the runtime hands out in pieces. Handing out a piece is an <dfn>allocation</dfn>. Getting it back means deciding that no code can ever use that object again. There are two common ways to decide.</p>
+  <p><dfn>Tracing garbage collection</dfn> does nothing at the moment you stop using an object. Later, when enough memory has been handed out, a <dfn>garbage collector</dfn> pauses the game's scripts, starts from the <dfn>roots</dfn> (global variables, static fields, and the local variables of every function currently running) and follows every reference, marking each object it reaches. Anything not marked is <dfn>garbage</dfn> and its memory is reclaimed. Unity's C# scripts and Lua both work this way.</p>
+  <p><dfn>Reference counting</dfn> keeps a number on every object: how many references currently point at it. Storing a reference adds one, dropping it subtracts one, and when the number reaches zero the object is freed on the spot. Godot's <code>RefCounted</code> class, and everything built on it such as <code>Resource</code>, works this way.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 268" role="img" aria-label="Two panels. On the left, tracing: arrows lead from the roots to object A and from A to B, which are marked. Objects C and D point at each other but nothing reaches them, so both are swept. On the right, reference counting: Level has dropped its reference to Player. Player holds Inventory and Inventory holds a back-link to Player, so both counts stay at 1 and neither is ever freed.">
+      <defs>
+        <marker id="gc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path class="d-accent-fill" d="M0 0 L10 5 L0 10 Z"/>
+        </marker>
+        <marker id="gc-arrow-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path class="d-muted" d="M0 0 L10 5 L0 10 Z"/>
+        </marker>
+      </defs>
+      <text class="d-label" x="20" y="24">Tracing: Unity C#, Lua</text>
+      <text class="d-label" x="340" y="24">Counting: GDScript RefCounted</text>
+      <path class="d-thin" d="M325 12 V258"/>
+
+      <rect class="d-fill" x="20" y="48" width="80" height="36" rx="6"/>
+      <text class="d-text" x="60" y="71" text-anchor="middle">roots</text>
+      <rect class="d-accent-soft" x="150" y="48" width="60" height="36" rx="6"/>
+      <text class="d-text" x="180" y="71" text-anchor="middle">A</text>
+      <rect class="d-accent-soft" x="150" y="128" width="60" height="36" rx="6"/>
+      <text class="d-text" x="180" y="151" text-anchor="middle">B</text>
+      <path class="d-accent" d="M100 66 H146" marker-end="url(#gc-arrow)"/>
+      <path class="d-accent" d="M180 84 V124" marker-end="url(#gc-arrow)"/>
+      <text class="d-label" x="222" y="71">marked</text>
+      <text class="d-label" x="222" y="151">marked</text>
+
+      <rect class="d-box" x="40" y="196" width="60" height="36" rx="6"/>
+      <text class="d-text" x="70" y="219" text-anchor="middle">C</text>
+      <rect class="d-box" x="150" y="196" width="60" height="36" rx="6"/>
+      <text class="d-text" x="180" y="219" text-anchor="middle">D</text>
+      <path class="d-thin" d="M100 207 H146" marker-end="url(#gc-arrow-ink)"/>
+      <path class="d-thin" d="M150 222 H104" marker-end="url(#gc-arrow-ink)"/>
+      <text class="d-muted" x="222" y="206">not reached:</text>
+      <text class="d-muted" x="222" y="222">swept, cycle</text>
+      <text class="d-muted" x="222" y="238">and all</text>
+
+      <rect class="d-fill" x="340" y="48" width="90" height="36" rx="6"/>
+      <text class="d-text" x="385" y="71" text-anchor="middle">Level</text>
+      <path class="d-dash" d="M430 66 H496"/>
+      <path class="d-bad" d="M457 58 L469 74 M469 58 L457 74"/>
+      <text class="d-muted" x="463" y="104" text-anchor="middle">dropped</text>
+
+      <rect class="d-box" x="500" y="44" width="110" height="44" rx="6"/>
+      <rect class="d-bad" x="500" y="44" width="110" height="44" rx="6"/>
+      <text class="d-text" x="555" y="63" text-anchor="middle">Player</text>
+      <text class="d-mono" x="555" y="80" text-anchor="middle">count 1</text>
+      <rect class="d-box" x="500" y="150" width="110" height="44" rx="6"/>
+      <rect class="d-bad" x="500" y="150" width="110" height="44" rx="6"/>
+      <text class="d-text" x="555" y="169" text-anchor="middle">Inventory</text>
+      <text class="d-mono" x="555" y="186" text-anchor="middle">count 1</text>
+      <path class="d-thin" d="M540 88 V146" marker-end="url(#gc-arrow-ink)"/>
+      <path class="d-thin" d="M570 150 V92" marker-end="url(#gc-arrow-ink)"/>
+      <text class="d-muted" x="532" y="123" text-anchor="end">holds</text>
+      <text class="d-muted" x="578" y="123">back-link</text>
+      <text class="d-text" x="340" y="228">Both counts stay at 1, so neither</text>
+      <text class="d-text" x="340" y="246">is ever freed: a leak.</text>
+    </svg>
+    <figcaption>A tracing collector asks "can the roots reach it?", so a cycle nobody can reach is still collected. A reference count only asks "does anything point at it?", and inside a cycle the answer is always yes.</figcaption>
+  </figure>
+
+  <h2>Unity: you pay later, in one frame</h2>
+  <p>In Unity 6 and 2022 LTS, C# scripts run on a Boehm–Demers–Weiser collector. It is <em>non-generational</em>: every collection marks the whole live heap, not just young objects. So two things set the cost of your hitches. How much you allocate decides <em>how often</em> the collector runs. How much live data you keep decides <em>how long</em> each run takes.</p>
+  <p>Unity also offers <dfn>incremental collection</dfn>, a Player Settings option that splits the marking work into small slices spread across several frames. The total work is about the same, plus a little bookkeeping on every reference write, but no single frame carries all of it. Godot's C# scripts use the .NET runtime's own collector, which is generational. The advice about per-frame garbage still applies there.</p>
+  <p>Unity has announced a move to a newer .NET runtime with a different collector, so check your version's manual.</p>
+
+  <h2>Godot: you pay now, and cycles never pay</h2>
+  <p>GDScript has no tracing collector, and the engine manages different kinds of object in different ways:</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>What it is</th><th>Who frees it</th></tr></thead>
+    <tbody>
+      <tr><td><code>int</code>, <code>float</code>, <code>Vector2</code>, <code>Color</code> and other built-in value types</td><td>Nobody needs to. They are copied by value, like numbers</td></tr>
+      <tr><td><code>RefCounted</code>, <code>Resource</code> and your classes that extend them</td><td>Freed automatically the moment the count reaches zero</td></tr>
+      <tr><td><code>Node</code></td><td>You, with <code>queue_free()</code>. Freeing a node frees its children</td></tr>
+      <tr><td>Plain <code>Object</code></td><td>You, with <code>free()</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Counting has a nice property for games: there is no collector pause, and memory comes back at a predictable moment. The price is the case in the diagram. When two counted objects point at each other, each keeps the other's count above zero for ever. That is a <dfn>reference cycle</dfn>, and in GDScript it is a leak.</p>
+  <p>The fix is a <dfn>weak reference</dfn>: a reference that lets you reach an object without adding to its count. In GDScript, <code>weakref(obj)</code> returns a <code>WeakRef</code>, and its <code>get_ref()</code> returns the object, or <code>null</code> once it has been freed. Make the "back" or "parent" direction weak and the cycle is gone.</p>
+
+  <div class="callout">
+    <p class="callout-title">Who owns what, and in what order</p>
+    <p>In Unity, dropping your last reference changes nothing at that moment. The memory is reclaimed at some later collection, on a frame you do not choose. In Godot, dropping the last strong reference to a <code>RefCounted</code> frees it right away, inside that very line of code. Anything it held is released in the same moment, and so on down the chain.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>The first demo is a tiny model of a non-generational collector. Raise the garbage per frame and watch the spikes come more often. Raise the live heap and watch each spike grow. Then switch on incremental collection, or reuse buffers so no garbage is made at all.</p>
+
+  <figure class="demo" data-demo="gc-heap">
+    <canvas id="gc-heap"></canvas>
+    <figcaption>Grey bars are normal frames. Orange bars carry collector work, and red bars are frames that missed the 16.7 millisecond budget. The model leaves out a lot: real collectors decide when to run by growing the heap, and Unity's incremental slice size is set by the engine, not fixed at 1.5 milliseconds.</figcaption>
+  </figure>
+
+  <p>The second demo is reference counting, as Godot's <code>RefCounted</code> does it. Press <strong>Level drops Player</strong> with each kind of back-link, then press <strong>Run tracing collector</strong> to see what a C# or Lua collector would do with the same objects.</p>
+
+  <figure class="demo" data-demo="refcount">
+    <canvas id="refcount"></canvas>
+    <figcaption>With no back-link or a weak one, dropping the player frees Player, Inventory and Sword in a chain. With a strong back-link, Player stays at count 1 and all three leak. Only the tracer, which starts from the Level, can see that they are unreachable.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua builds both ideas by hand in LÖVE, with the same names as the demos. Part 1 makes garbage every frame unless <code>REUSE</code> is true; <code>collectgarbage("count")</code> reports the heap in kilobytes, so you can watch it climb and drop. Part 2 is a reference counter with the demo's four objects; change <code>BACK_LINK</code> and run it again. The Godot tab shows the real leak and the real fix, and the Unity tab shows the reuse fix for per-frame garbage.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Part 1: garbage per frame. Lua, like Unity's C#, has a tracing collector.</span>
+local REUSE = false              <span class="c">-- true: reuse one table and make no garbage</span>
+local scratch = {}
+
+function love.update(dt)
+  local points = scratch
+  if not REUSE then
+<span class="k">    points = {}                  -- a new table every frame: garbage by the next frame</span>
+  end
+  for i = 1, 256 do
+    points[i] = i * dt
+  end
+end
+
+function love.draw()
+  <span class="c">-- string.format makes a new string every frame, so this line is a little garbage too.</span>
+  love.graphics.print(string.format("heap %.0f KB", collectgarbage("count")), 8, 8)
+end
+
+<span class="c">-- Part 2: reference counting by hand, the way Godot's RefCounted works.</span>
+local BACK_LINK = "strong"       <span class="c">-- "none", "strong" or "weak"</span>
+
+local function new(name)
+  return { name = name, count = 0, refs = {}, freed = false }
+end
+
+local function release(obj)
+  obj.count = obj.count - 1
+<span class="k">  if obj.count == 0 then         -- nobody points at it: free it now</span>
+    obj.freed = true
+    print(obj.name .. " freed")
+    for _, held in ipairs(obj.refs) do release(held) end
+    obj.refs = {}
+  end
+end
+
+local function link(from, to)    <span class="c">-- a strong reference adds one to the count</span>
+  table.insert(from.refs, to)
+  to.count = to.count + 1
+end
+
+local level = new("Level")
+local player, inventory, sword = new("Player"), new("Inventory"), new("Sword")
+link(level, player)
+link(player, inventory)
+link(player, sword)
+if BACK_LINK == "strong" then
+  link(inventory, player)        <span class="c">-- a cycle: Player 2, Inventory 1</span>
+elseif BACK_LINK == "weak" then
+  inventory.owner = player       <span class="c">-- not counted; check owner.freed before use</span>
+end
+
+table.remove(level.refs, 1)      <span class="c">-- the level drops the player</span>
+release(player)
+print("Player count after drop: " .. player.count)  <span class="c">-- strong: 1, never freed</span></code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. New scene, any Node as root, attach this script, run, read the Output panel.</span>
+extends Node
+
+class Item extends RefCounted:
+    var label := ""
+    var held := []           <span class="c"># strong references</span>
+    var back: Item           <span class="c"># strong back-link: makes a cycle</span>
+    var back_weak: WeakRef   <span class="c"># weak back-link: not counted</span>
+
+    func _init(text: String) -&gt; void:
+        label = text
+
+    func _notification(what: int) -&gt; void:
+        if what == NOTIFICATION_PREDELETE:
+            print(label, " freed")
+
+func make_scene(back_link: String) -&gt; void:
+    var player := Item.new("Player")
+    var inventory := Item.new("Inventory")
+    var sword := Item.new("Sword")
+    player.held = [inventory, sword]
+    if back_link == "strong":
+<span class="k">        inventory.back = player                  # count goes up by one</span>
+    elif back_link == "weak":
+<span class="k">        inventory.back_weak = weakref(player)    # count unchanged</span>
+    print(back_link, ": Player count ", player.get_reference_count())
+    <span class="c"># The local variables are dropped when this function returns.</span>
+
+func _ready() -&gt; void:
+    make_scene("weak")      <span class="c"># prints Player, Inventory and Sword freed</span>
+    make_scene("strong")    <span class="c"># prints no "freed" lines: the three objects leak</span>
+
+<span class="c"># Reading a weak link later: var p = inventory.back_weak.get_ref()</span>
+<span class="c"># p is null once Player has been freed, so check before using it.</span></code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 or 2022 LTS. Add to any GameObject, press Play, tick Reuse in the Inspector.</span>
+<span class="c">// Window &gt; Analysis &gt; Profiler, CPU Usage, Hierarchy view: watch the GC Alloc column.</span>
+using System.Collections.Generic;
+using UnityEngine;
+
+public class GarbagePerFrame : MonoBehaviour
+{
+    public bool reuse = false;
+    readonly List&lt;Vector3&gt; scratch = new List&lt;Vector3&gt;(256);
+    float logTimer;
+
+    void Update()
+    {
+        List&lt;Vector3&gt; points;
+        if (reuse)
+        {
+<span class="k">            scratch.Clear();                       // same memory every frame</span>
+            points = scratch;
+        }
+        else
+        {
+<span class="k">            points = new List&lt;Vector3&gt;(256);       // garbage by the next frame</span>
+        }
+        for (int i = 0; i &lt; 256; i++)
+            points.Add(new Vector3(i, 0f, 0f));    <span class="c">// Vector3 is a struct: no garbage</span>
+
+        logTimer += Time.deltaTime;
+        if (logTimer &gt;= 1f)
+        {
+            logTimer = 0f;
+            Debug.Log("Managed heap: " + System.GC.GetTotalMemory(false) / 1024 + " KB");
+        }
+    }
+}</code></pre>
+  </div>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Hidden allocations in C#.</strong> Building strings with <code>+</code> or interpolation, boxing a struct into <code>object</code>, LINQ queries, lambdas that capture local variables, and Unity APIs that return a new array all make garbage. Many Unity APIs have an overload that fills a list you pass in, such as <code>GetComponents&lt;T&gt;(List&lt;T&gt;)</code>. Find the culprits with the Profiler's GC Alloc column instead of guessing.</li>
+    <li><strong>Parent and child pointing at each other in GDScript.</strong> Any two <code>RefCounted</code> objects that hold each other strongly leak together. Make the upward link weak, or clear it in a teardown function before you drop the object.</li>
+    <li><strong>Treating nodes like counted objects.</strong> A <code>Node</code> taken out of the tree with <code>remove_child</code> and never freed is an <dfn>orphan</dfn>. Nobody counts it, so it lives until the game exits. Call <code>queue_free()</code> on anything you are finished with.</li>
+    <li><strong>Forgetting that a weak link can go empty.</strong> <code>get_ref()</code> returns <code>null</code> once the target is freed. Check for it every time you use the link.</li>
+    <li><strong>Lua in LÖVE makes garbage too.</strong> A new table or string inside <code>love.update</code> is garbage a frame later. Lua's collector is incremental, so the pauses are usually small, but reusing tables in hot loops still helps.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Unity's own performance guidance treats per-frame allocation as something to drive towards zero during gameplay, and the CPU Usage module of the Profiler has a GC Alloc column for exactly this hunt. Incremental collection exists because large live heaps made full collections too long for a single frame.</p>
+  <p>Godot's debugger has a Monitors tab that graphs object, resource and node counts while the game runs, including orphan nodes. A number that climbs every time you restart a level is the usual first sign of a cycle or a forgotten node. When the game quits, Godot also prints a warning if object instances were still alive at exit.</p>
+  <p>Object pools, covered earlier in this track, are the usual answer to collector hitches: if nothing is created during play, nothing becomes garbage.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p><strong>Unity:</strong> open the Profiler while your game runs, select the CPU Usage module, switch to the Hierarchy view and sort by GC Alloc. Pick the biggest allocator that runs every frame and remove its allocation by reusing a list, caching a string or using a non-allocating overload. You are done when that line shows 0 B.</p>
+  <p><strong>Godot:</strong> run your game with the Monitors tab open and note the object count. Restart a level five times. If the count climbs every time, look for a <code>RefCounted</code> object that keeps a reference to its owner, and make that link a <code>weakref</code>. You are done when the count returns to the same value after each restart.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A tracing collector finds garbage by following references from the roots. It handles cycles, but the work happens later, at a moment you do not choose.</li>
+    <li>In a non-generational collector like Unity's, allocation rate sets how often you hitch and live heap size sets how badly.</li>
+    <li>Reference counting frees an object the instant its count reaches zero. There are no pauses, but cycles never reach zero.</li>
+    <li>In Godot, value types need no freeing, <code>RefCounted</code> objects free themselves, and nodes and plain objects are yours to free.</li>
+    <li>Fix hitches by allocating less during play. Fix cycles by making one direction a weak reference.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we stop guessing where frame time goes and learn to measure it with a profiler before optimising anything.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Unity Technologies, <cite>Unity Manual</cite>, the pages on the garbage collector and incremental garbage collection (Unity 6 and 2022 LTS editions).</li>
+    <li>Godot Engine contributors, <cite>Godot Engine documentation</cite>, class reference pages for <code>RefCounted</code>, <code>WeakRef</code> and <code>Object</code>.</li>
+    <li>Roberto Ierusalimschy, Luiz Henrique de Figueiredo and Waldemar Celes, <cite>Lua 5.1 Reference Manual</cite>, section 2.10 "Garbage Collection".</li>
+    <li>Richard Jones, Antony Hosking and Eliot Moss, <cite>The Garbage Collection Handbook</cite>. The standard book on tracing collectors and reference counting.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  /* ---------------- Demo 1: a non-generational tracing collector ---------------- */
+
+  var STEP = 1 / 60;        // one simulated frame
+  var BUDGET = 1000 / 60;   // milliseconds per frame at 60 per second
+  var BASE = 9;             // milliseconds of normal game work per frame
+  var TRIGGER = 4;          // MB of garbage that starts a collection
+  var MARK = 0.5;           // ms per MB of live data to mark
+  var SWEEP = 0.25;         // ms per MB of garbage to sweep
+  var SLICE = 1.5;          // ms of collector work per frame in incremental mode
+  var HISTORY = 480;        // frames kept on the graph: 8 seconds
+  var MAX_MS = 40;          // top of the graph
+
+  var garbage, frames, collecting, accumulator, rng;
+
+  function resetHeap() {
+    garbage = 0;
+    frames = [];
+    collecting = null;
+    accumulator = 0;
+    rng = DemoKit.rng(11);
+  }
+  resetHeap();
+
+  var ui1 = DemoKit.controls('[data-demo="gc-heap"]');
+  var perFrame = ui1.slider({ label: 'Garbage per frame', min: 0, max: 128, step: 4, value: 32, unit: ' KB', onInput: showHeapInfo });
+  var live = ui1.slider({ label: 'Live heap', min: 8, max: 64, step: 4, value: 24, unit: ' MB', onInput: showHeapInfo });
+  var incremental = ui1.toggle({ label: 'Incremental collection', value: false });
+  var reuse = ui1.toggle({ label: 'Reuse buffers (no garbage)', value: false, onChange: showHeapInfo });
+  var every = ui1.readout({ label: 'A collection every' });
+  var cost = ui1.readout({ label: 'Work per collection' });
+  var worst = ui1.readout({ label: 'Worst frame, last 8 s' });
+  ui1.button({ label: 'Clear graph', onClick: resetHeap });
+
+  function garbageRate() {
+    return reuse.value ? 0 : perFrame.value / 1024;   // MB per frame
+  }
+
+  function showHeapInfo() {
+    var rate = garbageRate();
+    every.set(rate > 0 ? (TRIGGER / rate / 60).toFixed(1) + ' s' : 'never');
+    cost.set((live.value * MARK + TRIGGER * SWEEP).toFixed(1) + ' ms');
+  }
+  showHeapInfo();
+
+  function simFrame() {
+    garbage += garbageRate();
+    var gcMs = 0;
+    if (!collecting && garbage >= TRIGGER) {
+      var work = live.value * MARK + garbage * SWEEP;
+      if (incremental.value) {
+        collecting = { left: work, sweepable: garbage };
+      } else {
+        gcMs = work;            // the whole collection lands on this one frame
+        garbage = 0;
+      }
+    }
+    if (collecting) {
+      var slice = Math.min(SLICE, collecting.left);
+      gcMs += slice;
+      collecting.left -= slice;
+      if (collecting.left <= 1e-9) {
+        garbage = Math.max(0, garbage - collecting.sweepable);
+        collecting = null;
+      }
+    }
+    frames.push({ ms: BASE + rng() * 1.2 + gcMs, gc: gcMs > 0 });
+    if (frames.length > HISTORY) frames.shift();
+  }
+
+  DemoKit.canvas('#gc-heap', {
+    height: 300,
+    label: 'A bar showing garbage piling up towards a collection threshold, above a graph of frame times where collections appear as tall spikes over a 16.7 millisecond budget line.',
+    update: function (dt) {
+      accumulator += dt;
+      var guard = 0;
+      while (accumulator >= STEP && guard < 10) {
+        accumulator -= STEP;
+        simFrame();
+        guard += 1;
+      }
+      if (guard === 10) accumulator = 0;
+      var w = 0;
+      for (var i = 0; i < frames.length; i++) if (frames[i].ms > w) w = frames[i].ms;
+      worst.set(frames.length ? w.toFixed(1) + ' ms' : '-');
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var pad = 12;
+      var barW = s.width - pad * 2;
+      var full = TRIGGER * 1.5;
+
+      // Garbage bar.
+      ctx.font = BOLD;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.ink;
+      ctx.fillText(collecting ? 'Collecting: marking ' + live.value + ' MB of live objects' : 'Garbage waiting: ' + garbage.toFixed(1) + ' MB', pad, 20);
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(pad, 30, barW, 18);
+      ctx.fillStyle = collecting ? c.warn : c.topic;
+      ctx.fillRect(pad, 30, barW * Math.min(garbage, full) / full, 18);
+      var tx = pad + barW * TRIGGER / full;
+      ctx.strokeStyle = c.ink;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, 26);
+      ctx.lineTo(tx, 52);
+      ctx.stroke();
+      ctx.font = FONT;
+      ctx.fillStyle = c.ink2;
+      ctx.textAlign = 'right';
+      ctx.fillText('collect at ' + TRIGGER + ' MB', tx - 4, 64);
+
+      // Frame time graph.
+      var g0 = 80;
+      var g1 = s.height - 44;
+      var gh = g1 - g0;
+      ctx.strokeStyle = c.line;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(pad + 0.5, g0 + 0.5, barW - 1, gh - 1);
+      var bw = barW / HISTORY;
+      var start = HISTORY - frames.length;
+      for (var i = 0; i < frames.length; i++) {
+        var f = frames[i];
+        var h = gh * Math.min(f.ms, MAX_MS) / MAX_MS;
+        ctx.fillStyle = f.ms > BUDGET ? c.bad : (f.gc ? c.warn : c.ink3);
+        ctx.fillRect(pad + (start + i) * bw, g1 - h, Math.max(bw, 1), h);
+      }
+      var by = g1 - gh * BUDGET / MAX_MS;
+      ctx.strokeStyle = c.ink;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad, by);
+      ctx.lineTo(pad + barW, by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.ink;
+      ctx.fillText('16.7 ms budget', pad + 6, by - 5);
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('Frame time, last 8 s', pad, g1 + 18);
+    }
+  });
+
+  /* ---------------- Demo 2: reference counting ---------------- */
+
+  var objs, level, player, inventory, sword, mode, dropped;
+
+  function makeObj(name) {
+    return { name: name, count: 0, refs: [], state: 'alive', weak: null };
+  }
+
+  function link(from, to) {
+    from.refs.push(to);
+    to.count += 1;
+  }
+
+  function release(obj, events) {
+    obj.count -= 1;
+    if (obj.count === 0) {
+      obj.state = 'freed';
+      events.push(obj.name);
+      var held = obj.refs;
+      obj.refs = [];
+      for (var i = 0; i < held.length; i++) release(held[i], events);
+    }
+  }
+
+  function buildScene() {
+    level = makeObj('Level');
+    player = makeObj('Player');
+    inventory = makeObj('Inventory');
+    sword = makeObj('Sword');
+    objs = [level, player, inventory, sword];
+    link(level, player);
+    link(player, inventory);
+    link(player, sword);
+    if (mode === 'strong') link(inventory, player);
+    else if (mode === 'weak') inventory.weak = player;
+    dropped = false;
+  }
+
+  function reachable() {
+    var seen = [level];
+    var queue = [level];
+    while (queue.length) {
+      var o = queue.shift();
+      for (var i = 0; i < o.refs.length; i++) {
+        var t = o.refs[i];
+        if (seen.indexOf(t) < 0) { seen.push(t); queue.push(t); }
+      }
+    }
+    return seen;
+  }
+
+  function isLeaked(o) {
+    return o !== level && o.state === 'alive' && reachable().indexOf(o) < 0;
+  }
+
+  var ui2 = DemoKit.controls('[data-demo="refcount"]');
+  var linkSel = ui2.select({
+    label: "Inventory's link back to Player",
+    options: [
+      { value: 'none', label: 'None' },
+      { value: 'strong', label: 'Strong (a cycle)' },
+      { value: 'weak', label: 'Weak (weakref)' }
+    ],
+    value: 'strong',
+    onChange: function (v) { mode = v; buildScene(); say(startText()); refresh(); }
+  });
+  ui2.button({ label: 'Level drops Player', onClick: dropPlayer });
+  ui2.button({ label: 'Run tracing collector', onClick: trace });
+  ui2.button({ label: 'Reset', onClick: function () { buildScene(); say(startText()); refresh(); } });
+  var what = ui2.readout({ label: 'What happened' });
+
+  function say(text) { what.set(text); }
+
+  function startText() {
+    return 'Scene built. Player count is ' + player.count + '.';
+  }
+
+  function dropPlayer() {
+    if (dropped) { say('The Level has already dropped Player. Press Reset to start again.'); return; }
+    dropped = true;
+    level.refs = [];
+    var events = [];
+    release(player, events);
+    if (events.length) {
+      say('Count reached zero: ' + events.join(', then ') + ' freed at once.');
+    } else {
+      say('Player count fell to ' + player.count + ', not zero. Nothing is freed: Player, Inventory and Sword have leaked.');
+    }
+    refresh();
+  }
+
+  function trace() {
+    var seen = reachable();
+    var swept = [];
+    for (var i = 0; i < objs.length; i++) {
+      var o = objs[i];
+      if (o.state === 'alive' && seen.indexOf(o) < 0) {
+        o.state = 'collected';
+        o.refs = [];
+        swept.push(o.name);
+      }
+    }
+    if (swept.length) say('Tracer started at the Level, could not reach ' + swept.join(', ') + ', and collected them, cycle and all.');
+    else say('Tracer marked everything reachable from the Level. Nothing to collect.');
+    refresh();
+  }
+
+  mode = linkSel.value;
+  buildScene();
+  say(startText());
+
+  function layout(s) {
+    var bw = Math.min(124, s.width * 0.34);
+    var side = Math.max(bw / 2 + 8, s.width * 0.22);
+    return {
+      bw: bw, bh: 46,
+      pos: [
+        { x: s.width / 2, y: 36 },
+        { x: s.width / 2, y: 126 },
+        { x: side, y: 222 },
+        { x: s.width - side, y: 222 }
+      ]
+    };
+  }
+
+  function edgePoint(p, q, hw, hh) {
+    var dx = q.x - p.x, dy = q.y - p.y;
+    var tx = dx !== 0 ? hw / Math.abs(dx) : Infinity;
+    var ty = dy !== 0 ? hh / Math.abs(dy) : Infinity;
+    var t = Math.min(tx, ty, 1);
+    return { x: p.x + dx * t, y: p.y + dy * t };
+  }
+
+  function arrow(ctx, a, b, color, dashed, offset) {
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var len = Math.sqrt(dx * dx + dy * dy) || 1;
+    var nx = -dy / len * offset, ny = dx / len * offset;
+    var x1 = a.x + nx, y1 = a.y + ny, x2 = b.x + nx, y2 = b.y + ny;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash(dashed ? [6, 5] : []);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    var ux = dx / len, uy = dy / len;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - ux * 9 - uy * 5, y2 - uy * 9 + ux * 5);
+    ctx.lineTo(x2 - ux * 9 + uy * 5, y2 - uy * 9 - ux * 5);
+    ctx.closePath();
+    ctx.fill();
+    return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+  }
+
+  var rc = DemoKit.canvas('#refcount', {
+    height: 290,
+    animate: false,
+    label: 'Four boxes: Level, Player, Inventory and Sword, joined by reference arrows. Each box shows its reference count, or whether it was freed, leaked or collected.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var L = layout(s);
+      var hw = L.bw / 2, hh = L.bh / 2;
+
+      function between(i, j) {
+        var p = L.pos[i], q = L.pos[j];
+        return [edgePoint(p, q, hw, hh), edgePoint(q, p, hw, hh)];
+      }
+      function idx(o) { return objs.indexOf(o); }
+
+      // Arrows first, boxes on top.
+      ctx.font = FONT;
+      for (var i = 0; i < objs.length; i++) {
+        var o = objs[i];
+        for (var r = 0; r < o.refs.length; r++) {
+          var t = o.refs[r];
+          var back = (o === inventory && t === player);
+          var ends = between(i, idx(t));
+          var mid = arrow(ctx, ends[0], ends[1], o === level ? c.topic : (back ? c.bad : c.ink2), false, back ? 7 : (o === player && t === inventory && mode !== 'none' ? 7 : 0));
+          if (back) {
+            ctx.fillStyle = c.bad;
+            ctx.textAlign = 'left';
+            ctx.fillText('strong', mid.x + 10, mid.y + 12);
+          }
+        }
+        if (o.weak && o.state === 'alive') {
+          var e = between(i, idx(o.weak));
+          var m = arrow(ctx, e[0], e[1], c.ink3, true, 7);
+          ctx.fillStyle = c.ink2;
+          ctx.textAlign = 'left';
+          ctx.fillText(o.weak.state === 'alive' ? 'weak' : 'weak: null', m.x + 10, m.y + 12);
+        }
+      }
+
+      for (var k = 0; k < objs.length; k++) {
+        var b = objs[k];
+        var p = L.pos[k];
+        var x = p.x - hw, y = p.y - hh;
+        var leaked = isLeaked(b);
+        ctx.fillStyle = b.state === 'alive' ? c.surface : c.surface2;
+        ctx.fillRect(x, y, L.bw, L.bh);
+        ctx.lineWidth = leaked ? 2.5 : 1.5;
+        ctx.strokeStyle = leaked ? c.bad : (b.state === 'collected' ? c.good : (b.state === 'freed' ? c.ink3 : (b === level ? c.topic : c.ink2)));
+        ctx.setLineDash(b.state === 'alive' ? [] : [4, 4]);
+        ctx.strokeRect(x, y, L.bw, L.bh);
+        ctx.setLineDash([]);
+
+        ctx.textAlign = 'center';
+        ctx.font = BOLD;
+        ctx.fillStyle = b.state === 'alive' ? c.ink : c.ink3;
+        ctx.fillText(b === level ? 'Level (root)' : b.name, p.x, p.y - 4);
+        ctx.font = FONT;
+        var line;
+        if (b === level) line = b.refs.length ? 'holds Player' : 'holds nothing';
+        else if (b.state === 'freed') line = 'freed';
+        else if (b.state === 'collected') line = 'collected';
+        else line = 'count ' + b.count + (leaked ? ', leaked' : '');
+        ctx.fillStyle = leaked ? c.bad : (b.state === 'collected' ? c.good : c.ink2);
+        ctx.fillText(line, p.x, p.y + 14);
+      }
+    }
+  });
+
+  function refresh() { rc.redraw(); }
+})();
+</script>
+</body>
+</html>
