@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grid coordinates and indices: which tile is the mouse over? · Game Dev Daily</title>
+<meta name="description" content="How to turn a world position into a cell's column and row, that cell into one number in a flat array, and the number back into a cell.">
+<meta name="gdd:topic" content="game-math">
+<meta name="gdd:date" content="2026-12-09">
+<meta name="gdd:level" content="beginner">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="10">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+<style>
+  .v-p { color: var(--t-game-idea); font-weight: 650; }
+  .v-col { color: var(--t-game-physics); font-weight: 650; }
+  .v-row { color: var(--t-game-history); font-weight: 650; }
+  .v-idx { color: var(--topic); font-weight: 650; }
+</style>
+</head>
+<body class="lesson" data-topic="game-math">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Grid coordinates and indices: which tile is the mouse over?</h1>
+  <p class="lede">How to turn a world position into a cell's column and row, that cell into one number in a flat array, and the number back into a cell.</p>
+</header>
+
+<section data-section="hook">
+  <p>You are building a level editor. The map is made of 32-pixel tiles, the player clicks at pixel (100, 70), and a wall should appear in the tile under the mouse. Which tile is it, and where in your list of tiles is it stored?</p>
+  <p>Two short conversions answer both questions, and a third goes back the other way.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Picture it first: a grid laid over the world</h2>
+  <p>A <dfn>grid</dfn> cuts the world into equal squares called <dfn>cells</dfn> (tiles, in most games). Each cell is <strong>size</strong> world units wide and high; here size is 32. The grid's top-left corner sits at world (0, 0), and <strong>y grows downwards</strong>, as on a screen and in LÖVE. The diagram and the demo both use this.</p>
+  <p>A cell is named by two whole numbers: its <dfn><span class="v-col">column</span></dfn>, counted across from 0, and its <dfn><span class="v-row">row</span></dfn>, counted down from 0. The point we ask about is <span class="v-p">P</span>; the cell's place in the list is its <span class="v-idx">index</span>.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 300" role="img" aria-label="A grid of 8 columns and 5 rows with y pointing down. Every cell shows its index, counting from 0 at the top left, across each row: the first row holds 0 to 7, the second 8 to 15, and so on to 39. The point P at world (100, 70) sits in column 3, row 2, the cell numbered 19, which is highlighted. On the right, the working: column = floor of 100 divided by 32 = 3, row = floor of 70 divided by 32 = 2, index = 2 times 8 plus 3 = 19, and back: 19 remainder 8 = 3, floor of 19 divided by 8 = 2. Below, the same cells as one long strip from index 14 to 25, with row 2 running from 16 to 23 and 19 highlighted.">
+      <!-- grid: origin (40, 46), 28 units per 32-pixel cell -->
+      <g class="d-thin">
+        <path d="M40 46 H264 M40 74 H264 M40 102 H264 M40 130 H264 M40 158 H264 M40 186 H264"/>
+        <path d="M40 46 V186 M68 46 V186 M96 46 V186 M124 46 V186 M152 46 V186 M180 46 V186 M208 46 V186 M236 46 V186 M264 46 V186"/>
+      </g>
+      <rect class="d-accent-soft" x="124" y="102" width="28" height="28"/>
+      <g class="d-muted" text-anchor="middle">
+        <text x="54" y="64">0</text><text x="82" y="64">1</text><text x="110" y="64">2</text><text x="138" y="64">3</text><text x="166" y="64">4</text><text x="194" y="64">5</text><text x="222" y="64">6</text><text x="250" y="64">7</text>
+        <text x="54" y="92">8</text><text x="82" y="92">9</text><text x="110" y="92">10</text><text x="138" y="92">11</text><text x="166" y="92">12</text><text x="194" y="92">13</text><text x="222" y="92">14</text><text x="250" y="92">15</text>
+        <text x="54" y="120">16</text><text x="82" y="120">17</text><text x="110" y="120">18</text><text x="194" y="120">21</text><text x="222" y="120">22</text><text x="250" y="120">23</text>
+        <text x="54" y="148">24</text><text x="82" y="148">25</text><text x="110" y="148">26</text><text x="138" y="148">27</text><text x="166" y="148">28</text><text x="194" y="148">29</text><text x="222" y="148">30</text><text x="250" y="148">31</text>
+        <text x="54" y="176">32</text><text x="82" y="176">33</text><text x="110" y="176">34</text><text x="138" y="176">35</text><text x="166" y="176">36</text><text x="194" y="176">37</text><text x="222" y="176">38</text><text x="250" y="176">39</text>
+      </g>
+      <text class="d-mono" style="fill: var(--topic); font-weight: 650" x="138" y="120" text-anchor="middle">19</text>
+      <text class="d-muted" x="166" y="120" text-anchor="middle">20</text>
+      <g class="d-mono" style="fill: var(--t-game-physics); font-weight: 650" text-anchor="middle">
+        <text x="54" y="38">0</text><text x="82" y="38">1</text><text x="110" y="38">2</text><text x="138" y="38">3</text><text x="166" y="38">4</text><text x="194" y="38">5</text><text x="222" y="38">6</text><text x="250" y="38">7</text>
+      </g>
+      <g class="d-mono" style="fill: var(--t-game-history); font-weight: 650" text-anchor="end">
+        <text x="32" y="64">0</text><text x="32" y="92">1</text><text x="32" y="120">2</text><text x="32" y="148">3</text><text x="32" y="176">4</text>
+      </g>
+      <text class="d-muted" x="40" y="18">x →   (0, 0) at the top-left corner</text>
+      <text class="d-muted" x="4" y="204">y ↓</text>
+      <path style="stroke: var(--t-game-idea); stroke-width: 1; stroke-dasharray: 3 3; fill: none" d="M127.5 101.25 V46 M127.5 101.25 H40"/>
+      <circle cx="127.5" cy="101.25" r="4.5" style="fill: var(--t-game-idea)"/>
+      <text class="d-mono" style="fill: var(--t-game-idea); font-weight: 650" x="96" y="212">P = (100, 70)</text>
+
+      <text class="d-text" x="300" y="40">size 32, 8 columns, 5 rows</text>
+      <text class="d-mono" style="fill: var(--t-game-physics)" x="300" y="72">column = floor(100 ÷ 32) = 3</text>
+      <text class="d-mono" style="fill: var(--t-game-history)" x="300" y="96" xml:space="preserve">row    = floor(70 ÷ 32)  = 2</text>
+      <text class="d-mono" style="fill: var(--topic)" x="300" y="128" xml:space="preserve">index  = 2 × 8 + 3 = 19</text>
+      <text class="d-mono" x="300" y="160" xml:space="preserve">back:  19 % 8 = 3</text>
+      <text class="d-mono" x="300" y="180" xml:space="preserve">       floor(19 ÷ 8) = 2</text>
+
+      <!-- flat strip, indices 14 to 25 -->
+      <text class="d-muted" x="40" y="246">…</text>
+      <rect class="d-fill" x="60" y="232" width="40" height="28"/>
+      <rect class="d-fill" x="100" y="232" width="40" height="28"/>
+      <rect class="d-box" x="140" y="232" width="40" height="28"/>
+      <rect class="d-box" x="180" y="232" width="40" height="28"/>
+      <rect class="d-box" x="220" y="232" width="40" height="28"/>
+      <rect class="d-accent-soft" x="260" y="232" width="40" height="28"/>
+      <rect class="d-box" x="300" y="232" width="40" height="28"/>
+      <rect class="d-box" x="340" y="232" width="40" height="28"/>
+      <rect class="d-box" x="380" y="232" width="40" height="28"/>
+      <rect class="d-box" x="420" y="232" width="40" height="28"/>
+      <rect class="d-fill" x="460" y="232" width="40" height="28"/>
+      <rect class="d-fill" x="500" y="232" width="40" height="28"/>
+      <text class="d-muted" x="552" y="246">…</text>
+      <path class="d-stroke" d="M140 226 V266 M460 226 V266"/>
+      <g class="d-mono" text-anchor="middle">
+        <text x="80" y="251">14</text><text x="120" y="251">15</text><text x="160" y="251">16</text><text x="200" y="251">17</text><text x="240" y="251">18</text>
+        <text x="320" y="251">20</text><text x="360" y="251">21</text><text x="400" y="251">22</text><text x="440" y="251">23</text><text x="480" y="251">24</text><text x="520" y="251">25</text>
+      </g>
+      <text class="d-mono" style="fill: var(--topic); font-weight: 650" x="280" y="251" text-anchor="middle">19</text>
+      <text class="d-mono" style="fill: var(--t-game-history); font-weight: 650" x="100" y="284" text-anchor="middle">row 1</text>
+      <text class="d-mono" style="fill: var(--t-game-history); font-weight: 650" x="300" y="284" text-anchor="middle">row 2: 2 × 8 = 16 cells come before it</text>
+      <text class="d-mono" style="fill: var(--t-game-history); font-weight: 650" x="500" y="284" text-anchor="middle">row 3</text>
+    </svg>
+    <figcaption>The worked example, where the demo also starts. Top: the grid as the player sees it. Bottom: the same cells as the computer stores them, one row after another.</figcaption>
+  </figure>
+
+  <h2>World position to cell: divide, then round down</h2>
+  <p>How many whole cells fit to the left of P? Divide its x by the cell size and drop the fraction with <dfn>floor</dfn>: the largest whole number that is not bigger than the value. floor(3.125) is 3, and floor(−0.3) is −1, not 0.</p>
+<pre><code>column = floor(x ÷ size)
+row    = floor(y ÷ size)</code></pre>
+  <p>For P = (100, 70): 100 ÷ 32 = 3.125, so the <span class="v-col">column is 3</span>, and 70 ÷ 32 = 2.19, so the <span class="v-row">row is 2</span>. Check: column 3 covers x from 96 up to 128, and 100 is in there.</p>
+  <p>If the grid's corner is not at (0, 0), subtract the corner first: column = floor((x − gridX) ÷ size). Then check the answer is on the map. It is inside when 0 ≤ column &lt; columns and 0 ≤ row &lt; rows. The less-than is strict: with 8 columns there is no column 8.</p>
+
+  <h2>Cell to index: count the cells before it</h2>
+  <p>Memory is one long line, so a grid is usually stored as one <dfn>flat array</dfn>: row 0 first, then row 1, and so on. This is called <dfn>row-major order</dfn>. A cell's <span class="v-idx">index</span> is how many cells come before it in that line:</p>
+<pre><code>index = row × columns + column</code></pre>
+  <p>Before row 2 there are two full rows of 8, which is 16 cells. Inside row 2, three more come before column 3. So the <span class="v-idx">index is 2 × 8 + 3 = 19</span>. The formula uses the number of <em>columns</em>, the length of one row, never the number of rows.</p>
+
+  <h2>And back again</h2>
+  <p>To undo it, divide the index by the number of columns. The whole part counts full rows; the <dfn>remainder</dfn>, written <code>%</code>, is what is left over inside the last row:</p>
+<pre><code>column = index % columns
+row    = floor(index ÷ columns)</code></pre>
+  <p>19 ÷ 8 is 2 with 3 left over, so index 19 is column 3, row 2, where we started. To place something on that cell, multiply back: its top-left corner is (column × size, row × size) = (96, 64), and adding half a cell gives its centre, (112, 80).</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Divide and floor to go from world to cell. Row times columns plus column to go from cell to index. Remainder and floor to go back. Check the bounds before you trust an index.</p>
+  </div>
+  <p>One Lua detail: Lua tables start at 1, not 0. Keep the index counting from 0, as the maths and most engines do, and add 1 only at the moment you read the table: cell 19 lives in <code>cells[20]</code>.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Move the mouse over the grid, or drag on a phone, to move <span class="v-p">P</span>. Its <span class="v-col">column</span>, <span class="v-row">row</span> and <span class="v-idx">index</span> update as you go. Click a box in the flat strip below to jump back from an index to its cell. Then change the cell size and columns: the same point lands in a different cell.</p>
+  <p>Now break it. Switch off <strong>Check bounds</strong> and move P just past the right edge: the code reads a cell at the start of the next row. Switch off <strong>Round down with floor</strong> and move P just left of the grid: the code thinks it is in column 0. With the canvas focused, arrow keys move P by 8 units.</p>
+  <figure class="demo" data-demo="grid-index">
+    <canvas id="grid-index"></canvas>
+    <figcaption>Green is the cell the code reads. Red means the code reads the wrong cell, or there is no cell to read. Y points down; units are world pixels.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The same grid and names as the demo. With no camera, LÖVE's mouse position is the world position.</p>
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- A grid of square cells. y grows downwards, as on LÖVE's screen.</span>
+<span class="c">-- Columns, rows and indices count from 0; the Lua table slot is index + 1.</span>
+local grid = { x = 0, y = 0, cols = 8, rows = 5, size = 32, cells = {} }
+
+<span class="c">-- World position -&gt; column and row. The answer may be off the map.</span>
+local function worldToCell(g, wx, wy)
+<span class="k">  local col = math.floor((wx - g.x) / g.size)</span>
+<span class="k">  local row = math.floor((wy - g.y) / g.size)</span>
+  return col, row
+end
+
+local function inBounds(g, col, row)
+  return col &gt;= 0 and col &lt; g.cols and row &gt;= 0 and row &lt; g.rows
+end
+
+<span class="c">-- Column and row -&gt; position in the flat array, counting from 0.</span>
+local function cellToIndex(g, col, row)
+<span class="k">  return row * g.cols + col</span>
+end
+
+<span class="c">-- Index -&gt; column and row.</span>
+local function indexToCell(g, index)
+<span class="k">  return index % g.cols, math.floor(index / g.cols)</span>
+end
+
+<span class="c">-- Column and row -&gt; world position of the cell's centre.</span>
+local function cellToWorld(g, col, row)
+  return g.x + (col + 0.5) * g.size, g.y + (row + 0.5) * g.size
+end
+
+for index = 0, grid.cols * grid.rows - 1 do
+  grid.cells[index + 1] = "grass"          <span class="c">-- Lua tables start at 1</span>
+end
+
+function love.draw()
+  local mx, my = love.mouse.getPosition()
+  local col, row = worldToCell(grid, mx, my)
+  local text = "outside the grid"
+  if inBounds(grid, col, row) then
+    local index = cellToIndex(grid, col, row)
+    local cx, cy = cellToWorld(grid, indexToCell(grid, index))
+    text = string.format("cell (%d, %d), index %d, %s, centre (%d, %d)",
+      col, row, index, grid.cells[index + 1], cx, cy)
+  end
+  love.graphics.print(text, 10, 10)
+end</code></pre>
+  </div>
+  <p>At (100, 70) the last line reads "cell (3, 2), index 19, grass, centre (112, 80)". Engines do the world-to-cell step for you on their tile maps: <code>TileMapLayer.local_to_map</code> in Godot 4 and <code>Grid.WorldToCell</code> in Unity. The index step is yours whenever you keep your own array.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Truncating instead of flooring.</strong> Converting to a whole number with a cast, such as <code>(int)</code> in C# or <code>int()</code> in GDScript, chops towards zero. At x = −10 that gives column 0 instead of −1, so clicks just left of the map land in its first column. Use <code>math.floor</code>, <code>Mathf.FloorToInt</code> in Unity, or <code>floor</code> in GDScript.</li>
+    <li><strong>Skipping the bounds check.</strong> Column 8 on an 8-column grid is not an error to the formula. At (260, 70) you get column 8, row 2, index 2 × 8 + 8 = 24, which is cell (0, 3): the wall appears on the far left, one row down. Check column and row before you build the index.</li>
+    <li><strong>Multiplying by the wrong count.</strong> It is row × <em>columns</em>. Using rows works only on square grids, so the bug hides until the map changes shape.</li>
+    <li><strong>The off-by-one in Lua.</strong> Mixing indices that start at 0 with tables that start at 1 shifts every tile by one. Add 1 in one place only.</li>
+    <li><strong>Points on a line.</strong> A point exactly on a border belongs to the cell to its right or below: x = 96 is column 3. That also means x = 256, the right edge of an 8 by 32 grid, is column 8 and outside.</li>
+    <li><strong>Negative remainders.</strong> In Lua <code>-1 % 8</code> is 7; in C# and C it is −1. Neither is a real cell, so only pass indices from 0 to cells − 1 to <code>indexToCell</code>.</li>
+    <li><strong>A cell size of zero.</strong> Dividing by zero gives infinity or NaN, not a cell. Keep the size above zero.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Tile maps are the obvious home: platformers, puzzle games, strategy maps and level editors all ask "which tile is under this point?" many times a frame, for the mouse, for collision and for the player's feet. The Tiled map editor saves each tile layer as a list of tile numbers in row order, so loading one is exactly the index formula.</p>
+  <p>Images in memory are usually stored row by row too, so pixel (x, y) of a texture sits at y × width + x. Pathfinding grids, fog of war and the spatial grids that speed up collision checks use the same three conversions.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Turn the code into a tiny painter. Add <code>love.mousepressed(x, y)</code>: convert the mouse to a cell, and if it is in bounds, switch that cell between "grass" and "wall". In <code>love.draw</code>, loop over every index from 0, use <code>indexToCell</code> and draw a filled 32 by 32 rectangle at the top-left corner of each wall cell.</p>
+  <p>You are done when clicks just outside the map do nothing, and no click paints a cell in another row.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>World to cell: column = floor((x − gridX) ÷ size), and the same for the row with y.</li>
+    <li>Cell to index, in row-major order: index = row × columns + column.</li>
+    <li>Index to cell: column = index % columns, row = floor(index ÷ columns). Cell to world: multiply by the size, and add half a cell for the centre.</li>
+    <li>Use floor, not truncation, and check the bounds before building an index, or the answer silently becomes the wrong cell.</li>
+    <li>In Lua, keep indices from 0 and add 1 only when you read the table.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, distance on a grid: why Manhattan, Chebyshev and straight-line distance give different answers, and which movement rules each one matches.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Roberto Ierusalimschy, Luiz Henrique de Figueiredo and Waldemar Celes, <cite>Lua 5.1 Reference Manual</cite>, the section on arithmetic operators, which defines <code>%</code> using floor.</li>
+    <li>Thorbjørn Lindeijer and contributors, <cite>Tiled documentation</cite>, the TMX and JSON map format pages on tile layer data.</li>
+    <li>Godot Engine documentation, the <cite>TileMapLayer</cite> class reference, <cite>local_to_map</cite> and <cite>map_to_local</cite>.</li>
+    <li>Unity Scripting API, <cite>GridLayout.WorldToCell</cite> and <cite>Mathf.FloorToInt</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // Same names and numbers as the Lua code. World pixels, y grows downwards.
+  var M = 40;                                   // world margin shown around the grid
+  var WORLD_W = 9 * 36 + 2 * M;                 // widest possible grid plus margins
+  var WORLD_H = 6 * 36 + 2 * M;
+  var TOP = 50, STRIP = 92, BOX = 32, KEY_STEP = 8;
+  var grid = { x: 0, y: 0, cols: 8, rows: 5, size: 32 };
+  var P = { x: 100, y: 70 };
+  var L = { scale: 1, ox: 0, oy: 0, width: 320, height: 440, viewBottom: 348 };
+  var stripStart = 0, stripBoxes = [];
+  var handle = null, cache = {};
+  var dragging = false;
+
+  function redraw() { if (handle) handle.redraw(); }
+
+  var ui = DemoKit.controls('[data-demo="grid-index"]');
+  var sizeS = ui.slider({ label: 'Cell size', min: 16, max: 36, step: 4, value: 32, unit: ' px',
+    onInput: function (v) { grid.size = v; redraw(); } });
+  var colsS = ui.slider({ label: 'Columns', min: 4, max: 9, step: 1, value: 8,
+    onInput: function (v) { grid.cols = v; redraw(); } });
+  var rowsS = ui.slider({ label: 'Rows', min: 3, max: 6, step: 1, value: 5,
+    onInput: function (v) { grid.rows = v; redraw(); } });
+  var checkB = ui.toggle({ label: 'Check bounds', value: true, onChange: redraw });
+  var useFloor = ui.toggle({ label: 'Round down with floor (off: truncate)', value: true, onChange: redraw });
+  ui.button({ label: 'Index − 1', onClick: function () { stepIndex(-1); } });
+  ui.button({ label: 'Index + 1', onClick: function () { stepIndex(1); } });
+  ui.button({ label: 'Reset', onClick: function () {
+    grid.size = 32; grid.cols = 8; grid.rows = 5;
+    sizeS.set(32); colsS.set(8); rowsS.set(5);
+    checkB.set(true); useFloor.set(true);
+    P = { x: 100, y: 70 };
+    redraw();
+  } });
+  var outP = ui.readout({ label: 'P in world (y down)' });
+  var outCol = ui.readout({ label: 'Column' });
+  var outRow = ui.readout({ label: 'Row' });
+  var outIdx = ui.readout({ label: 'Index (from 0)' });
+  var outLua = ui.readout({ label: 'Lua slot (from 1)' });
+  var outBack = ui.readout({ label: 'Back from the index' });
+
+  function setOut(out, key, text) {
+    if (cache[key] !== text) { cache[key] = text; out.set(text); }
+  }
+  function num(n, digits) {
+    var f = Math.pow(10, digits === undefined ? 2 : digits);
+    n = Math.round(n * f) / f;
+    if (n === 0) n = 0;
+    return n < 0 ? '−' + (-n) : String(n);
+  }
+  function cell(c, r) { return '(' + num(c) + ', ' + num(r) + ')'; }
+
+  // The conversions, exactly as in the Lua code.
+  function round(v) { return useFloor.value ? Math.floor(v) : Math.trunc(v); }
+  function inBounds(col, row) { return col >= 0 && col < grid.cols && row >= 0 && row < grid.rows; }
+  function cellToIndex(col, row) { return row * grid.cols + col; }
+  function indexToCell(index) { return { col: index % grid.cols, row: Math.floor(index / grid.cols) }; }
+  function cellToWorld(col, row) { return { x: grid.x + (col + 0.5) * grid.size, y: grid.y + (row + 0.5) * grid.size }; }
+
+  function evaluate() {
+    var fx = (P.x - grid.x) / grid.size, fy = (P.y - grid.y) / grid.size;
+    var col = round(fx) + 0, row = round(fy) + 0;           // + 0 turns −0 into 0
+    var trueCol = Math.floor(fx), trueRow = Math.floor(fy);
+    var n = grid.cols * grid.rows;
+    var e = { fx: fx, fy: fy, col: col, row: row, trueCol: trueCol, trueRow: trueRow, n: n,
+      inside: inBounds(col, row), index: null, reads: null, wrong: false, past: false };
+    if (e.inside || !checkB.value) {
+      e.index = cellToIndex(col, row);
+      if (e.index >= 0 && e.index < n) {
+        e.reads = indexToCell(e.index);
+        e.wrong = e.reads.col !== trueCol || e.reads.row !== trueRow;
+      } else {
+        e.past = true;
+      }
+    }
+    return e;
+  }
+
+  function clampP() {
+    P.x = DemoKit.clamp(P.x, -M, WORLD_W - M);
+    P.y = DemoKit.clamp(P.y, -M, WORLD_H - M);
+  }
+  function goToIndex(index) {
+    var c = indexToCell(index);
+    var w = cellToWorld(c.col, c.row);
+    P = { x: w.x, y: w.y };
+    redraw();
+  }
+  function stepIndex(d) {
+    var n = grid.cols * grid.rows;
+    var c = Math.floor((P.x - grid.x) / grid.size), r = Math.floor((P.y - grid.y) / grid.size);
+    var start = inBounds(c, r) ? cellToIndex(c, r) : (d > 0 ? -1 : n);
+    goToIndex(DemoKit.clamp(start + d, 0, n - 1));
+  }
+
+  function layout(s) {
+    L.width = s.width;
+    L.height = s.height;
+    L.viewBottom = s.height - STRIP;
+    L.scale = Math.min((s.width - 16) / WORLD_W, (L.viewBottom - TOP) / WORLD_H, 1.25);
+    L.ox = Math.round((s.width - WORLD_W * L.scale) / 2 + M * L.scale);
+    L.oy = Math.round(TOP + M * L.scale);
+  }
+  function sx(wx) { return L.ox + wx * L.scale; }
+  function sy(wy) { return L.oy + wy * L.scale; }
+  function fromScreen(p) {
+    P = { x: Math.round((p.x - L.ox) / L.scale), y: Math.round((p.y - L.oy) / L.scale) };
+    clampP();
+  }
+  function stripHit(p) {
+    for (var k = 0; k < stripBoxes.length; k++) {
+      var b = stripBoxes[k];
+      if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y - 6 && p.y <= b.y + b.h + 6) return b.i;
+    }
+    return null;
+  }
+
+  function cssVar(name, fallback) {
+    return getComputedStyle(document.body).getPropertyValue(name).trim() || fallback;
+  }
+  function line(ctx, x1, y1, x2, y2) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+
+  var SMALL = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var LABEL = '600 12px ui-monospace, Menlo, Consolas, monospace';
+  var STATUS = '600 14px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  handle = DemoKit.canvas('#grid-index', {
+    height: 440,
+    animate: false,
+    drag: true,
+    keys: true,
+    label: 'A grid of square cells with y pointing down, over a world measured in pixels. A purple point P follows the mouse or a drag. The cell under P is highlighted, with its column, row and index shown, and a strip below shows the same cells as one flat array. Clicking a box in the strip moves P to that cell. Arrow keys move P.',
+    onResize: function (s) { layout(s); },
+    onDown: function (p) {
+      if (p.y < L.viewBottom) {
+        dragging = true;
+        fromScreen(p);
+      } else {
+        var i = stripHit(p);
+        if (i !== null) { goToIndex(i); return; }
+      }
+      redraw();
+    },
+    onMove: function (p) {
+      if (p.down ? dragging : p.y < L.viewBottom) {
+        fromScreen(p);
+        redraw();
+      }
+    },
+    onUp: function () { dragging = false; },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'arrowleft') P.x -= KEY_STEP;
+      else if (key === 'arrowright') P.x += KEY_STEP;
+      else if (key === 'arrowup') P.y -= KEY_STEP;
+      else if (key === 'arrowdown') P.y += KEY_STEP;
+      else return;
+      clampP();
+      redraw();
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var purple = cssVar('--t-game-idea', '#8a3fc9');
+      var blue = cssVar('--t-game-physics', '#1f6fd6');
+      var orange = cssVar('--t-game-history', '#a35a00');
+      layout(s);
+      var e = evaluate();
+      var size = grid.size, cols = grid.cols, rows = grid.rows;
+      var cp = size * L.scale;                                   // cell size on screen
+      var gx0 = sx(0), gy0 = sy(0), gx1 = sx(cols * size), gy1 = sy(rows * size);
+      var vx0 = sx(-M), vy0 = sy(-M), vx1 = sx(WORLD_W - M), vy1 = sy(WORLD_H - M);
+      var good = !e.wrong && !e.past && e.reads !== null;
+      var i, k;
+
+      // Readouts beside the picture.
+      var fn = useFloor.value ? 'floor' : 'truncate';
+      setOut(outP, 'p', cell(P.x, P.y));
+      setOut(outCol, 'col', fn + '(' + num(P.x) + ' ÷ ' + size + ') = ' + num(e.col));
+      setOut(outRow, 'row', fn + '(' + num(P.y) + ' ÷ ' + size + ') = ' + num(e.row));
+      var idxText, luaText, backText;
+      if (e.index === null) {
+        idxText = 'none: cell ' + cell(e.col, e.row) + ' is off the grid';
+        luaText = 'none';
+        backText = '—';
+      } else {
+        idxText = num(e.row) + ' × ' + cols + ' + ' + num(e.col) + ' = ' + num(e.index);
+        if (e.past) {
+          idxText += ', past the end of the array';
+          luaText = num(e.index + 1) + ' (nil: no such slot)';
+          backText = '—';
+        } else {
+          if (e.wrong) idxText += ', the wrong cell';
+          luaText = num(e.index + 1);
+          var w = cellToWorld(e.reads.col, e.reads.row);
+          backText = num(e.index) + ' % ' + cols + ' = ' + e.reads.col + ', floor(' + num(e.index) + ' ÷ ' + cols +
+            ') = ' + e.reads.row + ', centre ' + cell(w.x, w.y);
+        }
+      }
+      setOut(outIdx, 'idx', idxText);
+      setOut(outLua, 'lua', luaText);
+      setOut(outBack, 'back', backText);
+
+      // World axes through (0, 0), which is the grid's corner.
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = c.ink3;
+      line(ctx, vx0, gy0 + 0.5, vx1, gy0 + 0.5);
+      line(ctx, gx0 + 0.5, vy0, gx0 + 0.5, vy1);
+      ctx.font = SMALL;
+      ctx.fillStyle = c.ink3;
+      ctx.textAlign = 'right';
+      ctx.fillText('x →', vx1, gy0 + 15);
+      if (e.trueCol >= 0 && e.trueRow >= 0) ctx.fillText('(0, 0)', gx0 - 4, gy0 - 5);
+      ctx.textAlign = 'left';
+      ctx.fillText('y ↓', gx0 + 5, vy1);
+
+      // Grid lines.
+      ctx.strokeStyle = c.line;
+      for (i = 0; i <= cols; i++) line(ctx, sx(i * size) + 0.5, gy0, sx(i * size) + 0.5, gy1);
+      for (i = 0; i <= rows; i++) line(ctx, gx0, sy(i * size) + 0.5, gx1, sy(i * size) + 0.5);
+      ctx.strokeStyle = c.ink3;
+      ctx.strokeRect(gx0 + 0.5, gy0 + 0.5, gx1 - gx0, gy1 - gy0);
+
+      // The cell the code reads: green when right, red when wrong.
+      if (e.reads) {
+        ctx.globalAlpha = 0.3;
+        ctx.fillStyle = good ? c.topic : c.bad;
+        ctx.fillRect(sx(e.reads.col * size), sy(e.reads.row * size), cp, cp);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = good ? c.topic : c.bad;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sx(e.reads.col * size) + 1, sy(e.reads.row * size) + 1, cp - 2, cp - 2);
+      }
+      // Where P really is, when that is not what the code reads.
+      if (!good) {
+        ctx.strokeStyle = c.bad;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(sx(e.trueCol * size) + 1, sy(e.trueRow * size) + 1, cp - 2, cp - 2);
+        ctx.setLineDash([]);
+      }
+
+      // Index numbers in every cell, when they fit.
+      if (cp >= 26) {
+        ctx.font = SMALL;
+        ctx.textAlign = 'center';
+        for (i = 0; i < cols * rows; i++) {
+          var cc = indexToCell(i);
+          var isRead = e.reads && e.reads.col === cc.col && e.reads.row === cc.row;
+          ctx.fillStyle = isRead ? (good ? c.topic : c.bad) : c.ink3;
+          ctx.font = isRead ? LABEL : SMALL;
+          ctx.fillText(String(i), sx((cc.col + 0.5) * size), sy((cc.row + 0.5) * size) + 4);
+        }
+      }
+
+      // Column numbers above, row numbers to the left. P's own column and row always show.
+      ctx.font = LABEL;
+      ctx.textAlign = 'center';
+      var every = cp >= 18 ? 1 : 2;
+      for (i = 0; i < cols; i++) {
+        if (i % every !== 0 || i === e.trueCol) continue;
+        ctx.fillStyle = blue;
+        ctx.fillText(String(i), sx((i + 0.5) * size), gy0 - 6);
+      }
+      ctx.fillStyle = e.trueCol >= 0 && e.trueCol < cols ? blue : c.bad;
+      ctx.fillText(num(e.trueCol), sx((e.trueCol + 0.5) * size), gy0 - 6);
+      ctx.textAlign = 'right';
+      for (i = 0; i < rows; i++) {
+        if (i % every !== 0 || i === e.trueRow) continue;
+        ctx.fillStyle = orange;
+        ctx.fillText(String(i), gx0 - 6, sy((i + 0.5) * size) + 4);
+      }
+      ctx.fillStyle = e.trueRow >= 0 && e.trueRow < rows ? orange : c.bad;
+      ctx.fillText(num(e.trueRow), gx0 - 6, sy((e.trueRow + 0.5) * size) + 4);
+
+      // P, with guides back to the axes.
+      var px = sx(P.x), py = sy(P.y);
+      ctx.strokeStyle = purple;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      line(ctx, px, py, px, gy0);
+      line(ctx, px, py, gx0, py);
+      ctx.setLineDash([]);
+      ctx.fillStyle = purple;
+      ctx.beginPath();
+      ctx.arc(px, py, 6, 0, Math.PI * 2);
+      ctx.fill();
+      var pText = 'P ' + cell(P.x, P.y);
+      ctx.font = LABEL;
+      var tw = ctx.measureText(pText).width;
+      var tx = px + 10 + tw > s.width - 4 ? px - 10 - tw : px + 10;
+      var ty = py - 10 < TOP + 4 ? py + 20 : py - 10;
+      ctx.globalAlpha = 0.94;
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(tx - 3, ty - 12, tw + 6, 16);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = purple;
+      ctx.textAlign = 'left';
+      ctx.fillText(pText, tx, ty);
+
+      // Status lines.
+      var head, sub;
+      if (good) {
+        head = 'Cell ' + cell(e.col, e.row) + ' → index ' + num(e.index);
+        sub = 'index = ' + num(e.row) + ' × ' + cols + ' + ' + num(e.col) + ' = ' + num(e.index) + ', Lua slot ' + num(e.index + 1);
+      } else if (e.index === null) {
+        head = 'Outside the grid: no index';
+        sub = 'Columns run 0 to ' + (cols - 1) + ', rows 0 to ' + (rows - 1);
+      } else if (e.past) {
+        head = 'Index ' + num(e.index) + ' is outside the array';
+        sub = 'Cells are numbered 0 to ' + (e.n - 1) + '; Lua would read nil';
+      } else {
+        head = 'Wrong cell!';
+        sub = 'P is in cell ' + cell(e.trueCol, e.trueRow) + ' but the code reads ' + cell(e.reads.col, e.reads.row);
+      }
+      ctx.textAlign = 'left';
+      ctx.font = STATUS;
+      ctx.fillStyle = good ? c.topic : c.bad;
+      ctx.fillText(head, 10, 20);
+      ctx.font = SMALL;
+      ctx.fillStyle = c.ink2;
+      ctx.fillText(sub, 10, 38);
+
+      // The flat array: a window of boxes around the current index.
+      var n = e.n;
+      var K = Math.min(n, Math.max(4, Math.floor((s.width - 20) / BOX)));
+      var focus = e.reads ? e.index : null;
+      if (focus !== null) stripStart = focus - Math.floor(K / 2);
+      stripStart = DemoKit.clamp(stripStart, 0, n - K);
+      var bx0 = Math.round((s.width - K * BOX) / 2);
+      var by = s.height - 54, bh = 28;
+      stripBoxes = [];
+      for (k = 0; k < K; k++) {
+        i = stripStart + k;
+        var bx = bx0 + k * BOX;
+        var r = Math.floor(i / cols);
+        stripBoxes.push({ i: i, x: bx, y: by, w: BOX, h: bh });
+        ctx.fillStyle = r % 2 === 0 ? c.surface2 : c.surface;
+        ctx.fillRect(bx, by, BOX, bh);
+        if (i === focus) {
+          ctx.globalAlpha = 0.35;
+          ctx.fillStyle = good ? c.topic : c.bad;
+          ctx.fillRect(bx, by, BOX, bh);
+          ctx.globalAlpha = 1;
+        }
+        ctx.strokeStyle = c.line;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 0.5, by + 0.5, BOX, bh);
+        ctx.font = i === focus ? LABEL : SMALL;
+        ctx.fillStyle = i === focus ? (good ? c.topic : c.bad) : c.ink2;
+        ctx.textAlign = 'center';
+        ctx.fillText(String(i), bx + BOX / 2, by + 18);
+        var rowStart = i % cols === 0;
+        if (rowStart) {
+          ctx.strokeStyle = c.ink2;
+          ctx.lineWidth = 2;
+          line(ctx, bx + 0.5, by - 4, bx + 0.5, by + bh + 4);
+        }
+        if (rowStart || (k === 0 && cols - (i % cols) >= 2)) {
+          ctx.font = LABEL;
+          ctx.fillStyle = orange;
+          ctx.textAlign = 'left';
+          ctx.fillText('row ' + r, bx + 3, by - 7);
+        }
+      }
+      ctx.font = SMALL;
+      ctx.fillStyle = c.ink3;
+      ctx.textAlign = 'left';
+      ctx.fillText('Flat array, index from 0 (click a box)', bx0, s.height - 8);
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sleeping bodies: stop simulating what has stopped · Game Dev Daily</title>
+<meta name="description" content="How to put resting bodies to sleep so the step can skip them, and how to wake them again before anything is left hanging in the air.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-12-09">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Sleeping bodies: stop simulating what has stopped</h1>
+  <p class="lede">How to put resting bodies to sleep so the step can skip them, and how to wake them again before anything is left hanging in the air.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your warehouse level has two hundred crates and none of them is moving, yet the physics step costs as much as it did while they were tumbling. The pile also shimmers by a pixel, forever.</p>
+  <p>Sleeping fixes both problems. Done carelessly, it creates two new ones: crates that freeze in mid air, and crates that hang there after the floor under them is gone.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A body at rest still costs a full step</h2>
+  <p>Every step, a resting crate gets gravity, sinks a little into the crate below and is pushed back to where it started. A lot of work for no change.</p>
+  <p>A <dfn>sleeping body</dfn> is a body the step skips: no gravity, no integration, no contacts solved between two sleepers. To everything that is still awake it acts like a static body, something solid that cannot be moved, until it is woken.</p>
+  <p>Nothing real ever falls asleep, so this is a small lie. Players never notice it, and it stops the tiny jitter of a resting pile, so the lie looks better than the truth.</p>
+
+  <h2>Falling asleep: slow, and for long enough</h2>
+  <p>Two numbers decide when a body sleeps. The <dfn>sleep speed</dfn> is the speed below which the body counts as still. The <dfn>time to sleep</dfn> is how long it must stay still without a break. Each body keeps a timer called <code>still</code>.</p>
+<pre><code>if speed &lt; SLEEP_SPEED then still = still + dt else still = 0 end</code></pre>
+  <p>In words: every step the body is slow, add the step to its timer. The moment it moves faster, start again from zero.</p>
+<pre><code>if still &gt;= SLEEP_TIME then asleep = true end</code></pre>
+  <p>In words: once the body has been slow for the whole time to sleep in a row, it sleeps, and its velocity is set to exactly zero.</p>
+
+  <h3>Why the timer matters: the numbers</h3>
+  <p>Take a box resting on the floor, with gravity at 1000 px/s² and a step of 1/60 s. Each step gravity adds 1000 × 1/60 ≈ 16.7 px/s of downward speed and the floor contact removes it, leaving a speed near 0, below a sleep speed of 10 px/s. The timer grows by 1/60 s per step, so after 30 steps it reaches 0.5 s and the box sleeps.</p>
+  <p>Now kick the box upwards at 420 px/s. Each step the upward speed drops by 16.7 px/s. After 25 steps it is 420 − 25 × 16.7 ≈ 3.3 px/s: below the sleep speed. One step later it is 13.3 px/s downwards: above it again. The box is "slow" for exactly one step, at the top of its flight, about 85 px above where it started.</p>
+  <p>Without a timer, that one slow step is enough and the box sleeps at the top of its arc, hanging in the air. With a 0.5 s timer it needs 30 slow steps in a row, gets one, and falls back down.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 270" role="img" aria-label="A graph of the speed of a dropped box over time. The speed rises as it falls, then bounces twice, dipping to zero briefly at the top of each bounce. The still timer below the graph blips and resets at those dips, then fills steadily once the box rests below the sleep speed line. When it is full the box is asleep and its speed is zero.">
+      <rect class="d-fill" x="495" y="30" width="105" height="170"/>
+      <text class="d-label" x="547" y="60" text-anchor="middle">asleep</text>
+      <path class="d-stroke" d="M90 30 V200 H600"/>
+      <text class="d-muted" x="96" y="26">speed</text>
+      <text class="d-muted" x="600" y="216" text-anchor="end">time</text>
+      <path class="d-dash" d="M90 180 H600"/>
+      <text class="d-muted" x="592" y="173" text-anchor="end">sleep speed</text>
+      <polyline class="d-accent" points="90,200 198,50 198,120 243,200 288,120 288,165 306,200 324,165 324,194 342,191 360,193 378,191 396,193 414,191 432,193 450,191 468,193 495,192 495,200 600,200"/>
+      <text class="d-text" x="122" y="108">falls</text>
+      <text class="d-text" x="252" y="100" text-anchor="middle">bounces</text>
+      <text class="d-muted" x="84" y="236" text-anchor="end">still timer</text>
+      <rect class="d-accent-fill" x="241" y="226" width="4" height="12"/>
+      <rect class="d-accent-fill" x="304" y="226" width="4" height="12"/>
+      <rect class="d-accent-soft" x="324" y="226" width="171" height="12"/>
+      <path class="d-dash" d="M495 200 V244"/>
+      <text class="d-muted" x="272" y="258" text-anchor="middle">brief dips reset the timer</text>
+      <text class="d-text" x="410" y="258" text-anchor="middle">time to sleep</text>
+    </svg>
+    <figcaption>At the top of each bounce the speed passes through zero for a step or two. The timer starts and is reset at once. Only a long, unbroken stretch below the sleep speed fills it.</figcaption>
+  </figure>
+
+  <h2>Waking up</h2>
+  <p>A sleeping body does not run, so the rest of the world has to wake it. Three things should:</p>
+  <ol>
+    <li><strong>A moving body touches it.</strong> "Moving" means faster than the sleep speed. Without that condition, two resting boxes take turns waking each other forever: the one still settling keeps waking the one that just fell asleep.</li>
+    <li><strong>Its support goes away.</strong> The crate under it is destroyed, or the platform it sits on moves.</li>
+    <li><strong>Your code changes it.</strong> You apply a force, set its velocity, teleport it or change gravity.</li>
+  </ol>
+  <p>Wake the pile, not just the box. Pull out the bottom crate of a stack and wake only its neighbour, and that crate falls while the rest of the stack stays asleep in the air. So waking spreads: a woken body wakes every sleeper it touches, and so on.</p>
+  <p>The group of bodies joined by contacts is called an <dfn>island</dfn>. Box2D goes one step further and lets an island sleep only when every body in it has been still long enough, so a pile always sleeps and wakes as one.</p>
+
+  <figure class="diagram compact">
+    <svg viewBox="0 0 360 176" role="img" aria-label="Two states, awake and asleep. An arrow from awake to asleep is labelled still for the time to sleep. An arrow back is labelled touched by a moving body, support removed, or code changes it.">
+      <rect class="d-accent-soft" x="20" y="60" width="110" height="50" rx="8"/>
+      <text class="d-text" x="75" y="90" text-anchor="middle">Awake</text>
+      <rect class="d-fill" x="230" y="60" width="110" height="50" rx="8"/>
+      <text class="d-text" x="285" y="90" text-anchor="middle">Asleep</text>
+      <path class="d-accent" d="M134 74 H220"/>
+      <polygon class="d-accent-fill" points="228,74 218,69 218,79"/>
+      <text class="d-muted" x="180" y="30" text-anchor="middle">still for</text>
+      <text class="d-muted" x="180" y="46" text-anchor="middle">time to sleep</text>
+      <path class="d-stroke" d="M226 96 H140"/>
+      <polygon class="d-text" points="132,96 142,91 142,101"/>
+      <text class="d-muted" x="180" y="132" text-anchor="middle">touched by a moving body,</text>
+      <text class="d-muted" x="180" y="148" text-anchor="middle">support removed,</text>
+      <text class="d-muted" x="180" y="164" text-anchor="middle">or code changes it</text>
+    </svg>
+    <figcaption>Going to sleep is the body's own decision. Waking up always comes from outside.</figcaption>
+  </figure>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Six columns of boxes fall and settle. Blue boxes are awake, grey ones asleep. With debug drawing on, the bar in each awake box is its still timer, the arrow its velocity, and thin lines on the left join boxes that touch. The boxes only move up and down, to keep the solver simple. Try this:</p>
+  <ol>
+    <li>Watch the counter fall to 0. Then switch off <em>Allow sleeping</em>: every box is simulated every step again.</li>
+    <li>Set <em>Time to sleep</em> to 0 and press <em>Kick top boxes</em>. They freeze at the top of their jump. Drop a box on one to wake it.</li>
+    <li>Put the time back to 0.5 s, switch off <em>Wake touching bodies</em>, and press <em>Pull out a bottom box</em>. The column above hangs in the air. Press Reset, switch it back on and repeat.</li>
+    <li>Set <em>Sleep speed</em> to 0. Nothing can be slower than 0, so nothing ever sleeps.</li>
+  </ol>
+
+  <figure class="demo" data-demo="sleep">
+    <canvas id="sleep"></canvas>
+    <figcaption>Click or tap a box to kick or remove it, as chosen in the menu. The buttons do the same from the keyboard. Reset always rebuilds the same piles.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The sleep parts of a step, with the demo's names and numbers. <code>findContacts</code> and <code>solveContacts</code> come from earlier lessons; here the first also records which bodies touch, and the second treats a sleeper as static. Call <code>step(1 / 60)</code> from your fixed timestep loop.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local GRAVITY = 1000     <span class="c">-- px/s^2, +y is down</span>
+local SLEEP_SPEED = 10   <span class="c">-- px/s: slower than this counts as still</span>
+local SLEEP_TIME = 0.5   <span class="c">-- s: how long a body must stay still</span>
+
+local function speed(body)
+  return math.sqrt(body.vx * body.vx + body.vy * body.vy)
+end
+
+local function wake(body)
+  body.asleep = false
+  body.still = 0
+  for _, other in ipairs(body.touching) do
+<span class="k">    if other.asleep then wake(other) end   <span class="c">-- wake the whole pile</span></span>
+  end
+end
+
+<span class="c">-- findContacts calls this for every pair of bodies that touch</span>
+function wakeOnContact(a, b)
+  if b.asleep and not a.asleep and speed(a) &gt;= SLEEP_SPEED then wake(b) end
+  if a.asleep and not b.asleep and speed(b) &gt;= SLEEP_SPEED then wake(a) end
+end
+
+local function updateSleep(body, dt)
+  if speed(body) &lt; SLEEP_SPEED then
+    body.still = body.still + dt
+    if body.still &gt;= SLEEP_TIME then
+      body.asleep = true
+      body.vx, body.vy = 0, 0
+    end
+  else
+<span class="k">    body.still = 0                         <span class="c">-- one fast step resets it</span></span>
+  end
+end
+
+function step(dt)
+  findContacts(bodies)     <span class="c">-- fills body.touching, calls wakeOnContact</span>
+  for _, body in ipairs(bodies) do
+    if not body.asleep then body.vy = body.vy + GRAVITY * dt end
+  end
+  solveContacts(dt)        <span class="c">-- a sleeper counts as immovable</span>
+  for _, body in ipairs(bodies) do
+<span class="k">    if not body.asleep then</span>
+      body.x = body.x + body.vx * dt
+      body.y = body.y + body.vy * dt
+      updateSleep(body, dt)
+    end
+  end
+end
+
+function removeBody(index)
+  local body = table.remove(bodies, index)
+  for _, other in ipairs(body.touching) do
+    if other.asleep then wake(other) end
+  end
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># RigidBody2D sleeps by itself. The thresholds and the time before sleep</span>
+<span class="c"># are in Project Settings &gt; Physics &gt; 2D.</span>
+extends RigidBody2D
+
+func _ready() -&gt; void:
+    can_sleep = true   <span class="c"># false for bodies that must never sleep</span>
+    sleeping_state_changed.connect(_on_sleeping_state_changed)
+
+func _on_sleeping_state_changed() -&gt; void:
+    modulate = Color.GRAY if sleeping else Color.WHITE
+
+func kick(kick_speed: float) -&gt; void:
+<span class="k">    sleeping = false   <span class="c"># wake it before pushing</span></span>
+    apply_central_impulse(Vector2(0, -kick_speed) * mass)</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Rigidbody2D sleeps by itself. Time To Sleep and the sleep tolerances</span>
+<span class="c">// are in Project Settings &gt; Physics 2D. Unity's y axis points up.</span>
+public Rigidbody2D body;
+public SpriteRenderer sprite;
+
+void FixedUpdate()
+{
+    sprite.color = body.IsSleeping() ? Color.gray : Color.white;
+}
+
+public void Kick(float kickSpeed)
+{
+<span class="k">    body.WakeUp();   <span class="c">// wake it before pushing</span></span>
+    body.AddForce(Vector2.up * kickSpeed * body.mass, ForceMode2D.Impulse);
+}</code></pre>
+  </div>
+  <p>Both engines also let you opt a body out: <code>can_sleep = false</code> in Godot, and <code>sleepMode = RigidbodySleepMode2D.NeverSleep</code> on a Unity <code>Rigidbody2D</code>.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>No timer, or one that is too short.</strong> Anything thrown upwards sleeps at the top of its arc. Half a second is a common starting point.</li>
+    <li><strong>A sleep speed in the wrong units.</strong> A threshold written for metres per second is tiny in pixels per second. If your world uses 50 pixels per metre, 0.05 m/s is 2.5 px/s. Too low and bodies never sleep; too high and a slowly rolling ball stops dead.</li>
+    <li><strong>Forgetting rotation.</strong> A spinning wheel can have zero centre speed. Check angular speed against its own threshold as well.</li>
+    <li><strong>Changing the world without waking it.</strong> Flipping gravity, deleting a floor tile or teleporting a platform wakes nothing unless your code or the engine does it. When unsure, wake the bodies yourself.</li>
+    <li><strong>Letting the player sleep.</strong> Opt bodies moved by input out of sleeping, or the first key press after standing still can be lost.</li>
+    <li><strong>Sleeping that saves nothing.</strong> The broad phase should also skip pairs where both bodies sleep. Otherwise you still pay to test the whole pile every step.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Box2D, which Unity's 2D physics is built on, sleeps whole islands, as described above. In version 2 of Box2D the time to sleep is 0.5 seconds.</p>
+  <p>Godot's <code>RigidBody2D</code> has a <code>sleeping</code> property and a <code>sleeping_state_changed</code> signal. Unity's <code>Rigidbody2D</code> has <code>IsSleeping()</code>, <code>Sleep()</code> and <code>WakeUp()</code>.</p>
+  <p>Not every engine uses a plain timer. Ian Millington's Cyclone engine keeps a running average of each body's recent motion and sleeps the body when it drops below a limit. A short dip in speed is again not enough.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>In your own project, tint every dynamic body grey while it sleeps, using <code>sleeping</code> in Godot, <code>IsSleeping()</code> in Unity, or the <code>asleep</code> flag above. Then run two tests:</p>
+  <ol>
+    <li>Throw a body straight up. It must not turn grey at the top of its arc.</li>
+    <li>Build a stack of three, wait until all three are grey, then delete the bottom one from code. All of the others must fall.</li>
+  </ol>
+  <p>You are done when piles turn grey within a second of landing and both tests pass.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A sleeping body is skipped by the step and treated as static until something wakes it.</li>
+    <li>Sleep needs two conditions: slower than the sleep speed, for an unbroken time to sleep. The timer stops bodies freezing at the top of an arc.</li>
+    <li>Waking always comes from outside: a moving body touching it, its support going away, or your code changing it.</li>
+    <li>Wake the whole island of touching bodies, or the rest of a pile hangs in the air.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we leave piles behind and aim: how to calculate the launch angle that lands a projectile on a target, and why there are usually two answers.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Erin Catto, <cite>Box2D</cite>, documentation and source code. The island and sleep code shows the whole-island approach described above.</li>
+    <li>Ian Millington, <cite>Game Physics Engine Development</cite> (Morgan Kaufmann). Builds the Cyclone engine, including putting bodies to sleep based on their recent motion.</li>
+    <li>Godot Engine documentation, <cite>RigidBody2D</cite> class reference (properties <code>can_sleep</code> and <code>sleeping</code>).</li>
+    <li>Unity Scripting API, <cite>Rigidbody2D</cite> (<code>IsSleeping</code>, <code>WakeUp</code>, <code>sleepMode</code>).</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var GRAVITY = 1000;     // pixels per second squared, +y is down
+  var STEP = 1 / 60;      // fixed timestep in seconds
+  var ITERATIONS = 8;     // solver passes per step
+  var STRENGTH = 0.2;     // share of the overlap pushed out per step
+  var SLOP = 0.5;         // pixels of overlap left alone
+  var BOUNCE = 0.35;      // restitution
+  var BOUNCE_MIN = 100;   // no bounce below this closing speed, px/s
+  var MARGIN = 1;         // bodies closer than this count as touching, px
+  var KICK = 420;         // upward kick speed, px/s
+  var MAX_FRAME = 0.25;
+
+  var WORLD_W = 600;
+  var FLOOR = 330;        // y of the floor's top edge
+  var BOX_W = 46;
+  var COLS = 6;
+  var MAX_PER_COL = 6;
+  var colX = [];
+  for (var ci = 0; ci < COLS; ci++) colX.push(70 + ci * 92);
+
+  var columns, random, pairs, awakeCount, totalCount, solvedCount, accumulator, alpha, readoutClock;
+
+  var ui = DemoKit.controls('[data-demo="sleep"]');
+  var allow = ui.toggle({ label: 'Allow sleeping', value: true, onChange: function (on) {
+    if (!on) eachBody(function (b) { b.asleep = false; b.still = 0; });
+  } });
+  var sleepSpeed = ui.slider({ label: 'Sleep speed', min: 0, max: 60, step: 1, value: 10, unit: ' px/s' });
+  var sleepTime = ui.slider({ label: 'Time to sleep', min: 0, max: 1.5, step: 0.05, value: 0.5, unit: ' s' });
+  var wakeTouching = ui.toggle({ label: 'Wake touching bodies', value: true });
+  var debug = ui.toggle({ label: 'Show debug drawing', value: true });
+  var clickMode = ui.select({ label: 'Click a box to', value: 'kick',
+    options: [{ value: 'kick', label: 'Kick it up' }, { value: 'remove', label: 'Remove it' }] });
+  ui.button({ label: 'Drop a box', onClick: dropBox });
+  ui.button({ label: 'Kick top boxes', onClick: kickTops });
+  ui.button({ label: 'Pull out a bottom box', onClick: pullBottom });
+  ui.button({ label: 'Reset', onClick: reset });
+  var readout = ui.readout({ label: 'Simulated this step' });
+
+  function eachBody(fn) {
+    for (var c = 0; c < columns.length; c++) {
+      for (var i = 0; i < columns[c].length; i++) fn(columns[c][i]);
+    }
+  }
+
+  function newBox(col, y, h) {
+    return { col: col, y: y, prevY: y, h: h, vx: 0, vy: 0, still: 0, asleep: false, touching: [], flash: 0 };
+  }
+
+  function sortColumns() {
+    for (var c = 0; c < COLS; c++) columns[c].sort(function (a, b) { return b.y - a.y; });
+  }
+
+  function reset() {
+    random = DemoKit.rng(11);
+    columns = [];
+    pairs = [];
+    var counts = [3, 1, 4, 2, 4, 3];
+    for (var c = 0; c < COLS; c++) {
+      columns.push([]);
+      var bottom = FLOOR - 10 - random() * 40;
+      for (var k = 0; k < counts[c]; k++) {
+        var h = 24 + Math.floor(random() * 4) * 4;
+        columns[c].push(newBox(c, bottom - h / 2, h));
+        bottom -= h + 4 + random() * 14;
+      }
+    }
+    accumulator = 0;
+    alpha = 0;
+    readoutClock = 0;
+    awakeCount = 0;
+    totalCount = 0;
+    solvedCount = 0;
+    countBodies();
+    showReadout();
+  }
+
+  function speed(b) {
+    return Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+  }
+
+  // Same as the Lua wake(), except that the toggle can stop it spreading.
+  function wake(b) {
+    if (b.asleep) b.flash = 0.5;
+    b.asleep = false;
+    b.still = 0;
+    if (!wakeTouching.value) return;
+    for (var i = 0; i < b.touching.length; i++) {
+      if (b.touching[i].asleep) wake(b.touching[i]);
+    }
+  }
+
+  function wakeOnContact(a, b) {
+    if (!wakeTouching.value) return;
+    if (b.asleep && !a.asleep && speed(a) >= sleepSpeed.value) wake(b);
+    if (a.asleep && !b.asleep && speed(b) >= sleepSpeed.value) wake(a);
+  }
+
+  function updateSleep(b, dt) {
+    if (!allow.value) { b.still = 0; return; }
+    if (speed(b) < sleepSpeed.value) {
+      b.still += dt;
+      if (b.still >= sleepTime.value - 1e-9) {
+        b.asleep = true;
+        b.vx = 0;
+        b.vy = 0;
+      }
+    } else {
+      b.still = 0;
+    }
+  }
+
+  function step(dt) {
+    var c, i, k, b, col;
+    sortColumns();
+
+    // Find contacts. Body pairs within MARGIN touch; floor contacts need real overlap.
+    pairs = [];
+    eachBody(function (body) { body.touching.length = 0; });
+    var contacts = [];
+    for (c = 0; c < COLS; c++) {
+      col = columns[c];
+      for (i = 0; i < col.length; i++) {
+        var upper = col[i];
+        var lower = i === 0 ? null : col[i - 1];
+        var lowerTop = lower ? lower.y - lower.h / 2 : FLOOR;
+        var depth = (upper.y + upper.h / 2) - lowerTop;
+        if (depth <= -MARGIN) continue;
+        if (lower) {
+          upper.touching.push(lower);
+          lower.touching.push(upper);
+          pairs.push([lower, upper]);
+        }
+        if (depth > 0) contacts.push({ a: lower, b: upper, depth: depth });
+      }
+    }
+    for (i = 0; i < pairs.length; i++) wakeOnContact(pairs[i][0], pairs[i][1]);
+
+    // Gravity on awake bodies.
+    eachBody(function (body) { if (!body.asleep) body.vy += GRAVITY * dt; });
+
+    // Solve. Sleepers and the floor have no inverse mass.
+    var active = [];
+    for (i = 0; i < contacts.length; i++) {
+      var ct = contacts[i];
+      ct.invA = (!ct.a || ct.a.asleep) ? 0 : 1;
+      ct.invB = ct.b.asleep ? 0 : 1;
+      if (ct.invA + ct.invB === 0) continue;
+      var closing0 = ct.b.vy - (ct.a ? ct.a.vy : 0);
+      ct.push = STRENGTH * Math.max(ct.depth - SLOP, 0) / dt;
+      ct.bounce = closing0 > BOUNCE_MIN ? BOUNCE * closing0 : 0;
+      active.push(ct);
+    }
+    solvedCount = active.length;
+    for (k = 0; k < ITERATIONS; k++) {
+      for (i = 0; i < active.length; i++) {
+        var a = active[i];
+        var closing = a.b.vy - (a.a ? a.a.vy : 0);
+        var j = (closing + a.push + a.bounce) / (a.invA + a.invB);
+        if (j > 0) {
+          if (a.a) a.a.vy += j * a.invA;
+          a.b.vy -= j * a.invB;
+        }
+      }
+    }
+
+    // Integrate and update sleep.
+    eachBody(function (body) {
+      body.prevY = body.y;
+      if (body.asleep) return;
+      body.y += body.vy * dt;
+      updateSleep(body, dt);
+    });
+    countBodies();
+  }
+
+  function countBodies() {
+    awakeCount = 0;
+    totalCount = 0;
+    eachBody(function (b) {
+      totalCount += 1;
+      if (!b.asleep) awakeCount += 1;
+    });
+  }
+
+  function showReadout() {
+    readout.set(awakeCount + ' of ' + totalCount + ' bodies, ' + solvedCount + ' contacts');
+  }
+
+  function removeBox(b) {
+    var col = columns[b.col];
+    var index = col.indexOf(b);
+    if (index < 0) return;
+    col.splice(index, 1);
+    b.asleep = false;
+    if (wakeTouching.value) {
+      for (var i = 0; i < b.touching.length; i++) {
+        if (b.touching[i].asleep) wake(b.touching[i]);
+      }
+    }
+    countBodies();
+  }
+
+  function kick(b) {
+    wake(b);
+    b.vy = -KICK;
+  }
+
+  function dropBox() {
+    var start = Math.floor(random() * COLS);
+    for (var n = 0; n < COLS; n++) {
+      var c = (start + n) % COLS;
+      var col = columns[c];
+      if (col.length >= MAX_PER_COL) continue;
+      var topEdge = FLOOR;
+      for (var i = 0; i < col.length; i++) topEdge = Math.min(topEdge, col[i].y - col[i].h / 2);
+      var h = 24 + Math.floor(random() * 4) * 4;
+      var bottom = Math.max(h + 4, topEdge - 80 - random() * 60);
+      if (bottom > topEdge - 2) continue;
+      col.push(newBox(c, bottom - h / 2, h));
+      countBodies();
+      return;
+    }
+  }
+
+  function kickTops() {
+    sortColumns();
+    for (var c = 0; c < COLS; c++) {
+      var col = columns[c];
+      if (col.length) kick(col[col.length - 1]);
+    }
+  }
+
+  function pullBottom() {
+    sortColumns();
+    var best = -1;
+    for (var c = 0; c < COLS; c++) {
+      if (columns[c].length && (best < 0 || columns[c].length > columns[best].length)) best = c;
+    }
+    if (best >= 0) removeBox(columns[best][0]);
+  }
+
+  reset();
+
+  // Layout: world units to canvas pixels, leaving the bottom-right corner free.
+  var view = { k: 1, ox: 0, oy: 0 };
+  function layout(s) {
+    var k = Math.min(s.width / WORLD_W, (s.height - 48) / FLOOR);
+    view.k = k;
+    view.ox = (s.width - WORLD_W * k) / 2;
+    view.oy = s.height - 48 - FLOOR * k;
+  }
+  function drawnY(b) { return DemoKit.lerp(b.prevY, b.y, alpha); }
+
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var FONT_BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  function arrow(ctx, x, y, len) {
+    var dir = len > 0 ? 1 : -1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + len);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y + len - 6 * dir);
+    ctx.lineTo(x, y + len);
+    ctx.lineTo(x + 4, y + len - 6 * dir);
+    ctx.stroke();
+  }
+
+  DemoKit.canvas('#sleep', {
+    aspect: 600 / 380,
+    minHeight: 300,
+    maxHeight: 420,
+    label: 'Six columns of boxes that fall and settle on a floor. Awake boxes are blue, sleeping boxes are grey. Controls change the sleep speed, the time to sleep and whether touching bodies are woken.',
+    update: function (dt) {
+      accumulator += Math.min(dt, MAX_FRAME);
+      var guard = 0;
+      while (accumulator >= STEP && guard < 30) {
+        step(STEP);
+        accumulator -= STEP;
+        guard += 1;
+      }
+      if (guard === 30) accumulator = 0;
+      alpha = DemoKit.clamp(accumulator / STEP, 0, 1);
+      eachBody(function (b) { if (b.flash > 0) b.flash = Math.max(0, b.flash - dt); });
+      readoutClock += dt;
+      if (readoutClock > 0.2) {
+        readoutClock = 0;
+        showReadout();
+      }
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      layout(s);
+      var k = view.k, ox = view.ox, oy = view.oy;
+      function X(x) { return ox + x * k; }
+      function Y(y) { return oy + y * k; }
+
+      // Floor.
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(X(14), Y(FLOOR), (WORLD_W - 28) * k, 10 * k);
+      ctx.strokeStyle = c.ink2;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(X(14), Y(FLOOR));
+      ctx.lineTo(X(WORLD_W - 14), Y(FLOOR));
+      ctx.stroke();
+
+      // Counter.
+      ctx.textAlign = 'left';
+      ctx.font = FONT_BOLD;
+      ctx.fillStyle = c.ink;
+      ctx.fillText('awake ' + awakeCount + ' of ' + totalCount, 10, 20);
+      ctx.font = FONT;
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('contacts solved ' + solvedCount, 10, 37);
+
+      var w = BOX_W * k;
+
+      // Who touches whom.
+      if (debug.value) {
+        ctx.strokeStyle = c.ink3;
+        ctx.fillStyle = c.ink3;
+        ctx.lineWidth = 1;
+        for (var p = 0; p < pairs.length; p++) {
+          var lo = pairs[p][0], up = pairs[p][1];
+          if (columns[lo.col].indexOf(lo) < 0 || columns[up.col].indexOf(up) < 0) continue;
+          var lx = X(colX[lo.col]) - w / 2 - 6;
+          ctx.beginPath();
+          ctx.moveTo(lx, Y(drawnY(lo)));
+          ctx.lineTo(lx, Y(drawnY(up)));
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(lx, Y(drawnY(lo)), 2, 0, Math.PI * 2);
+          ctx.arc(lx, Y(drawnY(up)), 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Boxes.
+      ctx.textAlign = 'center';
+      for (var ci2 = 0; ci2 < COLS; ci2++) {
+        var col = columns[ci2];
+        for (var i = 0; i < col.length; i++) {
+          var b = col[i];
+          var cx = X(colX[ci2]);
+          var top = Y(drawnY(b) - b.h / 2);
+          var hh = b.h * k;
+          ctx.fillStyle = b.asleep ? c.ink3 : c.topic;
+          ctx.fillRect(cx - w / 2, top, w, hh);
+          ctx.strokeStyle = c.surface;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(cx - w / 2 + 0.75, top + 0.75, w - 1.5, hh - 1.5);
+          if (b.flash > 0) {
+            ctx.strokeStyle = c.warn;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(cx - w / 2 - 1.5, top - 1.5, w + 3, hh + 3);
+          }
+          if (b.asleep) {
+            ctx.fillStyle = c.surface;
+            ctx.font = FONT;
+            ctx.fillText('z', cx, top + hh / 2 + 4);
+          } else if (debug.value && allow.value) {
+            // Still timer.
+            var frac = sleepTime.value > 0 ? DemoKit.clamp(b.still / sleepTime.value, 0, 1) : 0;
+            ctx.fillStyle = c.surface;
+            ctx.globalAlpha = 0.35;
+            ctx.fillRect(cx - w / 2 + 4, top + hh - 8, w - 8, 4);
+            ctx.globalAlpha = 1;
+            ctx.fillRect(cx - w / 2 + 4, top + hh - 8, (w - 8) * frac, 4);
+          }
+          if (debug.value && !b.asleep && Math.abs(b.vy) > 4) {
+            ctx.strokeStyle = c.warn;
+            ctx.lineWidth = 2;
+            arrow(ctx, cx + w / 2 + 8, top + hh / 2, DemoKit.clamp(b.vy * 0.12, -50, 50));
+          }
+        }
+      }
+    },
+    onDown: function (pt, s) {
+      layout(s);
+      var k = view.k;
+      var wx = (pt.x - view.ox) / k;
+      var wy = (pt.y - view.oy) / k;
+      for (var c = 0; c < COLS; c++) {
+        if (Math.abs(wx - colX[c]) > BOX_W / 2 + 4) continue;
+        var col = columns[c];
+        for (var i = 0; i < col.length; i++) {
+          var b = col[i];
+          if (Math.abs(wy - drawnY(b)) <= b.h / 2 + 4) {
+            if (clickMode.value === 'remove') removeBox(b);
+            else kick(b);
+            return;
+          }
+        }
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -69,7 +69,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 
 ## Track 6: Grids, probability, and balance
 
-- [ ] **Grid coordinates and indices** — How to convert between world positions, cell coordinates and a one-dimensional array index. Demo: move the mouse over a grid with a cell size slider and read the cell and index.
+- [x] **Grid coordinates and indices** — How to convert between world positions, cell coordinates and a one-dimensional array index. Demo: move the mouse over a grid with a cell size slider and read the cell and index. (published 2026-12-09, grid-coordinates-indices)
 - [ ] **Distance metrics** — How Manhattan, Chebyshev and Euclidean distance differ and which movement rules each one matches. Demo: click a cell and switch metric to see the distance to every other cell as a heat map.
 - [ ] **Hex grids** — How axial and cube coordinates make neighbours and distances on hexagons simple. Demo: hover over a hex map to see coordinates, neighbours and the distance from a selected hex.
 - [ ] **Isometric grids** — How to convert between grid and screen coordinates in an isometric view and how to pick tiles with the mouse. Demo: hover over an isometric map to highlight tiles with sliders for tile width and height.

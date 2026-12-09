@@ -69,7 +69,7 @@ How to use: take the FIRST unchecked item, top to bottom. After publishing its l
 
 ## Track 6: UI and game integration
 
-- [ ] **Pixel fonts** — How letters are designed on tiny grids and what keeps them legible. Demo: edit glyphs on a 5 by 7 grid and see a line of sample text update live.
+- [x] **Pixel fonts** — How letters are designed on tiny grids and what keeps them legible. Demo: edit glyphs on a 5 by 7 grid and see a line of sample text update live. (published 2026-12-09, pixel-fonts)
 - [ ] **Icons that read at a glance** — How to simplify an object into a clear icon of 16 pixels or fewer. Demo: toggle a set of icons between 8, 12 and 16 pixel versions and shrink them to real size for a squint test.
 - [ ] **Panels and nine-slice scaling** — How a small bordered image stretches into windows of any size without distorting its corners. Demo: drag the corner of a dialog box and toggle between naive stretching and nine-slice scaling.
 - [ ] **Sprite sheets** — How animation frames are packed into one image and addressed by row and column. Demo: click cells of a procedural sprite sheet to build a frame sequence and play it back.

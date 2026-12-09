@@ -1,0 +1,840 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draw calls and batching: many sprites, one request · Game Dev Daily</title>
+<meta name="description" content="Every draw call costs CPU time before the GPU paints a pixel. Share one texture and one set of state, and thousands of sprites go out in one call.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-09">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Draw calls and batching: many sprites, one request</h1>
+  <p class="lede">Every draw call costs CPU time before the GPU paints a pixel. Share one texture and one set of state, and thousands of sprites go out in one call.</p>
+</header>
+
+<section data-section="hook">
+  <p>A level with two thousand coins runs badly on a phone, yet each coin is a tiny 32 pixel image and the GPU profiler shows the graphics chip idle half the frame. The time is going somewhere else: on the CPU, telling the GPU what to draw, two thousand separate times.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Each request has a fixed price</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. Something has to start it. A <dfn>draw call</dfn> is one request from the CPU to the GPU: "draw these triangles, with this shader, this texture, these uniform values and this blend mode". The settings that travel with a call are called <dfn>render state</dfn>.</p>
+  <p>Before each call, the graphics driver on the CPU checks the state, translates it into commands for this particular GPU and queues them. That work costs roughly the same whether the call draws one coin or ten thousand. So a frame of many tiny calls spends its time on bookkeeping, while the GPU finishes each little job at once and waits for the next.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Top: six sprites drawn with one call each. The CPU row is a chain of six large overhead blocks, each followed by a small block of sprite work, and the GPU row has six tiny draws with idle gaps between them. Bottom: the same six sprites batched. The CPU writes six small blocks of sprite work, pays the overhead once, and the GPU draws all six in one block.">
+      <rect class="d-accent-soft" x="330" y="9" width="12" height="12"/>
+      <text class="d-muted" x="348" y="20">per-call overhead</text>
+      <rect class="d-box" x="480" y="9" width="12" height="12"/>
+      <text class="d-muted" x="498" y="20">per-sprite work</text>
+
+      <text class="d-text" x="20" y="20">One draw call per sprite</text>
+      <text class="d-label" x="20" y="57">CPU</text>
+      <text class="d-label" x="20" y="93">GPU</text>
+      <g>
+        <rect class="d-accent-soft" x="70" y="40" width="58" height="24"/><rect class="d-box" x="128" y="40" width="10" height="24"/>
+        <rect class="d-accent-soft" x="140" y="40" width="58" height="24"/><rect class="d-box" x="198" y="40" width="10" height="24"/>
+        <rect class="d-accent-soft" x="210" y="40" width="58" height="24"/><rect class="d-box" x="268" y="40" width="10" height="24"/>
+        <rect class="d-accent-soft" x="280" y="40" width="58" height="24"/><rect class="d-box" x="338" y="40" width="10" height="24"/>
+        <rect class="d-accent-soft" x="350" y="40" width="58" height="24"/><rect class="d-box" x="408" y="40" width="10" height="24"/>
+        <rect class="d-accent-soft" x="420" y="40" width="58" height="24"/><rect class="d-box" x="478" y="40" width="10" height="24"/>
+      </g>
+      <g>
+        <rect class="d-accent-fill" x="140" y="76" width="12" height="24"/>
+        <rect class="d-accent-fill" x="210" y="76" width="12" height="24"/>
+        <rect class="d-accent-fill" x="280" y="76" width="12" height="24"/>
+        <rect class="d-accent-fill" x="350" y="76" width="12" height="24"/>
+        <rect class="d-accent-fill" x="420" y="76" width="12" height="24"/>
+        <rect class="d-accent-fill" x="490" y="76" width="12" height="24"/>
+      </g>
+      <path class="d-thin" d="M70 100 H620"/>
+      <text class="d-muted" x="510" y="57">and so on</text>
+      <text class="d-muted" x="290" y="122" text-anchor="middle">the GPU waits between tiny jobs</text>
+
+      <path class="d-thin d-dash" d="M20 138 H620"/>
+
+      <text class="d-text" x="20" y="164">Batched: one call for all six</text>
+      <text class="d-label" x="20" y="197">CPU</text>
+      <text class="d-label" x="20" y="233">GPU</text>
+      <g>
+        <rect class="d-box" x="70" y="180" width="10" height="24"/>
+        <rect class="d-box" x="80" y="180" width="10" height="24"/>
+        <rect class="d-box" x="90" y="180" width="10" height="24"/>
+        <rect class="d-box" x="100" y="180" width="10" height="24"/>
+        <rect class="d-box" x="110" y="180" width="10" height="24"/>
+        <rect class="d-box" x="120" y="180" width="10" height="24"/>
+        <rect class="d-accent-soft" x="130" y="180" width="58" height="24"/>
+      </g>
+      <rect class="d-accent-fill" x="190" y="216" width="72" height="24"/>
+      <path class="d-thin" d="M70 240 H620"/>
+      <text class="d-muted" x="290" y="197">CPU done early: time left for game logic</text>
+      <text class="d-muted" x="290" y="233">GPU draws all six in one go</text>
+    </svg>
+    <figcaption>The orange blocks are the fixed cost of a call. Batching pays it once instead of once per sprite. The work for each sprite (working out its four corners) does not go away.</figcaption>
+  </figure>
+
+  <h3>Batching: one buffer, one call</h3>
+  <p><dfn>Batching</dfn> means writing the corners of many sprites into one vertex buffer and drawing the whole buffer with a single call. The catch is in the word "single": one call has one render state. Sprites can only share a batch if they use the same texture, the same shader with the same uniform values, and the same blend mode. Any change between two sprites ends the batch and starts a new call.</p>
+  <p>Three changes break batches in most 2D games:</p>
+  <ul>
+    <li><strong>A different texture.</strong> Coins in one image file and gems in another means a new call every time the draw order switches between them.</li>
+    <li><strong>A uniform that differs per sprite.</strong> A uniform is one value for the whole call. Sending a new flash amount before every sprite forces one call per sprite.</li>
+    <li><strong>Something else drawn in between.</strong> Text uses the font's texture, so printing a name over each enemy switches texture twice per enemy.</li>
+  </ul>
+
+  <h3>The fixes</h3>
+  <p>Put the images into one <dfn>texture atlas</dfn>: a single larger image holding many sprites, where each sprite is drawn from its own rectangle. With one texture, the texture never changes.</p>
+
+  <figure class="diagram compact">
+    <svg viewBox="0 0 360 230" role="img" aria-label="A 64 by 64 pixel atlas split into four 32 pixel cells: a coin at the top-left, a gem at the top-right, a crate at the bottom-left and a star at the bottom-right. Each sprite is drawn from the rectangle of its cell, given by its top-left corner in pixels.">
+      <rect class="d-box" x="30" y="30" width="160" height="160"/>
+      <path class="d-thin d-dash" d="M110 30 V190 M30 110 H190"/>
+      <circle class="d-accent-soft" cx="70" cy="70" r="28"/>
+      <polygon class="d-accent-soft" points="150,40 180,70 150,100 120,70"/>
+      <rect class="d-accent-soft" x="44" y="124" width="52" height="52"/>
+      <polygon class="d-accent-soft" points="150.0,120.0 157.6,139.5 178.5,140.7 162.4,154.0 167.6,174.3 150.0,163.0 132.4,174.3 137.6,154.0 121.5,140.7 142.4,139.5"/>
+      <text class="d-muted" x="30" y="20">(0, 0)</text>
+      <text class="d-muted" x="190" y="210" text-anchor="end">(64, 64)</text>
+      <text class="d-text" x="210" y="46">Quad corners</text>
+      <text class="d-mono" x="210" y="74">coin   0, 0</text>
+      <text class="d-mono" x="210" y="98">gem   32, 0</text>
+      <text class="d-mono" x="210" y="122">crate  0, 32</text>
+      <text class="d-mono" x="210" y="146">star  32, 32</text>
+      <text class="d-muted" x="210" y="176">each 32 × 32</text>
+    </svg>
+    <figcaption>One 64 × 64 atlas instead of four images. The corners are in pixels from the top-left, as LÖVE's quads use them.</figcaption>
+  </figure>
+
+  <p>If you cannot use an atlas, <strong>sort by texture</strong>: draw all the coins, then all the gems. Four textures then cost four calls instead of one call per switch. And move per-sprite values out of uniforms and <strong>into the vertices</strong>. Each corner of a sprite already carries a position, a UV and a colour, and all of that can differ inside one batch. A flash amount can travel in the vertex colour and the shader reads it from there.</p>
+
+  <h3>What it costs</h3>
+  <p>The price of one call depends on the graphics API, the driver and the device. Older APIs such as OpenGL ES do more checking per call than newer ones such as Vulkan and Metal, and phone CPUs are slower than desktop ones. There is no single right number, so the demo below lets you pick one. Its model is simple: CPU time = calls × cost per call + sprites × 0.2 µs. Treat the numbers as an illustration, not a measurement.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Count calls, not sprites. A few thousand sprites in a handful of calls is usually fine on a phone; a few thousand calls is usually not.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>The shader draws a grid of sprites, all generated with maths. It starts on the <em>Draw calls</em> stage, where every call gets its own colour. With <em>One call per sprite</em> every sprite is a different colour. Switch <em>Method</em> to mixed textures, then sorted, then one atlas, and watch the colours merge into fewer, larger calls while the bars drop. Press <em>Replay draw order</em> to watch the calls go out in slow motion: 1 ms of modelled CPU time lasts a quarter of a second. Finally, step through the stages to see how each sprite is made.</p>
+
+  <figure class="demo wide" data-demo="batching">
+    <canvas id="batching-scene"></canvas>
+    <canvas id="batching-chart"></canvas>
+    <figcaption>The sprites look the same with every method; only the number of calls changes. In the replay, a sprite appears when the call that contains it has been sent. The chart shows the modelled CPU time of all four methods for the current sprite count, against a 16.7 ms frame at 60 frames per second.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program draws the same sprites in the same grid, with the same kinds, colours and shine. Keys 1 to 4 pick the method, and the draw call count comes from <code>love.graphics.getStats()</code>. LÖVE 11 already merges consecutive draws that share a texture and state (it calls this automatic batching), so mode 1 forces a call per sprite the way many games do by accident: it sends a uniform before every sprite. Mode 4 builds a <code>SpriteBatch</code>, LÖVE's explicit batch object, and carries the shine in each sprite's vertex colour.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Keys 1 to 4 pick how the sprites are drawn. The draw call count is printed.</span>
+<span class="c">-- 1: one call per sprite (a uniform sent before every sprite)</span>
+<span class="c">-- 2: separate images, mixed order    3: separate images, sorted by image</span>
+<span class="c">-- 4: one atlas in a SpriteBatch</span>
+local COUNT = 2000
+local SIZE = 32                         <span class="c">-- each sprite image is 32 x 32 pixels</span>
+local COLOURS = { {1.0, 0.8, 0.2}, {0.3, 0.85, 0.95}, {0.75, 0.5, 0.25}, {0.95, 0.5, 0.8} }
+local mode = 4
+local time = 0
+local images, quads, sprites, sorted = {}, {}, {}, {}
+local atlas, batch, shineShader, scale
+
+local shineCode = [[
+uniform float u_shine;                  // only mode 1 changes this
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec4 t = Texel(tex, texture_coords);
+  float shine = u_shine + color.r;      // modes 2 to 4 carry it in the vertex colour
+  return vec4(mix(t.rgb, vec3(1.0), shine), t.a);
+}
+]]
+
+local function spriteKind(i)            <span class="c">-- the same mix as the demo: 0 to 3</span>
+  local a, b, c = i % 13, i % 7, math.floor(i / 4) % 5
+  return (a * a + b * 3 + c * 2) % 4
+end
+
+local function shapeDist(kind, x, y)    <span class="c">-- x, y from -1 to 1, y up</span>
+  if kind == 0 then return math.sqrt(x * x + y * y) - 0.75 end                 <span class="c">-- coin</span>
+  if kind == 1 then return (math.abs(x) + math.abs(y) - 0.85) * 0.7071 end     <span class="c">-- gem</span>
+  if kind == 2 then return math.max(math.abs(x), math.abs(y)) - 0.7 end        <span class="c">-- crate</span>
+  local a = math.atan2(y, x)                                                    <span class="c">-- star</span>
+  return math.sqrt(x * x + y * y) - (0.55 + 0.25 * math.cos(5 * (a - math.pi / 2)))
+end
+
+local function paint(kind, px, py)      <span class="c">-- one pixel of a SIZE x SIZE sprite</span>
+  local x = (px + 0.5) / SIZE * 2 - 1
+  local y = 1 - (py + 0.5) / SIZE * 2   <span class="c">-- images have y down, the shapes y up</span>
+  local d = shapeDist(kind, x, y)
+  local c = COLOURS[kind + 1]
+  if d &lt; -0.12 then return c[1], c[2], c[3], 1 end
+  if d &lt; 0 then return c[1] * 0.6, c[2] * 0.6, c[3] * 0.6, 1 end
+  return 0, 0, 0, 0
+end
+
+function love.load()
+  for kind = 0, 3 do
+    local data = love.image.newImageData(SIZE, SIZE)
+    data:mapPixel(function(x, y) return paint(kind, x, y) end)
+    images[kind] = love.graphics.newImage(data)
+  end
+  local atlasData = love.image.newImageData(SIZE * 2, SIZE * 2)   <span class="c">-- a 2 x 2 atlas</span>
+  atlasData:mapPixel(function(x, y)
+    local kind = math.floor(x / SIZE) + 2 * math.floor(y / SIZE)
+    return paint(kind, x % SIZE, y % SIZE)
+  end)
+  atlas = love.graphics.newImage(atlasData)
+  for kind = 0, 3 do
+    quads[kind] = love.graphics.newQuad((kind % 2) * SIZE, math.floor(kind / 2) * SIZE,
+      SIZE, SIZE, SIZE * 2, SIZE * 2)
+  end
+  batch = love.graphics.newSpriteBatch(atlas, COUNT)
+  shineShader = love.graphics.newShader(shineCode)
+
+  local w, h = love.graphics.getDimensions()           <span class="c">-- the demo's grid</span>
+  local cols = math.ceil(math.sqrt(COUNT * w / h))
+  local rows = math.ceil(COUNT / cols)
+  local cell = math.min(w / cols, h / rows)
+  local ox, oy = (w - cols * cell) / 2, (h - rows * cell) / 2
+  scale = cell / SIZE
+  for i = 0, COUNT - 1 do
+    local s = { i = i, kind = spriteKind(i),
+                x = ox + (i % cols) * cell, y = oy + math.floor(i / cols) * cell }
+    sprites[#sprites + 1] = s
+    sorted[#sorted + 1] = s
+  end
+  table.sort(sorted, function(a, b)
+    if a.kind ~= b.kind then return a.kind &lt; b.kind end
+    return a.i &lt; b.i
+  end)
+end
+
+function love.keypressed(key)
+  local n = tonumber(key)
+  if n and n &gt;= 1 and n &lt;= 4 then mode = n end
+end
+
+function love.update(dt)
+  time = time + dt
+end
+
+local function shineOf(s)               <span class="c">-- a wave of shine running through the draw order</span>
+  return 0.35 * math.max(0, math.sin(time * 3 - s.i * 0.05))
+end
+
+function love.draw()
+  love.graphics.setShader(shineShader)
+  if mode == 1 then
+    love.graphics.setColor(0, 1, 1, 1)  <span class="c">-- red 0: no shine from the colour</span>
+    for _, s in ipairs(sprites) do
+<span class="k">      shineShader:send("u_shine", shineOf(s))   -- new uniform: the batch must end</span>
+      love.graphics.draw(atlas, quads[s.kind], s.x, s.y, 0, scale, scale)
+    end
+  elseif mode == 4 then
+    shineShader:send("u_shine", 0)
+    batch:clear()
+    for _, s in ipairs(sprites) do
+<span class="k">      batch:setColor(shineOf(s), 1, 1, 1)       -- per-sprite value rides in the vertices</span>
+      batch:add(quads[s.kind], s.x, s.y, 0, scale, scale)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(batch)
+  else
+    shineShader:send("u_shine", 0)
+    local list = sprites
+    if mode == 3 then list = sorted end
+    for _, s in ipairs(list) do
+      love.graphics.setColor(shineOf(s), 1, 1, 1)
+      love.graphics.draw(images[s.kind], s.x, s.y, 0, scale, scale)
+    end
+  end
+  love.graphics.setShader()
+  local calls = love.graphics.getStats().drawcalls
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.print("mode " .. mode .. "   draw calls: " .. calls, 10, 10)
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform float u_count;    // number of sprites, 10 to 4000
+uniform float u_cols;     // grid size, worked out on the CPU
+uniform float u_rows;
+uniform float u_method;   // 0 one call per sprite, 1 mixed textures, 2 sorted, 3 one atlas
+uniform float u_stage;    // 0 UVs, 1 distance, 2 mask, 3 draw calls, 4 final colour
+uniform float u_drawn;    // replay: sprites whose draw call has finished, in draw order
+uniform vec4 u_kindEnd;   // sorted: where the call for each kind ends in the draw order
+
+float imod(float x, float m) {   // mod for whole numbers, safe from rounding
+  return x - m * floor((x + 0.5) / m);
+}
+
+float kindOf(float i) {   // a fixed mix of the index: 0 coin, 1 gem, 2 crate, 3 star
+  float a = imod(i, 13.0);
+  float b = imod(i, 7.0);
+  float c = imod(floor((i + 0.5) / 4.0), 5.0);
+  return imod(a * a + b * 3.0 + c * 2.0, 4.0);
+}
+
+float shapeDist(float kind, vec2 p) {   // p from -1 to 1, y up; negative inside
+  if (kind &lt; 0.5) return length(p) - 0.75;                         // coin
+  if (kind &lt; 1.5) return (abs(p.x) + abs(p.y) - 0.85) * 0.7071;    // gem
+  if (kind &lt; 2.5) return max(abs(p.x), abs(p.y)) - 0.7;            // crate
+  float a = atan(p.y, p.x + 0.00001);                              // star
+  return length(p) - (0.55 + 0.25 * cos(5.0 * (a - 1.5708)));
+}
+
+vec3 kindColour(float kind) {
+  if (kind &lt; 0.5) return vec3(1.0, 0.8, 0.2);
+  if (kind &lt; 1.5) return vec3(0.3, 0.85, 0.95);
+  if (kind &lt; 2.5) return vec3(0.75, 0.5, 0.25);
+  return vec3(0.95, 0.5, 0.8);
+}
+
+vec3 hue(float h) {       // a soft rainbow colour for each draw call
+  vec3 k = abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0;
+  return clamp(k, 0.0, 1.0) * 0.75 + 0.2;
+}
+
+void main() {
+  vec3 bg = vec3(0.1, 0.11, 0.16);
+  float cell = min(u_resolution.x / u_cols, u_resolution.y / u_rows);
+  vec2 origin = 0.5 * (u_resolution - vec2(u_cols, u_rows) * cell);
+  vec2 g = (gl_FragCoord.xy - origin) / cell;   // grid units, (0, 0) bottom-left
+  vec2 cellId = floor(g);
+  float row = u_rows - 1.0 - cellId.y;          // row 0 at the top, like reading order
+  float i = row * u_cols + cellId.x;            // the sprite's index is its draw order
+  if (g.x &lt; 0.0 || g.y &lt; 0.0 || g.x &gt;= u_cols || g.y &gt;= u_rows || i &gt; u_count - 0.5) {
+    gl_FragColor = vec4(bg, 1.0);
+    return;
+  }
+
+  vec2 uv = fract(g);                           // the sprite's own UVs, 0 to 1, y up
+  vec2 p = uv * 2.0 - 1.0;
+  float kind = kindOf(i);
+  float d = shapeDist(kind, p);
+  float px = 2.0 / cell;                        // one screen pixel in sprite units
+  float mask = 1.0 - smoothstep(-0.5 * px, 0.5 * px, d);
+
+  float batchId = i;                            // 0: every sprite is its own call
+  float batchEnd = i + 1.0;                     // shown once this many sprites are sent
+  if (u_method &gt; 2.5) {                         // 3: one atlas, one call for all
+    batchId = 0.0;
+    batchEnd = u_count;
+  } else if (u_method &gt; 1.5) {                  // 2: sorted, one call per kind
+    batchId = kind;
+    batchEnd = u_kindEnd.w;
+    if (kind &lt; 2.5) batchEnd = u_kindEnd.z;
+    if (kind &lt; 1.5) batchEnd = u_kindEnd.y;
+    if (kind &lt; 0.5) batchEnd = u_kindEnd.x;
+  } else if (u_method &gt; 0.5) {                  // 1: a new call each time the kind changes
+    for (int k = 1; k &lt;= 8; k++) {              // walk back to the start of this run
+      float j = i - float(k);
+      if (j &lt; 0.0 || abs(kindOf(j) - kind) &gt; 0.5) break;
+      batchId = j;
+    }
+    for (int k = 1; k &lt;= 8; k++) {              // and forward to its end
+      float j = i + float(k);
+      if (j &gt; u_count - 0.5 || abs(kindOf(j) - kind) &gt; 0.5) break;
+      batchEnd = j + 1.0;
+    }
+  }
+
+  vec3 col;
+  if (u_stage &lt; 0.5) {                          // 1. each sprite's UVs
+    col = vec3(uv, 0.0);
+  } else if (u_stage &lt; 1.5) {                   // 2. distance to the shape's edge
+    float bands = 0.75 + 0.25 * step(0.5, fract(d * 5.0));
+    vec3 side = d &lt; 0.0 ? vec3(0.95, 0.6, 0.25) : vec3(0.35, 0.6, 0.95);
+    col = side * bands * (1.0 - 0.6 * min(abs(d), 1.0));
+  } else if (u_stage &lt; 2.5) {                   // 3. the mask
+    col = vec3(mask);
+  } else if (u_stage &lt; 3.5) {                   // 4. one colour per draw call
+    vec3 h = hue(batchId * 0.618034 + 0.05);
+    col = mix(mix(bg, h, 0.3), h, mask);
+  } else {                                      // 5. final colour
+    vec3 c = kindColour(kind) * (d &lt; -0.12 ? 1.0 : 0.6);
+    float shine = 0.35 * max(0.0, sin(u_time * 3.0 - i * 0.05));
+    col = mix(bg, mix(c, vec3(1.0), shine), mask);
+  }
+  col = mix(bg, col, 0.15 + 0.85 * step(batchEnd, u_drawn + 0.5));   // replay: not sent yet
+  gl_FragColor = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code>// Godot 4. One MultiMeshInstance2D draws every sprite from the atlas.
+// Setup in GDScript, in this order:
+//   multimesh.transform_format = MultiMesh.TRANSFORM_2D
+//   multimesh.use_custom_data = true
+//   multimesh.instance_count = 2000
+//   multimesh.set_instance_transform_2d(i, Transform2D(0.0, pos))
+//   multimesh.set_instance_custom_data(i, Color(kind, 0, 0, 0))
+// The mesh is one sprite-sized rectangle with UVs from (0, 0) at its
+// top-left to (1, 1). Godot's UV origin is the top-left of the texture.
+shader_type canvas_item;
+
+void vertex() {
+    float kind = INSTANCE_CUSTOM.r;                     // 0 coin ... 3 star
+<span class="k">    vec2 cell = vec2(mod(kind, 2.0), floor(kind / 2.0));   // 2 x 2 atlas</span>
+    UV = (UV + cell) * 0.5;
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code>// Built-in render pipeline, GPU instancing. Draw up to 1023 sprites per
+// call with Graphics.DrawMeshInstanced(quad, 0, material, matrices,
+// count, block) after block.SetFloatArray("_Kind", kinds).
+// Tick Enable GPU Instancing on the material.
+Shader "GameDevDaily/AtlasInstanced"
+{
+    Properties { _MainTex ("Atlas", 2D) = "white" {} }
+    SubShader
+    {
+        Tags { "Queue"="Transparent" "RenderType"="Transparent" }
+        Blend SrcAlpha OneMinusSrcAlpha
+        ZWrite Off
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_instancing
+            #include "UnityCG.cginc"
+
+            sampler2D _MainTex;
+            UNITY_INSTANCING_BUFFER_START(Props)
+                UNITY_DEFINE_INSTANCED_PROP(float, _Kind)
+            UNITY_INSTANCING_BUFFER_END(Props)
+
+            struct appdata
+            {
+                float4 vertex : POSITION;
+                float2 uv : TEXCOORD0;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+            struct v2f
+            {
+                float4 pos : SV_POSITION;
+                float2 uv : TEXCOORD0;
+            };
+
+            v2f vert (appdata v)
+            {
+                v2f o;
+                UNITY_SETUP_INSTANCE_ID(v);
+                float kind = UNITY_ACCESS_INSTANCED_PROP(Props, _Kind);
+                // Unity's UV origin is bottom-left, so the top row of
+                // the atlas is v from 0.5 to 1.
+<span class="k">                float2 cell = float2(fmod(kind, 2.0), 1.0 - floor(kind / 2.0));</span>
+                o.uv = (v.uv + cell) * 0.5;
+                o.pos = UnityObjectToClipPos(v.vertex);
+                return o;
+            }
+
+            fixed4 frag (v2f i) : SV_Target
+            {
+                return tex2D(_MainTex, i.uv);
+            }
+            ENDCG
+        }
+    }
+}</code></pre>
+  </div>
+  <p>The per-sprite value travels a different way in each engine: in LÖVE it rides in the vertex colour, in Godot in the instance's custom data, in Unity in an instanced property. In all three, the uniform stays the same for the whole call, so the batch holds. Watch the coordinate origins: <code>gl_FragCoord</code> in WebGL starts at the bottom-left with y up, LÖVE's quads and Godot's UVs start at the top-left with y down, and Unity's UVs start at the bottom-left.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Sorting changes what is on top.</strong> Overlapping transparent sprites must be drawn back to front. Sort by texture only inside a layer where nothing overlaps, or sort by layer first and texture second.</li>
+    <li><strong>Atlas bleeding.</strong> With linear filtering, a sprite drawn at its edge samples a few texels of its neighbour in the atlas, and mipmaps make this worse. Leave two or more pixels of padding around each sprite, or repeat its edge pixels outward.</li>
+    <li><strong>A uniform per sprite.</strong> As in mode 1: every <code>shader:send</code> between sprites ends the batch. Put per-sprite data in the vertices.</li>
+    <li><strong>One batch for the whole level.</strong> A single huge batch is drawn in full even when most of it is off screen. Split static scenery into chunks of a screen or so, and skip the chunks the camera cannot see.</li>
+    <li><strong>Fixing the wrong side.</strong> Batching saves CPU time. If the frame is slow because of large transparent layers (overdraw), the GPU is the bottleneck and fewer calls will not help. Check which side is busy first.</li>
+  </ul>
+  <h3>Cheap and expensive, on a phone</h3>
+  <p>Cheap: a few thousand small sprites from one atlas, rebuilt into a batch each frame. Expensive: hundreds of calls with state changes, especially texture and shader switches. Building a batch still costs a little CPU per sprite, so static scenery should be built once and drawn each frame without rebuilding.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Every engine has batching built in and a tool to count calls. LÖVE 11 batches consecutive draws automatically and offers <code>SpriteBatch</code> for explicit batches. Unity has Sprite Atlases, static and dynamic batching, GPU instancing and, in its scriptable pipelines, the SRP Batcher, which reduces the setup work between calls rather than merging them. Unity's Frame Debugger lists every call in a frame and can tell you why a call was not batched with the one before it. Godot offers MultiMesh for drawing many copies of a mesh in one call, and its Debugger's Monitors tab shows the number of draw calls in each frame.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Find the hidden batch breaker in your own project.</p>
+  <ol>
+    <li>At the end of <code>love.draw</code>, print <code>love.graphics.getStats().drawcalls</code> in a corner of the screen.</li>
+    <li>Add a short label over each enemy or pickup with <code>love.graphics.print</code>, inside the same loop that draws the sprites. Note the call count: text and sprites now take turns, so the texture changes twice per object.</li>
+    <li>Move the labels into a second loop that runs after all the sprites are drawn.</li>
+  </ol>
+  <p>You are done when the count drops from about two per object to a few for the whole scene, while the picture looks the same.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A draw call is one request from the CPU to the GPU, and each one has a fixed CPU cost however little it draws.</li>
+    <li>Batching puts many sprites into one buffer so they share one call, but only if they share texture, shader, uniform values and blend mode.</li>
+    <li>Atlases remove texture switches; sorting by texture groups what is left; per-sprite values belong in the vertices, not in uniforms.</li>
+    <li>Count calls with your engine's tools. Fewer calls help when the CPU is the bottleneck, not when the GPU is.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next comes precision: how lowp, mediump and highp change what a shader can count, and why patterns break up on phones when coordinates or time values grow large.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Matthias Wloka, <cite>Batch, Batch, Batch: What Does It Really Mean?</cite>, a talk from the Game Developers Conference 2003 (NVIDIA).</li>
+    <li>LÖVE wiki, <cite>SpriteBatch</cite>, <cite>love.graphics.newQuad</cite> and <cite>love.graphics.getStats</cite>.</li>
+    <li>Unity Manual, <cite>Draw call batching</cite>, <cite>GPU instancing</cite> and <cite>Scriptable Render Pipeline Batcher</cite>.</li>
+    <li>Godot documentation, <cite>Optimization using MultiMeshes</cite> and <cite>CanvasItem shaders</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var fragment = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform float u_time;",
+    "uniform float u_count;    // number of sprites, 10 to 4000",
+    "uniform float u_cols;     // grid size, worked out on the CPU",
+    "uniform float u_rows;",
+    "uniform float u_method;   // 0 one call per sprite, 1 mixed textures, 2 sorted, 3 one atlas",
+    "uniform float u_stage;    // 0 UVs, 1 distance, 2 mask, 3 draw calls, 4 final colour",
+    "uniform float u_drawn;    // replay: sprites whose draw call has finished, in draw order",
+    "uniform vec4 u_kindEnd;   // sorted: where the call for each kind ends in the draw order",
+    "",
+    "float imod(float x, float m) {   // mod for whole numbers, safe from rounding",
+    "  return x - m * floor((x + 0.5) / m);",
+    "}",
+    "",
+    "float kindOf(float i) {   // a fixed mix of the index: 0 coin, 1 gem, 2 crate, 3 star",
+    "  float a = imod(i, 13.0);",
+    "  float b = imod(i, 7.0);",
+    "  float c = imod(floor((i + 0.5) / 4.0), 5.0);",
+    "  return imod(a * a + b * 3.0 + c * 2.0, 4.0);",
+    "}",
+    "",
+    "float shapeDist(float kind, vec2 p) {   // p from -1 to 1, y up; negative inside",
+    "  if (kind < 0.5) return length(p) - 0.75;                         // coin",
+    "  if (kind < 1.5) return (abs(p.x) + abs(p.y) - 0.85) * 0.7071;    // gem",
+    "  if (kind < 2.5) return max(abs(p.x), abs(p.y)) - 0.7;            // crate",
+    "  float a = atan(p.y, p.x + 0.00001);                              // star",
+    "  return length(p) - (0.55 + 0.25 * cos(5.0 * (a - 1.5708)));",
+    "}",
+    "",
+    "vec3 kindColour(float kind) {",
+    "  if (kind < 0.5) return vec3(1.0, 0.8, 0.2);",
+    "  if (kind < 1.5) return vec3(0.3, 0.85, 0.95);",
+    "  if (kind < 2.5) return vec3(0.75, 0.5, 0.25);",
+    "  return vec3(0.95, 0.5, 0.8);",
+    "}",
+    "",
+    "vec3 hue(float h) {       // a soft rainbow colour for each draw call",
+    "  vec3 k = abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0;",
+    "  return clamp(k, 0.0, 1.0) * 0.75 + 0.2;",
+    "}",
+    "",
+    "void main() {",
+    "  vec3 bg = vec3(0.1, 0.11, 0.16);",
+    "  float cell = min(u_resolution.x / u_cols, u_resolution.y / u_rows);",
+    "  vec2 origin = 0.5 * (u_resolution - vec2(u_cols, u_rows) * cell);",
+    "  vec2 g = (gl_FragCoord.xy - origin) / cell;   // grid units, (0, 0) bottom-left",
+    "  vec2 cellId = floor(g);",
+    "  float row = u_rows - 1.0 - cellId.y;          // row 0 at the top, like reading order",
+    "  float i = row * u_cols + cellId.x;            // the sprite's index is its draw order",
+    "  if (g.x < 0.0 || g.y < 0.0 || g.x >= u_cols || g.y >= u_rows || i > u_count - 0.5) {",
+    "    gl_FragColor = vec4(bg, 1.0);",
+    "    return;",
+    "  }",
+    "",
+    "  vec2 uv = fract(g);                           // the sprite's own UVs, 0 to 1, y up",
+    "  vec2 p = uv * 2.0 - 1.0;",
+    "  float kind = kindOf(i);",
+    "  float d = shapeDist(kind, p);",
+    "  float px = 2.0 / cell;                        // one screen pixel in sprite units",
+    "  float mask = 1.0 - smoothstep(-0.5 * px, 0.5 * px, d);",
+    "",
+    "  float batchId = i;                            // 0: every sprite is its own call",
+    "  float batchEnd = i + 1.0;                     // shown once this many sprites are sent",
+    "  if (u_method > 2.5) {                         // 3: one atlas, one call for all",
+    "    batchId = 0.0;",
+    "    batchEnd = u_count;",
+    "  } else if (u_method > 1.5) {                  // 2: sorted, one call per kind",
+    "    batchId = kind;",
+    "    batchEnd = u_kindEnd.w;",
+    "    if (kind < 2.5) batchEnd = u_kindEnd.z;",
+    "    if (kind < 1.5) batchEnd = u_kindEnd.y;",
+    "    if (kind < 0.5) batchEnd = u_kindEnd.x;",
+    "  } else if (u_method > 0.5) {                  // 1: a new call each time the kind changes",
+    "    for (int k = 1; k <= 8; k++) {              // walk back to the start of this run",
+    "      float j = i - float(k);",
+    "      if (j < 0.0 || abs(kindOf(j) - kind) > 0.5) break;",
+    "      batchId = j;",
+    "    }",
+    "    for (int k = 1; k <= 8; k++) {              // and forward to its end",
+    "      float j = i + float(k);",
+    "      if (j > u_count - 0.5 || abs(kindOf(j) - kind) > 0.5) break;",
+    "      batchEnd = j + 1.0;",
+    "    }",
+    "  }",
+    "",
+    "  vec3 col;",
+    "  if (u_stage < 0.5) {                          // 1. each sprite's UVs",
+    "    col = vec3(uv, 0.0);",
+    "  } else if (u_stage < 1.5) {                   // 2. distance to the shape's edge",
+    "    float bands = 0.75 + 0.25 * step(0.5, fract(d * 5.0));",
+    "    vec3 side = d < 0.0 ? vec3(0.95, 0.6, 0.25) : vec3(0.35, 0.6, 0.95);",
+    "    col = side * bands * (1.0 - 0.6 * min(abs(d), 1.0));",
+    "  } else if (u_stage < 2.5) {                   // 3. the mask",
+    "    col = vec3(mask);",
+    "  } else if (u_stage < 3.5) {                   // 4. one colour per draw call",
+    "    vec3 h = hue(batchId * 0.618034 + 0.05);",
+    "    col = mix(mix(bg, h, 0.3), h, mask);",
+    "  } else {                                      // 5. final colour",
+    "    vec3 c = kindColour(kind) * (d < -0.12 ? 1.0 : 0.6);",
+    "    float shine = 0.35 * max(0.0, sin(u_time * 3.0 - i * 0.05));",
+    "    col = mix(bg, mix(c, vec3(1.0), shine), mask);",
+    "  }",
+    "  col = mix(bg, col, 0.15 + 0.85 * step(batchEnd, u_drawn + 0.5));   // replay: not sent yet",
+    "  gl_FragColor = vec4(col, 1.0);",
+    "}"
+  ].join("\n");
+
+  var SPRITE_US = 0.2;      // modelled CPU time per sprite, in microseconds
+  var REPLAY_SPEED = 0.25;  // seconds of replay per millisecond of modelled CPU time
+  var METHODS = [
+    { value: '0', label: '1. One call per sprite' },
+    { value: '1', label: '2. Separate textures, mixed order' },
+    { value: '2', label: '3. Separate textures, sorted' },
+    { value: '3', label: '4. One atlas' }
+  ];
+
+  var ui = DemoKit.controls('[data-demo="batching"]');
+  var count = ui.slider({ label: 'Sprites', min: 10, max: 4000, step: 10, value: 1000, onInput: changed });
+  var method = ui.select({ label: 'Method', options: METHODS, value: '0', onChange: changed });
+  var callCost = ui.slider({ label: 'Cost per draw call', min: 2, max: 40, step: 1, value: 15, unit: ' µs', onInput: changed });
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Each sprite’s UVs' },
+      { value: '1', label: '2. Distance to the edge' },
+      { value: '2', label: '3. Mask' },
+      { value: '3', label: '4. Draw calls' },
+      { value: '4', label: '5. Final colour' }
+    ],
+    value: '3',
+    onChange: changed
+  });
+  ui.button({ label: 'Replay draw order', onClick: startReplay });
+  var readout = ui.readout({ label: 'This method' });
+
+  var scene = null;
+  var chart = null;
+  var replay = null;          // { ms: modelled time so far } while a replay runs
+  var plan = null;            // batches in draw order for the current settings
+
+  // The same mixing as kindOf() in the shader and spriteKind() in the Lua.
+  function kindOf(i) {
+    var a = i % 13, b = i % 7, c = Math.floor(i / 4) % 5;
+    return (a * a + b * 3 + c * 2) % 4;
+  }
+
+  // Sizes of the batches, in the order they are sent, for one method.
+  function batchesFor(m, n) {
+    var sizes = [];
+    var i;
+    if (n <= 0) return sizes;
+    if (m === 0) {
+      for (i = 0; i < n; i++) sizes.push(1);
+    } else if (m === 1) {
+      var run = 1;
+      for (i = 1; i < n; i++) {
+        if (kindOf(i) === kindOf(i - 1)) run++;
+        else { sizes.push(run); run = 1; }
+      }
+      sizes.push(run);
+    } else if (m === 2) {
+      var per = [0, 0, 0, 0];
+      for (i = 0; i < n; i++) per[kindOf(i)]++;
+      per.forEach(function (c) { if (c > 0) sizes.push(c); });
+    } else {
+      sizes.push(n);
+    }
+    return sizes;
+  }
+
+  function cpuMs(sizes, n) {
+    return (sizes.length * callCost.value + n * SPRITE_US) / 1000;
+  }
+
+  function kindEnds(n) {
+    var per = [0, 0, 0, 0];
+    for (var i = 0; i < n; i++) per[kindOf(i)]++;
+    return [per[0], per[0] + per[1], per[0] + per[1] + per[2], n];
+  }
+
+  function layout(s) {
+    var n = Math.round(count.value);
+    var aspect = s && s.height > 0 ? s.width / s.height : 1.6;
+    var cols = Math.max(1, Math.ceil(Math.sqrt(n * aspect)));
+    return { cols: cols, rows: Math.max(1, Math.ceil(n / cols)) };
+  }
+
+  function rebuild() {
+    var n = Math.round(count.value);
+    plan = {
+      n: n,
+      all: [0, 1, 2, 3].map(function (m) {
+        var sizes = batchesFor(m, n);
+        return { sizes: sizes, ms: cpuMs(sizes, n) };
+      })
+    };
+  }
+
+  // How many sprites, in draw order, belong to calls already finished after `ms` of CPU time.
+  function drawnAfter(ms) {
+    var sizes = plan.all[Number(method.value)].sizes;
+    var t = 0, drawn = 0;
+    for (var k = 0; k < sizes.length; k++) {
+      t += (callCost.value + sizes[k] * SPRITE_US) / 1000;
+      if (t > ms) break;
+      drawn += sizes[k];
+    }
+    return drawn;
+  }
+
+  function describe() {
+    var cur = plan.all[Number(method.value)];
+    var text = cur.sizes.length + (cur.sizes.length === 1 ? ' draw call' : ' draw calls') +
+      ' · about ' + cur.ms.toFixed(2) + ' ms of CPU time per frame';
+    if (replay) {
+      text = 'Replay: ' + drawnAfter(replay.ms) + ' of ' + plan.n + ' sprites sent · ' +
+        Math.min(replay.ms, cur.ms).toFixed(2) + ' of ' + cur.ms.toFixed(2) + ' ms';
+    }
+    readout.set(text);
+  }
+
+  function changed() {
+    rebuild();
+    replay = null;
+    describe();
+    if (scene) scene.redraw();
+    if (chart) chart.redraw();
+  }
+
+  function startReplay() {
+    replay = { ms: 0 };
+    if (scene) scene.play();
+    describe();
+  }
+
+  rebuild();
+
+  scene = DemoKit.shader('#batching-scene', {
+    fragment: fragment,
+    aspect: 16 / 10,
+    minHeight: 260,
+    maxHeight: 440,
+    label: 'Live shader of a grid of generated sprites: coins, gems, crates and stars. Stages show each sprite’s UVs, its distance field, its mask, a view that gives every draw call its own colour, and the final sprites. A replay shows the sprites appearing as their draw calls are sent.',
+    uniforms: {
+      u_count: function () { return plan.n; },
+      u_cols: function (s) { return layout(s).cols; },
+      u_rows: function (s) { return layout(s).rows; },
+      u_method: function () { return Number(method.value); },
+      u_stage: function () { return Number(stage.value); },
+      u_drawn: function () { return replay ? drawnAfter(replay.ms) : plan.n; },
+      u_kindEnd: function () { return kindEnds(plan.n); }
+    },
+    update: function (dt) {
+      if (!replay) return;
+      replay.ms += dt / REPLAY_SPEED;
+      var total = plan.all[Number(method.value)].ms;
+      if (replay.ms > total + 0.5 / REPLAY_SPEED) replay = null;   // hold the full grid for half a second
+      describe();
+    }
+  });
+
+  chart = DemoKit.canvas('#batching-chart', {
+    height: 236,
+    animate: false,
+    label: 'Bar chart of modelled CPU time per frame for the four methods at the current sprite count, with a dashed line at the 16.7 millisecond budget of a 60 frames per second game.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var L = 12, R = 12;
+      var w = Math.max(10, s.width - L - R);
+      var worst = 0;
+      plan.all.forEach(function (p) { worst = Math.max(worst, p.ms); });
+      var scale = Math.max(20, worst * 1.05);
+      var budget = 1000 / 60;
+      var current = Number(method.value);
+      ctx.font = '12px system-ui, sans-serif';
+      ctx.textBaseline = 'alphabetic';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('Modelled CPU time per frame, ' + plan.n + ' sprites', L, 16);
+
+      var names = ['One call per sprite', 'Mixed textures', 'Sorted textures', 'One atlas'];
+      for (var m = 0; m < 4; m++) {
+        var p = plan.all[m];
+        var y = 30 + m * 46;
+        ctx.fillStyle = m === current ? c.ink : c.ink2;
+        ctx.fillText((m + 1) + '. ' + names[m] + ': ' + p.sizes.length +
+          (p.sizes.length === 1 ? ' call' : ' calls') + ', ' + p.ms.toFixed(1) + ' ms', L, y + 12);
+        ctx.fillStyle = c.surface2;
+        ctx.fillRect(L, y + 18, w, 14);
+        ctx.fillStyle = m === current ? c.topic : c.ink3;
+        ctx.fillRect(L, y + 18, Math.max(2, w * p.ms / scale), 14);
+      }
+
+      var bx = L + w * budget / scale;
+      ctx.strokeStyle = c.bad;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(bx) + 0.5, 46);
+      ctx.lineTo(Math.round(bx) + 0.5, 30 + 3 * 46 + 34);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = c.bad;
+      ctx.textAlign = bx > s.width / 2 ? 'right' : 'left';
+      ctx.fillText('16.7 ms budget (60 fps)', bx + (bx > s.width / 2 ? -4 : 4), 30 + 4 * 46 + 10);
+    }
+  });
+
+  describe();
+})();
+</script>
+</body>
+</html>
