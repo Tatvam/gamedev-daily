@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data-oriented design: lay out data the way the loop reads it · Game Dev Daily</title>
+<meta name="description" content="Why the same particle update runs several times faster over tightly packed arrays than over scattered objects, explained with cache lines.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-10">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Data-oriented design: lay out data the way the loop reads it</h1>
+  <p class="lede">Why the same particle update runs several times faster over tightly packed arrays than over scattered objects, explained with cache lines.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your profiler says the particle update is the slowest thing in the frame. The loop only adds velocity to position, yet rewriting it to use plain arrays instead of one object per particle makes it several times faster.</p>
+  <p>The arithmetic was never the cost. The cost was waiting for memory.</p>
+</section>
+
+<section data-section="concept">
+  <h2>The processor waits for memory</h2>
+  <p>A processor can do an addition in well under a nanosecond, while fetching a value from main memory takes on the order of a hundred. To hide that gap, it keeps recently used memory in a <dfn>cache</dfn>: small, fast memory on the chip, usually in several levels (L1, L2, L3) that get bigger and slower as they go.</p>
+  <p>The cache never fetches a single number. It fetches a whole <dfn>cache line</dfn> of neighbouring bytes, 64 bytes on most desktop and phone processors (some use 128). Reading one 4-byte float brings in the 60 bytes around it for free. So:</p>
+  <ul>
+    <li>If the next value you need is in the same line, it is already in the cache. That is a cheap <dfn>cache hit</dfn>.</li>
+    <li>If not, the processor stalls on a <dfn>cache miss</dfn> while a new line arrives. A <dfn>prefetcher</dfn> spots you walking forward through memory and fetches the next lines early, but it cannot guess a random jump.</li>
+  </ul>
+  <p><dfn>Data-oriented design</dfn> is the habit of laying out data so that the hot loops of your game read memory in long, predictable runs, with every loaded byte being one they actually need.</p>
+
+  <h2>Three layouts for the same particles</h2>
+  <p>Take particles with eight 4-byte fields: position <code>x</code>, <code>y</code>, velocity <code>vx</code>, <code>vy</code>, and colour <code>r</code>, <code>g</code>, <code>b</code>, <code>a</code>. The update reads only the first four. Here is how three layouts look to the cache.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 316" role="img" aria-label="Three rows of memory, each split into 64-byte cache lines of sixteen 4-byte cells. Scattered objects: each line holds one particle next to unrelated data, so a quarter of the loaded bytes are needed. Packed objects: two particles per line, half of the bytes are needed. Struct of arrays: one line holds sixteen x values and the next sixteen vx values, so every byte is needed.">
+      <text class="d-label" x="20" y="34">Scattered objects: each object sits in its own line, next to unrelated data</text>
+      <rect class="d-fill" x="20" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="38" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="56" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="74" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="92" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="110" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="128" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="146" y="46" width="18" height="24"/>
+      <rect class="d-accent-soft" x="164" y="46" width="18" height="24"/>
+      <text class="d-mono" x="173" y="62" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="182" y="46" width="18" height="24"/>
+      <text class="d-mono" x="191" y="62" text-anchor="middle">y</text>
+      <rect class="d-accent-soft" x="200" y="46" width="18" height="24"/>
+      <text class="d-mono" x="209" y="62" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="218" y="46" width="18" height="24"/>
+      <text class="d-mono" x="227" y="62" text-anchor="middle">vy</text>
+      <rect class="d-box" x="236" y="46" width="18" height="24"/>
+      <text class="d-mono" x="245" y="62" text-anchor="middle">r</text>
+      <rect class="d-box" x="254" y="46" width="18" height="24"/>
+      <text class="d-mono" x="263" y="62" text-anchor="middle">g</text>
+      <rect class="d-box" x="272" y="46" width="18" height="24"/>
+      <text class="d-mono" x="281" y="62" text-anchor="middle">b</text>
+      <rect class="d-box" x="290" y="46" width="18" height="24"/>
+      <text class="d-mono" x="299" y="62" text-anchor="middle">a</text>
+      <rect class="d-accent-soft" x="332" y="46" width="18" height="24"/>
+      <text class="d-mono" x="341" y="62" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="350" y="46" width="18" height="24"/>
+      <text class="d-mono" x="359" y="62" text-anchor="middle">y</text>
+      <rect class="d-accent-soft" x="368" y="46" width="18" height="24"/>
+      <text class="d-mono" x="377" y="62" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="386" y="46" width="18" height="24"/>
+      <text class="d-mono" x="395" y="62" text-anchor="middle">vy</text>
+      <rect class="d-box" x="404" y="46" width="18" height="24"/>
+      <text class="d-mono" x="413" y="62" text-anchor="middle">r</text>
+      <rect class="d-box" x="422" y="46" width="18" height="24"/>
+      <text class="d-mono" x="431" y="62" text-anchor="middle">g</text>
+      <rect class="d-box" x="440" y="46" width="18" height="24"/>
+      <text class="d-mono" x="449" y="62" text-anchor="middle">b</text>
+      <rect class="d-box" x="458" y="46" width="18" height="24"/>
+      <text class="d-mono" x="467" y="62" text-anchor="middle">a</text>
+      <rect class="d-fill" x="476" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="494" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="512" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="530" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="548" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="566" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="584" y="46" width="18" height="24"/>
+      <rect class="d-fill" x="602" y="46" width="18" height="24"/>
+      <rect class="d-stroke" x="18" y="44" width="292" height="28" rx="3"/>
+      <rect class="d-stroke" x="330" y="44" width="292" height="28" rx="3"/>
+      <text class="d-text" x="320" y="63" text-anchor="middle">…</text>
+      <text class="d-muted" x="20" y="90">2 lines loaded for 2 particles: 25% of the bytes are x, y, vx, vy</text>
+      <text class="d-label" x="20" y="124">Packed objects (array of structs): neighbours share lines</text>
+      <rect class="d-accent-soft" x="20" y="136" width="18" height="24"/>
+      <text class="d-mono" x="29" y="152" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="38" y="136" width="18" height="24"/>
+      <text class="d-mono" x="47" y="152" text-anchor="middle">y</text>
+      <rect class="d-accent-soft" x="56" y="136" width="18" height="24"/>
+      <text class="d-mono" x="65" y="152" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="74" y="136" width="18" height="24"/>
+      <text class="d-mono" x="83" y="152" text-anchor="middle">vy</text>
+      <rect class="d-box" x="92" y="136" width="18" height="24"/>
+      <text class="d-mono" x="101" y="152" text-anchor="middle">r</text>
+      <rect class="d-box" x="110" y="136" width="18" height="24"/>
+      <text class="d-mono" x="119" y="152" text-anchor="middle">g</text>
+      <rect class="d-box" x="128" y="136" width="18" height="24"/>
+      <text class="d-mono" x="137" y="152" text-anchor="middle">b</text>
+      <rect class="d-box" x="146" y="136" width="18" height="24"/>
+      <text class="d-mono" x="155" y="152" text-anchor="middle">a</text>
+      <rect class="d-accent-soft" x="164" y="136" width="18" height="24"/>
+      <text class="d-mono" x="173" y="152" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="182" y="136" width="18" height="24"/>
+      <text class="d-mono" x="191" y="152" text-anchor="middle">y</text>
+      <rect class="d-accent-soft" x="200" y="136" width="18" height="24"/>
+      <text class="d-mono" x="209" y="152" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="218" y="136" width="18" height="24"/>
+      <text class="d-mono" x="227" y="152" text-anchor="middle">vy</text>
+      <rect class="d-box" x="236" y="136" width="18" height="24"/>
+      <text class="d-mono" x="245" y="152" text-anchor="middle">r</text>
+      <rect class="d-box" x="254" y="136" width="18" height="24"/>
+      <text class="d-mono" x="263" y="152" text-anchor="middle">g</text>
+      <rect class="d-box" x="272" y="136" width="18" height="24"/>
+      <text class="d-mono" x="281" y="152" text-anchor="middle">b</text>
+      <rect class="d-box" x="290" y="136" width="18" height="24"/>
+      <text class="d-mono" x="299" y="152" text-anchor="middle">a</text>
+      <rect class="d-accent-soft" x="332" y="136" width="18" height="24"/>
+      <text class="d-mono" x="341" y="152" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="350" y="136" width="18" height="24"/>
+      <text class="d-mono" x="359" y="152" text-anchor="middle">y</text>
+      <rect class="d-accent-soft" x="368" y="136" width="18" height="24"/>
+      <text class="d-mono" x="377" y="152" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="386" y="136" width="18" height="24"/>
+      <text class="d-mono" x="395" y="152" text-anchor="middle">vy</text>
+      <rect class="d-box" x="404" y="136" width="18" height="24"/>
+      <text class="d-mono" x="413" y="152" text-anchor="middle">r</text>
+      <rect class="d-box" x="422" y="136" width="18" height="24"/>
+      <text class="d-mono" x="431" y="152" text-anchor="middle">g</text>
+      <rect class="d-box" x="440" y="136" width="18" height="24"/>
+      <text class="d-mono" x="449" y="152" text-anchor="middle">b</text>
+      <rect class="d-box" x="458" y="136" width="18" height="24"/>
+      <text class="d-mono" x="467" y="152" text-anchor="middle">a</text>
+      <rect class="d-accent-soft" x="476" y="136" width="18" height="24"/>
+      <text class="d-mono" x="485" y="152" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="494" y="136" width="18" height="24"/>
+      <text class="d-mono" x="503" y="152" text-anchor="middle">y</text>
+      <rect class="d-accent-soft" x="512" y="136" width="18" height="24"/>
+      <text class="d-mono" x="521" y="152" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="530" y="136" width="18" height="24"/>
+      <text class="d-mono" x="539" y="152" text-anchor="middle">vy</text>
+      <rect class="d-box" x="548" y="136" width="18" height="24"/>
+      <text class="d-mono" x="557" y="152" text-anchor="middle">r</text>
+      <rect class="d-box" x="566" y="136" width="18" height="24"/>
+      <text class="d-mono" x="575" y="152" text-anchor="middle">g</text>
+      <rect class="d-box" x="584" y="136" width="18" height="24"/>
+      <text class="d-mono" x="593" y="152" text-anchor="middle">b</text>
+      <rect class="d-box" x="602" y="136" width="18" height="24"/>
+      <text class="d-mono" x="611" y="152" text-anchor="middle">a</text>
+      <rect class="d-stroke" x="18" y="134" width="292" height="28" rx="3"/>
+      <rect class="d-stroke" x="330" y="134" width="292" height="28" rx="3"/>
+      <text class="d-muted" x="20" y="180">2 lines loaded for 4 particles: 50% of the bytes are needed</text>
+      <text class="d-label" x="20" y="214">Struct of arrays: one array per field</text>
+      <rect class="d-accent-soft" x="20" y="226" width="18" height="24"/>
+      <text class="d-mono" x="29" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="38" y="226" width="18" height="24"/>
+      <text class="d-mono" x="47" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="56" y="226" width="18" height="24"/>
+      <text class="d-mono" x="65" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="74" y="226" width="18" height="24"/>
+      <text class="d-mono" x="83" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="92" y="226" width="18" height="24"/>
+      <text class="d-mono" x="101" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="110" y="226" width="18" height="24"/>
+      <text class="d-mono" x="119" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="128" y="226" width="18" height="24"/>
+      <text class="d-mono" x="137" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="146" y="226" width="18" height="24"/>
+      <text class="d-mono" x="155" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="164" y="226" width="18" height="24"/>
+      <text class="d-mono" x="173" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="182" y="226" width="18" height="24"/>
+      <text class="d-mono" x="191" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="200" y="226" width="18" height="24"/>
+      <text class="d-mono" x="209" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="218" y="226" width="18" height="24"/>
+      <text class="d-mono" x="227" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="236" y="226" width="18" height="24"/>
+      <text class="d-mono" x="245" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="254" y="226" width="18" height="24"/>
+      <text class="d-mono" x="263" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="272" y="226" width="18" height="24"/>
+      <text class="d-mono" x="281" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="290" y="226" width="18" height="24"/>
+      <text class="d-mono" x="299" y="242" text-anchor="middle">x</text>
+      <rect class="d-accent-soft" x="332" y="226" width="18" height="24"/>
+      <text class="d-mono" x="341" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="350" y="226" width="18" height="24"/>
+      <text class="d-mono" x="359" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="368" y="226" width="18" height="24"/>
+      <text class="d-mono" x="377" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="386" y="226" width="18" height="24"/>
+      <text class="d-mono" x="395" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="404" y="226" width="18" height="24"/>
+      <text class="d-mono" x="413" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="422" y="226" width="18" height="24"/>
+      <text class="d-mono" x="431" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="440" y="226" width="18" height="24"/>
+      <text class="d-mono" x="449" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="458" y="226" width="18" height="24"/>
+      <text class="d-mono" x="467" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="476" y="226" width="18" height="24"/>
+      <text class="d-mono" x="485" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="494" y="226" width="18" height="24"/>
+      <text class="d-mono" x="503" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="512" y="226" width="18" height="24"/>
+      <text class="d-mono" x="521" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="530" y="226" width="18" height="24"/>
+      <text class="d-mono" x="539" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="548" y="226" width="18" height="24"/>
+      <text class="d-mono" x="557" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="566" y="226" width="18" height="24"/>
+      <text class="d-mono" x="575" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="584" y="226" width="18" height="24"/>
+      <text class="d-mono" x="593" y="242" text-anchor="middle">vx</text>
+      <rect class="d-accent-soft" x="602" y="226" width="18" height="24"/>
+      <text class="d-mono" x="611" y="242" text-anchor="middle">vx</text>
+      <rect class="d-stroke" x="18" y="224" width="292" height="28" rx="3"/>
+      <rect class="d-stroke" x="330" y="224" width="292" height="28" rx="3"/>
+      <text class="d-muted" x="20" y="270">2 lines loaded give x and vx for 16 particles: every byte is needed</text>
+      <rect class="d-accent-soft" x="20" y="292" width="14" height="14"/><text class="d-text" x="40" y="304">read by the update</text>
+      <rect class="d-box" x="190" y="292" width="14" height="14"/><text class="d-text" x="210" y="304">loaded, not needed</text>
+      <rect class="d-fill" x="360" y="292" width="14" height="14"/><text class="d-text" x="380" y="304">other data</text>
+      <rect class="d-stroke" x="475" y="291" width="16" height="16" rx="3"/><text class="d-text" x="497" y="304">64-byte line</text>
+    </svg>
+    <figcaption>The update needs only the highlighted cells. The layout decides how many lines it loads to reach them.</figcaption>
+  </figure>
+
+  <p><strong>Scattered objects.</strong> When every particle is its own object, you hold an array of <dfn>references</dfn> (pointers), and each object lives wherever the allocator put it. The loop reads a pointer, jumps to the object, reads four fields and jumps again. Each jump is a likely miss the prefetcher cannot predict.</p>
+  <p><strong>Packed objects</strong>, also called an <dfn>array of structs</dfn> (AoS), store the whole records one after another. Access is now sequential, so the prefetcher helps, but half of every line is colour data the update never touches.</p>
+  <p>A <dfn>struct of arrays</dfn> (SoA) keeps one array per field. The update walks four arrays from start to end, uses every byte it loads, and gives the prefetcher four easy forward streams. Moving rarely used <em>cold</em> fields away from frequently used <em>hot</em> ones is called <dfn>hot/cold splitting</dfn>, the same idea at a smaller scale.</p>
+
+  <div class="callout">
+    <p class="callout-title">Who owns the data</p>
+    <p>With objects, each particle owns its fields and updates itself. With data-oriented design, a system owns the arrays, a particle is just an index, and one loop at one point in the frame updates them all.</p>
+  </div>
+
+  <h2>What each engine gives you</h2>
+  <p><strong>Godot 4.</strong> Nodes are allocated one by one, so thousands of nodes is the scattered layout. A GDScript <code>Array</code> holds Variants, and an object inside one is a reference to somewhere else. Packed arrays such as <code>PackedFloat64Array</code> and <code>PackedVector2Array</code> store raw values side by side. GDScript is interpreted, so per-line overhead often outweighs cache effects; bigger wins come from handing bulk work to the engine (a <code>MultiMeshInstance2D</code>, GPU particles) or moving the loop to C# or a GDExtension.</p>
+  <p><strong>Unity.</strong> A C# <code>class</code> is a reference type, so an array of them is an array of references to separate heap objects. A <code>struct</code> is a value type, so an array of structs stores the records inline: the packed layout. Separate <code>float[]</code> arrays give you SoA. For the full route, Unity's Entities package stores components in blocks of memory called chunks, and <code>NativeArray&lt;T&gt;</code> with the Burst compiler runs tight loops over unmanaged memory.</p>
+  <p>The trade-off is the same in both: objects are easy to create, inspect and wire into the scene; arrays are fast to sweep but turn each particle into a row number you manage. Use arrays for the few systems that touch thousands of things every frame.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>The first demo is a model of 1 KB of memory, one 64-byte cache line per row. The update visits 16 particles in order. Watch rows light up as they load, then switch <strong>Layout</strong> and compare the line count and useful percentage.</p>
+
+  <figure class="demo" data-demo="cache-lines">
+    <canvas id="cache-lines"></canvas>
+    <figcaption>A simplified model: each pass starts with an empty cache that never evicts, and it counts loads, not time. It leaves out cache levels and prefetching. References are drawn as one 4-byte cell; on 64-bit machines they are usually 8.</figcaption>
+  </figure>
+
+  <p>The second demo is a real measurement: the same update as the Lua code below, over objects and over typed arrays. Press <strong>Run benchmark</strong>, then turn off <strong>Shuffle object order</strong> and run again. Objects visited in creation order sit roughly side by side, so they beat shuffled ones.</p>
+
+  <figure class="demo" data-demo="layout-bench">
+    <canvas id="layout-bench"></canvas>
+    <figcaption>Time per update, averaged over 10 passes after a warm-up. Results vary by device and browser, so treat the ratio as a hint, not a law.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua builds 200,000 particles twice: as shuffled tables, one per particle, and as four plain arrays. Press Space to time ten passes of each. LuaJIT stores an array of numbers in one block, while each particle table is a separate allocation with fields looked up by name. The Godot and Unity tabs run the same comparison.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Same update, two layouts. Press Space to time them.</span>
+local N = 200000
+local DT = 1 / 60
+local objects = {}                  <span class="c">-- one table per particle</span>
+local x, y, vx, vy = {}, {}, {}, {} <span class="c">-- one array per field</span>
+local result = "Press Space"
+
+local function setup()
+  for i = 1, N do
+    local px, py = (i * 37) % 1000, (i * 53) % 1000
+    local sx, sy = (i % 7) - 3, (i % 5) - 2
+    objects[i] = { x = px, y = py, vx = sx, vy = sy, r = 1, g = 1, b = 1, a = 1 }
+    x[i], y[i], vx[i], vy[i] = px, py, sx, sy
+  end
+  for i = N, 2, -1 do               <span class="c">-- shuffle: visit objects in scattered order</span>
+    local j = love.math.random(i)
+    objects[i], objects[j] = objects[j], objects[i]
+  end
+end
+
+local function updateObjects()
+  for i = 1, N do
+    local p = objects[i]
+<span class="k">    p.x = (p.x + p.vx * DT) % 1000</span>
+    p.y = (p.y + p.vy * DT) % 1000
+  end
+end
+
+local function updateArrays()
+  for i = 1, N do
+<span class="k">    x[i] = (x[i] + vx[i] * DT) % 1000</span>
+    y[i] = (y[i] + vy[i] * DT) % 1000
+  end
+end
+
+local function timeIt(update)
+  update()                          <span class="c">-- warm-up pass</span>
+  local start = love.timer.getTime()
+  for pass = 1, 10 do update() end
+  return (love.timer.getTime() - start) * 1000 / 10
+end
+
+function love.load()
+  love.math.setRandomSeed(7)
+  setup()
+end
+
+function love.keypressed(key)
+  if key == "space" then
+    result = string.format("objects %.2f ms   arrays %.2f ms",
+      timeIt(updateObjects), timeIt(updateArrays))
+  end
+end
+
+function love.draw()
+  love.graphics.print(N .. " particles, one update each", 10, 10)
+  love.graphics.print(result, 10, 30)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. Attach to a Node and run; results appear in the Output panel.</span>
+<span class="c"># Interpreter overhead is large here, so the gap is smaller than in Lua or C#.</span>
+extends Node
+
+class Particle:
+    var x := 0.0
+    var y := 0.0
+    var vx := 0.0
+    var vy := 0.0
+    var r := 1.0
+    var g := 1.0
+    var b := 1.0
+    var a := 1.0
+
+const N := 200000
+const DT := 1.0 / 60.0
+var objects: Array = []
+var x := PackedFloat64Array()
+var y := PackedFloat64Array()
+var vx := PackedFloat64Array()
+var vy := PackedFloat64Array()
+
+func _ready() -&gt; void:
+    x.resize(N); y.resize(N); vx.resize(N); vy.resize(N)
+    for i in N:
+        var p := Particle.new()
+        p.x = float((i * 37) % 1000); p.y = float((i * 53) % 1000)
+        p.vx = float(i % 7 - 3); p.vy = float(i % 5 - 2)
+        objects.append(p)
+        x[i] = p.x; y[i] = p.y; vx[i] = p.vx; vy[i] = p.vy
+    objects.shuffle()   <span class="c"># visit objects in scattered order</span>
+    print("objects %.2f ms" % time_it(update_objects))
+    print("arrays  %.2f ms" % time_it(update_arrays))
+
+func update_objects() -&gt; void:
+    for p in objects:
+<span class="k">        p.x = fposmod(p.x + p.vx * DT, 1000.0)</span>
+        p.y = fposmod(p.y + p.vy * DT, 1000.0)
+
+func update_arrays() -&gt; void:
+    for i in N:
+<span class="k">        x[i] = fposmod(x[i] + vx[i] * DT, 1000.0)</span>
+        y[i] = fposmod(y[i] + vy[i] * DT, 1000.0)
+
+func time_it(update: Callable) -&gt; float:
+    update.call()   <span class="c"># warm-up pass</span>
+    var start := Time.get_ticks_usec()
+    for _i in 10:
+        update.call()
+    return (Time.get_ticks_usec() - start) / 1000.0 / 10.0</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 or 2022 LTS. Add to a GameObject and press Play; results go to the Console.</span>
+<span class="c">// Build a release player for honest numbers: the editor adds debugging overhead.</span>
+using UnityEngine;
+
+public class LayoutBenchmark : MonoBehaviour
+{
+    class Particle { public float x, y, vx, vy, r, g, b, a; }   <span class="c">// class: one heap object each</span>
+
+    const int N = 200000;
+    const float DT = 1f / 60f;
+    readonly Particle[] objects = new Particle[N];
+    readonly float[] x = new float[N], y = new float[N], vx = new float[N], vy = new float[N];
+
+    void Start()
+    {
+        var rng = new System.Random(7);
+        for (int i = 0; i &lt; N; i++)
+        {
+            float px = (i * 37) % 1000, py = (i * 53) % 1000;
+            float sx = i % 7 - 3, sy = i % 5 - 2;
+            objects[i] = new Particle { x = px, y = py, vx = sx, vy = sy, r = 1, g = 1, b = 1, a = 1 };
+            x[i] = px; y[i] = py; vx[i] = sx; vy[i] = sy;
+        }
+        for (int i = N - 1; i &gt; 0; i--)   <span class="c">// shuffle: visit objects in scattered order</span>
+        {
+            int j = rng.Next(i + 1);
+            (objects[i], objects[j]) = (objects[j], objects[i]);
+        }
+        Debug.Log($"objects {TimeIt(UpdateObjects):F2} ms   arrays {TimeIt(UpdateArrays):F2} ms");
+    }
+
+    void UpdateObjects()
+    {
+        foreach (Particle p in objects)
+        {
+<span class="k">            p.x = Mathf.Repeat(p.x + p.vx * DT, 1000f);</span>
+            p.y = Mathf.Repeat(p.y + p.vy * DT, 1000f);
+        }
+    }
+
+    void UpdateArrays()
+    {
+        for (int i = 0; i &lt; N; i++)
+        {
+<span class="k">            x[i] = Mathf.Repeat(x[i] + vx[i] * DT, 1000f);</span>
+            y[i] = Mathf.Repeat(y[i] + vy[i] * DT, 1000f);
+        }
+    }
+
+    static double TimeIt(System.Action update)
+    {
+        update();   <span class="c">// warm-up pass</span>
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (int pass = 0; pass &lt; 10; pass++) update();
+        return watch.Elapsed.TotalMilliseconds / 10.0;
+    }
+}</code></pre>
+  </div>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Rewriting before measuring.</strong> Layout matters for loops over thousands of items. A loop over 20 enemies fits in the cache whatever you do. Profile first and change the one system that shows up.</li>
+    <li><strong>Small data, big claims.</strong> If the data fits in the cache, every layout is fast after the first pass. Test with realistic counts.</li>
+    <li><strong>Removing from the middle.</strong> Shifting everything after a deleted element is slow. The usual trick is <dfn>swap and pop</dfn>: copy the last element into the hole and shrink the array by one. Anything that stored the moved element's index must be told.</li>
+    <li><strong>Unity structs copied by accident.</strong> Reading a struct out of a <code>List&lt;T&gt;</code> or a property gives you a copy: editing the copy leaves the list unchanged, and the compiler refuses <code>list[i].x = 5</code> outright. Index into a plain array, or use <code>ref</code> locals, when you mean to edit in place.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Particle systems are the classic case: both engines keep particle data in bulk buffers, not one node or GameObject per particle. Unity's Entities package (part of DOTS) is built around this lesson's layout, grouping component data in chunks that systems sweep through. Godot keeps nodes as objects for ease of use, while its servers, such as the rendering and physics servers, hold their own data internally and are reached through resource IDs; Juan Linietsky, Godot's lead developer, has written about this choice.</p>
+  <p>Mike Acton, then at Insomniac Games, did much to popularise the term in game development; his 2014 CppCon talk argues that a program's job is to transform data, so you should design around the data you have.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Find a loop that runs every frame over many similar things: bullets, enemies, debris. Write down which fields it reads and which it never touches. Copy the hot fields into separate arrays (packed arrays in Godot, <code>float[]</code> or a struct array in Unity) for a test of 50,000 items, and time both versions with the <code>timeIt</code> pattern above. You are done when you have two numbers and can say whether the hot fields are a quarter, a half or all of each record.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Memory arrives in 64-byte cache lines, and a miss costs far more than the arithmetic in a simple loop.</li>
+    <li>Scattered objects cost a jump per item; packed records waste the cold fields; one array per field uses every byte loaded.</li>
+    <li>In Godot, packed arrays store raw values; in Unity, arrays of structs and separate arrays avoid one heap object per item.</li>
+    <li>Change the layout only for hot loops a profiler points to.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Data in tidy arrays can be split into slices for several cores: next come job systems and the race conditions they bring.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Mike Acton, <cite>Data-Oriented Design and C++</cite>, talk at CppCon 2014.</li>
+    <li>Richard Fabian, <cite>Data-Oriented Design</cite>. A book on organising programs around their data.</li>
+    <li>Robert Nystrom, <cite>Game Programming Patterns</cite>, the chapter "Data Locality".</li>
+    <li>Ulrich Drepper, <cite>What Every Programmer Should Know About Memory</cite> (2007). The long version of how caches work.</li>
+    <li>Juan Linietsky, <cite>Why isn't Godot an ECS-based game engine?</cite>, on the Godot Engine blog.</li>
+    <li>Unity Technologies, <cite>Entities package manual</cite>, the pages on archetypes and chunks.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var MONO = '11px ui-monospace, Menlo, Consolas, monospace';
+
+  // ---------------------------------------------------------------- cache line model
+  var LINES = 16;          // rows of memory, one 64-byte line each
+  var CELLS = 16;          // 4-byte cells per line
+  var COUNT = 16;          // particles
+  var FIELDS = ['x', 'y', 'vx', 'vy', 'r', 'g', 'b', 'a'];
+  var ORDER = [0, 2, 1, 3]; // the update reads x, vx, y, vy
+
+  var mem = [];            // { kind: 'hot'|'cold'|'ptr'|'other', label, owner }
+  var access = [];         // access[i] = cell indices read for particle i
+  var loaded = [];
+  var touched = [];
+  var current = [];
+  var nextParticle = 0;
+  var linesLoaded = 0;
+  var justLoaded = [];
+  var timer = 0;
+
+  function buildLayout(name) {
+    var i, f;
+    mem = [];
+    for (i = 0; i < LINES * CELLS; i++) mem.push({ kind: 'other', label: '', owner: -1 });
+    access = [];
+    if (name === 'scattered') {
+      // Line 0 holds the array of references. Objects go into random 8-cell slots.
+      var slots = [];
+      for (i = 2; i < LINES * 2; i++) slots.push(i);
+      var rng = DemoKit.rng(11);
+      for (i = slots.length - 1; i > 0; i--) {
+        var j = Math.floor(rng() * (i + 1));
+        var t = slots[i]; slots[i] = slots[j]; slots[j] = t;
+      }
+      for (i = 0; i < COUNT; i++) {
+        mem[i] = { kind: 'ptr', label: 'p', owner: i };
+        var base = slots[i] * 8;
+        for (f = 0; f < 8; f++) mem[base + f] = { kind: f < 4 ? 'hot' : 'cold', label: FIELDS[f], owner: i };
+        access.push([i].concat(ORDER.map(function (o) { return base + o; })));
+      }
+    } else if (name === 'aos') {
+      for (i = 0; i < COUNT; i++) {
+        for (f = 0; f < 8; f++) mem[i * 8 + f] = { kind: f < 4 ? 'hot' : 'cold', label: FIELDS[f], owner: i };
+        access.push(ORDER.map(function (o) { return i * 8 + o; }));
+      }
+    } else {
+      for (f = 0; f < 8; f++) {
+        for (i = 0; i < COUNT; i++) mem[f * CELLS + i] = { kind: f < 4 ? 'hot' : 'cold', label: FIELDS[f], owner: i };
+      }
+      for (i = 0; i < COUNT; i++) access.push(ORDER.map(function (o) { return o * CELLS + i; }));
+    }
+    resetPass();
+  }
+
+  function resetPass() {
+    loaded = []; touched = []; justLoaded = []; current = [];
+    for (var i = 0; i < LINES; i++) { loaded.push(false); justLoaded.push(false); }
+    for (var c = 0; c < LINES * CELLS; c++) touched.push(false);
+    nextParticle = 0;
+    linesLoaded = 0;
+    timer = 0;
+    showStats();
+  }
+
+  function step() {
+    if (nextParticle >= COUNT) { resetPass(); return; }
+    var cells = access[nextParticle];
+    for (var l = 0; l < LINES; l++) justLoaded[l] = false;
+    for (var k = 0; k < cells.length; k++) {
+      var line = Math.floor(cells[k] / CELLS);
+      if (!loaded[line]) { loaded[line] = true; justLoaded[line] = true; linesLoaded += 1; }
+      touched[cells[k]] = true;
+    }
+    current = cells;
+    nextParticle += 1;
+    showStats();
+  }
+
+  var ui = DemoKit.controls('[data-demo="cache-lines"]');
+  var layout = ui.select({
+    label: 'Layout',
+    options: [
+      { value: 'scattered', label: 'Scattered objects' },
+      { value: 'aos', label: 'Packed objects (array of structs)' },
+      { value: 'soa', label: 'Struct of arrays' }
+    ],
+    value: 'scattered',
+    onChange: function (v) { buildLayout(v); if (cacheDemo) cacheDemo.redraw(); }
+  });
+  var playing = ui.toggle({ label: 'Play', value: true });
+  ui.button({ label: 'Step', onClick: function () { playing.set(false); step(); if (cacheDemo) cacheDemo.redraw(); } });
+  ui.button({ label: 'Restart pass', onClick: function () { resetPass(); if (cacheDemo) cacheDemo.redraw(); } });
+  var linesOut = ui.readout({ label: 'Lines loaded' });
+  var bytesOut = ui.readout({ label: 'Bytes loaded' });
+  var usefulOut = ui.readout({ label: 'Useful' });
+  buildLayout('scattered');
+
+  function usefulBytes() {
+    var n = 0;
+    for (var c = 0; c < touched.length; c++) if (touched[c] && mem[c].kind === 'hot') n += 4;
+    return n;
+  }
+
+  function showStats() {
+    var bytes = linesLoaded * 64;
+    linesOut.set(linesLoaded + ' of ' + LINES);
+    bytesOut.set(bytes + ' bytes');
+    usefulOut.set(bytes ? Math.round(100 * usefulBytes() / bytes) + '% (' + usefulBytes() + ' bytes of x, y, vx, vy)' : '-');
+  }
+
+  function alpha(color, a) {
+    var m = /^#([0-9a-f]{6})$/i.exec(color);
+    if (m) {
+      var v = parseInt(m[1], 16);
+      return 'rgba(' + ((v >> 16) & 255) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + a + ')';
+    }
+    var nums = color.match(/[\d.]+/g);
+    if (nums && nums.length >= 3) return 'rgba(' + nums[0] + ',' + nums[1] + ',' + nums[2] + ',' + a + ')';
+    return color;
+  }
+
+  var cacheDemo = DemoKit.canvas('#cache-lines', {
+    height: 410,
+    label: 'A grid of 16 rows of memory, each row one 64-byte cache line of sixteen 4-byte cells. Cells are labelled with particle fields. As the update visits each particle, the cells it reads are outlined and rows that get loaded into the cache are tinted.',
+    update: function (dt) {
+      if (!playing.value) return;
+      timer += dt;
+      var wait = nextParticle >= COUNT ? 1.6 : 0.45;
+      if (timer >= wait) { timer = 0; step(); }
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var labelW = 34;
+      var gx = labelW;
+      var gy = 50;
+      var cw = Math.min(34, (s.width - labelW - 8) / CELLS);
+      var ch = 18;
+
+      ctx.textAlign = 'left';
+      ctx.font = BOLD;
+      ctx.fillStyle = c.ink;
+      var status;
+      if (nextParticle === 0) status = 'Cache empty. Next: particle 0';
+      else if (nextParticle >= COUNT) status = 'Pass done: ' + linesLoaded + ' lines for 16 particles';
+      else status = 'Updated particle ' + (nextParticle - 1) + ' (of 16)';
+      ctx.fillText(status, 8, 18);
+      ctx.font = FONT;
+      ctx.fillStyle = c.ink2;
+      ctx.fillText(layout.value === 'scattered' ? 'Reads p[i], then jumps to x, vx, y, vy' : 'Reads x, vx, y, vy', 8, 38);
+
+      for (var l = 0; l < LINES; l++) {
+        var ry = gy + l * ch;
+        if (loaded[l]) {
+          ctx.fillStyle = alpha(c.topic, justLoaded[l] ? 0.38 : 0.16);
+          ctx.fillRect(4, ry, gx + cw * CELLS - 4, ch);
+        }
+        ctx.fillStyle = loaded[l] ? c.ink : c.ink3;
+        ctx.font = MONO;
+        ctx.textAlign = 'right';
+        ctx.fillText(String(l), gx - 8, ry + 13);
+        for (var k = 0; k < CELLS; k++) {
+          var idx = l * CELLS + k;
+          var cell = mem[idx];
+          var x = gx + k * cw;
+          if (cell.kind === 'hot') ctx.fillStyle = alpha(c.topic, 0.28);
+          else if (cell.kind === 'cold') ctx.fillStyle = c.surface;
+          else if (cell.kind === 'ptr') ctx.fillStyle = alpha(c.warn, 0.3);
+          else ctx.fillStyle = c.surface2;
+          ctx.fillRect(x + 1, ry + 1, cw - 2, ch - 2);
+          if (cell.label) {
+            ctx.fillStyle = cell.kind === 'cold' ? c.ink3 : c.ink;
+            ctx.textAlign = 'center';
+            ctx.fillText(cell.label, x + cw / 2, ry + 13);
+          }
+          if (touched[idx]) {
+            ctx.fillStyle = c.topic;
+            ctx.fillRect(x + 2, ry + ch - 4, cw - 4, 2);
+          }
+        }
+      }
+      ctx.strokeStyle = c.line;
+      ctx.lineWidth = 1;
+      for (var r = 0; r <= LINES; r++) {
+        ctx.beginPath();
+        ctx.moveTo(gx, gy + r * ch + 0.5);
+        ctx.lineTo(gx + cw * CELLS, gy + r * ch + 0.5);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = c.ink;
+      ctx.lineWidth = 2;
+      for (var q = 0; q < current.length; q++) {
+        var ci = current[q];
+        ctx.strokeRect(gx + (ci % CELLS) * cw + 1, gy + Math.floor(ci / CELLS) * ch + 1, cw - 2, ch - 2);
+      }
+
+      // Legend, kept left of the pause button.
+      var ly = gy + LINES * ch + 16;
+      var items = [
+        ['Hot field', alpha(c.topic, 0.28)],
+        ['Cold field', c.surface],
+        ['Reference', alpha(c.warn, 0.3)],
+        ['Other data', c.surface2]
+      ];
+      ctx.font = FONT;
+      ctx.textAlign = 'left';
+      for (var it = 0; it < items.length; it++) {
+        var colX = 8 + (it % 2) * 110;
+        var rowY = ly + Math.floor(it / 2) * 20;
+        ctx.fillStyle = items[it][1];
+        ctx.fillRect(colX, rowY, 12, 12);
+        ctx.strokeStyle = c.ink3;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(colX + 0.5, rowY + 0.5, 11, 11);
+        ctx.fillStyle = c.ink;
+        ctx.fillText(items[it][0], colX + 18, rowY + 11);
+      }
+    }
+  });
+
+  cacheDemo.redraw();
+
+  // ---------------------------------------------------------------- real benchmark
+  var DT = 1 / 60;
+  var PASSES = 10;
+  var bench = { objects: null, arrays: null, n: 0, shuffled: true, running: false };
+
+  var bui = DemoKit.controls('[data-demo="layout-bench"]');
+  var countSel = bui.select({
+    label: 'Particles',
+    options: [
+      { value: '20000', label: '20,000' },
+      { value: '100000', label: '100,000' },
+      { value: '200000', label: '200,000' }
+    ],
+    value: '200000'
+  });
+  var shuffle = bui.toggle({ label: 'Shuffle object order', value: true });
+  bui.button({ label: 'Run benchmark', onClick: runBenchmark });
+  var resultOut = bui.readout({ label: 'Arrays are' });
+
+  function timeIt(update) {
+    update();                                   // warm-up pass
+    var start = performance.now();
+    for (var pass = 0; pass < PASSES; pass++) update();
+    return (performance.now() - start) / PASSES;
+  }
+
+  function runBenchmark() {
+    if (bench.running) return;
+    bench.running = true;
+    benchDemo.redraw();
+    setTimeout(function () {
+      var N = parseInt(countSel.value, 10);
+      var objects = new Array(N);
+      var x = new Float64Array(N), y = new Float64Array(N), vx = new Float64Array(N), vy = new Float64Array(N);
+      var i;
+      for (i = 0; i < N; i++) {
+        var px = (i * 37) % 1000, py = (i * 53) % 1000;
+        var sx = (i % 7) - 3, sy = (i % 5) - 2;
+        objects[i] = { x: px, y: py, vx: sx, vy: sy, r: 1, g: 1, b: 1, a: 1 };
+        x[i] = px; y[i] = py; vx[i] = sx; vy[i] = sy;
+      }
+      if (shuffle.value) {
+        var rng = DemoKit.rng(7);
+        for (i = N - 1; i > 0; i--) {
+          var j = Math.floor(rng() * (i + 1));
+          var t = objects[i]; objects[i] = objects[j]; objects[j] = t;
+        }
+      }
+      function updateObjects() {
+        for (var k = 0; k < N; k++) {
+          var p = objects[k];
+          p.x = ((p.x + p.vx * DT) % 1000 + 1000) % 1000;
+          p.y = ((p.y + p.vy * DT) % 1000 + 1000) % 1000;
+        }
+      }
+      function updateArrays() {
+        for (var k = 0; k < N; k++) {
+          x[k] = ((x[k] + vx[k] * DT) % 1000 + 1000) % 1000;
+          y[k] = ((y[k] + vy[k] * DT) % 1000 + 1000) % 1000;
+        }
+      }
+      bench.objects = timeIt(updateObjects);
+      bench.arrays = timeIt(updateArrays);
+      bench.n = N;
+      bench.shuffled = shuffle.value;
+      bench.running = false;
+      var ratio = bench.objects / Math.max(bench.arrays, 0.001);
+      resultOut.set(ratio >= 1 ? ratio.toFixed(1) + ' times faster' : (1 / ratio).toFixed(1) + ' times slower');
+      benchDemo.redraw();
+    }, 30);
+  }
+
+  var benchDemo = DemoKit.canvas('#layout-bench', {
+    height: 190,
+    animate: false,
+    label: 'A bar chart comparing the measured time of one particle update over an array of objects and over typed arrays.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      ctx.textAlign = 'left';
+      ctx.font = BOLD;
+      ctx.fillStyle = c.ink;
+      if (bench.running) { ctx.fillText('Running... the page may pause for a moment.', 12, 28); return; }
+      if (bench.objects === null) {
+        ctx.fillText('Press Run benchmark.', 12, 28);
+        ctx.font = FONT;
+        ctx.fillStyle = c.ink2;
+        ctx.fillText('It builds the particles, then times each update.', 12, 50);
+        ctx.fillText('The page may pause for up to a second.', 12, 68);
+        return;
+      }
+      ctx.fillText(bench.n.toLocaleString('en') + ' particles, objects ' + (bench.shuffled ? 'shuffled' : 'in creation order'), 12, 24);
+      var rows = [
+        ['Array of objects', bench.objects, c.warn],
+        ['Struct of arrays', bench.arrays, c.topic]
+      ];
+      var maxV = Math.max(bench.objects, bench.arrays, 0.001);
+      var barX = 12, barW = s.width - 24;
+      for (var i = 0; i < rows.length; i++) {
+        var y = 46 + i * 58;
+        ctx.font = FONT;
+        ctx.fillStyle = c.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText(rows[i][0] + ': ' + rows[i][1].toFixed(2) + ' ms per update', barX, y);
+        ctx.fillStyle = c.surface2;
+        ctx.fillRect(barX, y + 8, barW, 22);
+        ctx.fillStyle = rows[i][2];
+        ctx.fillRect(barX, y + 8, Math.max(2, barW * rows[i][1] / maxV), 22);
+      }
+    }
+  });
+  benchDemo.redraw();
+})();
+</script>
+</body>
+</html>

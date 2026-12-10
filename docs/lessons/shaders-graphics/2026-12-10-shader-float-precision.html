@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Float precision: when big numbers break a shader · Game Dev Daily</title>
+<meta name="description" content="Floats get coarser as numbers grow. See a pattern stutter and break into blocks at large time and position values, and keep them small on the CPU.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-10">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Float precision: when big numbers break a shader</h1>
+  <p class="lede">Floats get coarser as numbers grow. See a pattern stutter and break into blocks at large time and position values, and keep them small on the CPU.</p>
+</header>
+
+<section data-section="hook">
+  <p>The scrolling water looked perfect in testing. Then someone leaves the game running overnight on a phone, and in the morning the water moves in jerks, then barely moves at all. Or the player walks far into an open world and the ground noise turns into squares. The shader did not change. Its numbers got too big.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Floats have a fixed number of digits</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. What goes in is numbers: the pixel position, the time, a few uniforms. Each of those numbers is a <dfn>float</dfn>, a floating-point number stored in a fixed number of bits.</p>
+  <p>A float keeps a fixed number of significant bits, the <dfn>significand</dfn>, plus an exponent that says where the binary point goes. Think of it as always keeping the same number of digits. With four digits you can write 1.234 or 1234, but never 1234.5. The bigger the number, the bigger the gap between one value you can store and the next.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 200" role="img" aria-label="A number line from 1 to 16 with the values a toy float with four steps per doubling can store. Between 1 and 2 the gap is 0.25, between 2 and 4 it is 0.5, between 4 and 8 it is 1, and between 8 and 16 it is 2. The wanted value 13.3 is rounded to the stored value 14.">
+      <text class="d-text" x="320" y="22" text-anchor="middle">A toy float with 4 steps for every doubling</text>
+      <text class="d-muted" x="66" y="92" text-anchor="end">gap</text>
+      <text class="d-label" x="92.5" y="92" text-anchor="middle">0.25</text>
+      <text class="d-label" x="145" y="92" text-anchor="middle">0.5</text>
+      <text class="d-label" x="250" y="92" text-anchor="middle">1</text>
+      <text class="d-label" x="460" y="92" text-anchor="middle">2</text>
+      <path class="d-stroke" d="M75 110 H600"/>
+      <path class="d-stroke" d="M75 102 V118 M83.75 104 V116 M92.5 104 V116 M101.25 104 V116 M110 102 V118 M127.5 104 V116 M145 104 V116 M162.5 104 V116 M180 102 V118 M215 104 V116 M250 104 V116 M285 104 V116 M320 102 V118 M390 104 V116 M460 104 V116 M530 104 V116 M600 102 V118"/>
+      <text class="d-muted" x="75" y="136" text-anchor="middle">1</text>
+      <text class="d-muted" x="110" y="136" text-anchor="middle">2</text>
+      <text class="d-muted" x="180" y="136" text-anchor="middle">4</text>
+      <text class="d-muted" x="320" y="136" text-anchor="middle">8</text>
+      <text class="d-muted" x="600" y="136" text-anchor="middle">16</text>
+      <text class="d-text" x="505" y="50" text-anchor="middle">wanted 13.3</text>
+      <path class="d-accent" d="M505.5 58 V74 M505.5 74 L528 104"/>
+      <circle class="d-accent-fill" cx="530" cy="110" r="5"/>
+      <text class="d-text" x="530" y="166" text-anchor="middle">stored 14</text>
+      <path class="d-thin" d="M530 120 V150"/>
+    </svg>
+    <figcaption>Each doubling gets the same number of steps, so the gap doubles too. Real 16-bit floats have 1,024 steps per doubling and 32-bit floats have 8,388,608, but the pattern is the same.</figcaption>
+  </figure>
+
+  <p>For a 32-bit float the gap is at most the value divided by 8 million. For a 16-bit float it is at most the value divided by 1,000. So a 16-bit float still counts in steps of 1/32 second or finer below 64 seconds, but between 512 and 1,024 seconds the gap is 0.5 seconds, and above 65,504 there is nothing left: the value becomes infinity.</p>
+
+  <h3>lowp, mediump and highp</h3>
+  <p>GLSL ES, the shader language of WebGL and OpenGL ES, lets you ask for a precision with a <dfn>precision qualifier</dfn>. The spec only sets minimums; the GPU may give you more.</p>
+
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Qualifier</th><th>Minimum the spec allows</th><th>Common in practice</th></tr></thead>
+    <tbody>
+      <tr><td><code>highp</code></td><td>range ±2<sup>62</sup>, relative precision 2<sup>-16</sup></td><td>32-bit float</td></tr>
+      <tr><td><code>mediump</code></td><td>range ±2<sup>14</sup>, relative precision 2<sup>-10</sup></td><td>16-bit float on many phones, 32-bit on desktops</td></tr>
+      <tr><td><code>lowp</code></td><td>range ±2, steps of 2<sup>-8</sup></td><td>often the same as mediump</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p>Two details from the GLSL ES 1.0 spec matter. A fragment shader has no default float precision, so you must declare one. And <code>highp</code> in a fragment shader is optional: the macro <code>GL_FRAGMENT_PRECISION_HIGH</code> is defined when it is available. Desktop GPUs run all three at 32 bits, which is why these bugs hide on a developer's machine and appear on phones.</p>
+  <p>Why choose <code>mediump</code>? On many mobile GPUs 16-bit maths is faster and uses fewer registers. For colours and normals it is plenty.</p>
+
+  <h3>Two ways a pattern breaks</h3>
+  <p><strong>Large time.</strong> Every pixel reads the same time. As the gap grows, the animation can only move in steps of the gap: it stutters, jumps, then freezes. A 32-bit time after 1,000,000 seconds (11.6 days) has a gap of 1/16 second. A 16-bit time reaches that gap after 64 seconds.</p>
+  <p><strong>Large position.</strong> Neighbouring pixels have nearly the same position. When the gap is bigger than the distance between pixels, several pixels round to the same value and get the same colour. Smooth shapes become blocks.</p>
+  <p>The fix is the same for both: keep the numbers small <em>before</em> they become shader floats. Lua numbers in LÖVE are 64-bit doubles, with gaps more than 500 million times finer than a 32-bit float. So do the big arithmetic on the CPU, wrap the time by a whole number of the pattern's loops, measure positions from the camera or the object, and send only the small remainder.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Use <code>highp</code> for time, positions and texture coordinates. Use <code>mediump</code> for colours and directions. Never send a number that keeps growing for as long as the game runs.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>A grid of dots scrolls at half a cell per second. Drag <em>Offset</em> to add a big number to the time. On <em>highp</em> the scrolling stays smooth until about 10<sup>6</sup>; by 10<sup>7</sup> the dots jump half a cell once a second. Switch <em>Precision</em> to the simulated 16-bit <em>mediump</em> and it breaks below 10<sup>3</sup>, and above 65,504 the value overflows. Change <em>Large value in</em> to <em>Position</em>: now the dots turn into blocks. Then tick <em>Wrap on the CPU</em> and everything is perfect again at any offset.</p>
+
+  <figure class="demo wide" data-demo="precision">
+    <canvas id="precision"></canvas>
+    <figcaption>Stage 1 shows <code>fract()</code> of the x position as a grey ramp: a smooth ramp means the value is fine, steps mean it has been rounded. Stage 2 compares that value with the same sum done in double precision on the CPU: orange is ahead, blue is behind, full colour is 0.1 cell or more. The 16-bit mode is simulated by rounding in the shader, because desktop GPUs do not have real 16-bit floats.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program draws the same dot grid with the same numbers. Set <code>timeOffset</code> or <code>worldX</code> to a big value to see the problem, then press W to wrap on the CPU. The modulo runs on Lua's doubles, so the shader only ever sees numbers below 2. LÖVE puts 0,0 at the top-left of the screen and WebGL at the bottom-left; the dots look the same either way.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- W: wrap time and position on the CPU before sending them</span>
+local SCALE = 6.0        <span class="c">-- cells per screen height</span>
+local SPEED = 0.5        <span class="c">-- cells per second</span>
+local PERIOD = 2.0       <span class="c">-- 1 / SPEED: the scroll repeats every 2 seconds</span>
+local timeOffset = 1000000   <span class="c">-- pretend the game has run for 11.6 days</span>
+local worldX = 0             <span class="c">-- try 1000000 to break the dots into blocks</span>
+local wrap = false
+local time = 0               <span class="c">-- Lua numbers are 64-bit doubles</span>
+local shader
+
+local code = [[
+uniform vec2 u_resolution;
+uniform float u_T;   // seconds
+uniform float u_X;   // world x offset, in cells
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  vec2 local = screen_coords / u_resolution.y * 6.0;     // SCALE
+  float phase = local.x + u_X - u_T * 0.5;               // SPEED
+  vec2 cell = fract(vec2(phase, local.y)) - 0.5;
+  float d = length(cell);
+  float edge = 1.5 * 6.0 / u_resolution.y;               // 1.5 pixels
+  float dotMask = 1.0 - smoothstep(0.28, 0.28 + edge, d);
+  vec3 col = mix(vec3(0.08, 0.10, 0.16), vec3(1.0, 0.62, 0.2), dotMask);
+  return vec4(col, 1.0) * color;
+}
+]]
+
+function love.load()
+  shader = love.graphics.newShader(code)
+end
+
+function love.keypressed(key)
+  if key == "w" then wrap = not wrap end
+end
+
+function love.update(dt)
+  time = time + dt
+end
+
+function love.draw()
+  local w, h = love.graphics.getDimensions()
+  local t = timeOffset + time
+  local x = worldX
+<span class="k">  if wrap then
+    t = t % PERIOD       -- the pattern repeats, so nothing visible changes
+    x = x % 1.0          -- one cell wide
+  end</span>
+  shader:send("u_resolution", { w, h })
+  shader:send("u_T", t)  <span class="c">-- becomes a 32-bit float here</span>
+  shader:send("u_X", x)
+  love.graphics.setShader(shader)
+  love.graphics.rectangle("fill", 0, 0, w, h)
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_T;       // time sent to the shader, in seconds
+uniform float u_X;       // world x offset sent to the shader, in cells
+uniform float u_exactT;  // fract(T * SPEED), worked out on the CPU in double precision
+uniform float u_exactX;  // fract(X), also worked out on the CPU
+uniform float u_half;    // 1.0 = simulate a 16-bit mediump float
+uniform float u_stage;   // 0.0 input, 1.0 rounding error, 2.0 final colour
+
+const float SCALE = 6.0; // cells per screen height
+const float SPEED = 0.5; // cells per second
+
+// Round x to the nearest 16-bit float, which keeps 11 significant bits.
+float toHalf(float x) {
+  float a = abs(x);
+  if (a &lt; 0.00006103515625) return 0.0;  // below the smallest normal half
+  float e = floor(log2(a));
+  if (exp2(e) &gt; a) e -= 1.0;              // guard against log2 rounding
+  if (exp2(e + 1.0) &lt;= a) e += 1.0;
+  float gap = exp2(e - 10.0);             // distance to the next half
+  return sign(x) * floor(a / gap + 0.5) * gap;
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL.
+  vec2 local = gl_FragCoord.xy / u_resolution.y * SCALE;
+
+  // What the GPU computes: this pixel's x position in the scrolling grid.
+  float phase;
+  bool overflow = false;
+  if (u_half &gt; 0.5) {
+    overflow = abs(u_T) &gt; 65504.0 || abs(u_X) &gt; 65504.0;
+    float T = toHalf(u_T);
+    float X = toHalf(u_X);
+    phase = toHalf(toHalf(toHalf(local.x) + X) - toHalf(T * SPEED));
+  } else {
+    phase = local.x + u_X - u_T * SPEED;
+  }
+
+  // The same position, with the big whole parts removed on the CPU.
+  float exact = local.x + u_exactX - u_exactT;
+  float err = fract(phase) - fract(exact);
+  err = err - floor(err + 0.5);           // wrap into -0.5 .. 0.5 cells
+
+  vec2 cell = fract(vec2(phase, local.y)) - 0.5;
+  float d = length(cell);
+  float edge = 1.5 * SCALE / u_resolution.y;  // 1.5 pixels, in cells
+  float dotMask = 1.0 - smoothstep(0.28, 0.28 + edge, d);
+
+  vec3 col;
+  if (u_stage &lt; 0.5) {
+    col = vec3(fract(phase));             // stage 1: the input as a ramp
+  } else if (u_stage &lt; 1.5) {
+    float k = clamp(abs(err) / 0.1, 0.0, 1.0);  // full colour at 0.1 cell
+    vec3 side = err &gt; 0.0 ? vec3(1.0, 0.55, 0.15) : vec3(0.25, 0.55, 1.0);
+    col = mix(vec3(0.06), side, k);
+  } else {
+    col = mix(vec3(0.08, 0.10, 0.16), vec3(1.0, 0.62, 0.2), dotMask);
+  }
+
+  if (overflow) {                         // 16-bit floats stop at 65504
+    float band = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 24.0));
+    col = mix(vec3(0.12), vec3(0.85, 0.1, 0.5), band);
+  }
+  gl_FragColor = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code><span class="c">// Godot 4, canvas_item. UV has 0,0 at the top-left.</span>
+<span class="c">// TIME wraps at the project setting rendering/limits/time/time_rollover_secs</span>
+<span class="c">// (3600 by default), a whole number of 2-second loops, so it stays small.</span>
+shader_type canvas_item;
+
+void fragment() {
+<span class="k">    highp float phase = UV.x * 6.0 - TIME * 0.5;</span>
+    mediump vec2 cell = fract(vec2(phase, UV.y * 6.0)) - 0.5;  <span class="c">// small values: mediump is enough</span>
+    mediump float dot_mask = 1.0 - smoothstep(0.28, 0.31, length(cell));
+    COLOR = mix(vec4(0.08, 0.10, 0.16, 1.0), vec4(1.0, 0.62, 0.2, 1.0), dot_mask);
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code><span class="c">// Built-in pipeline, fragment function of an unlit shader whose v2f has uv.</span>
+<span class="c">// Unity UVs have 0,0 at the bottom-left, like WebGL.</span>
+<span class="c">// float is 32-bit; half is 16-bit on many mobile GPUs and 32-bit on desktop.</span>
+<span class="c">// Set from C#, wrapping the double-precision clock first:</span>
+<span class="c">//   material.SetFloat("_WrappedTime", (float)(Time.timeAsDouble % 2.0));</span>
+float _WrappedTime;
+
+half4 frag (v2f i) : SV_Target
+{
+<span class="k">    float phase = i.uv.x * 6.0 - _WrappedTime * 0.5;</span>
+    half2 cell = frac(float2(phase, i.uv.y * 6.0)) - 0.5;
+    half dotMask = 1.0 - smoothstep(0.28, 0.31, length(cell));
+    return lerp(half4(0.08, 0.10, 0.16, 1.0), half4(1.0, 0.62, 0.2, 1.0), dotMask);
+}</code></pre>
+  </div>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Wrapping inside the shader.</strong> <code>mod(u_time, 2.0)</code> in GLSL does not help. The value was rounded when it became a 32-bit float, before the shader ever saw it. Wrap on the CPU, in double precision.</li>
+    <li><strong>Wrapping by the wrong period.</strong> If the wrap period is not a whole number of every loop in the effect, the pattern jumps once per wrap. Pick a common multiple, or a long period such as an hour, so the jump is rare.</li>
+    <li><strong>Testing only on a desktop.</strong> Desktop GPUs run <code>mediump</code> at 32 bits, so a 16-bit problem never shows. Test on a phone, or simulate it as this demo does.</li>
+    <li><strong>A 32-bit clock on the CPU.</strong> Wrapping does not help if the CPU clock is already a 32-bit float. In Unity, <code>Time.time</code> is a float; <code>Time.timeAsDouble</code> is the double version.</li>
+    <li><strong>Large world positions.</strong> The same rounding hits vertex shaders: far from the origin, vertices snap to the float grid and meshes shake. Draw relative to the camera, or move the world origin when the player travels far.</li>
+    <li><strong>Cost.</strong> The fix costs one modulo per frame on the CPU and nothing on the GPU. <code>mediump</code> saves time on mobile only where it is safe: colours and normals.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Godot's <code>TIME</code> built-in rolls over by default every 3,600 seconds, set by the project setting <code>rendering/limits/time/time_rollover_secs</code>, so that time-based shaders do not lose precision in long sessions. Unity's shader language offers <code>float</code> and <code>half</code> so that mobile shaders can use 16-bit maths where it is safe. Unreal Engine 5 introduced Large World Coordinates, which store positions as doubles on the CPU so that very large worlds do not jitter.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Pick one shader in your project that uses time. Add a start offset of 1,000,000 seconds to the value you send and run the game: watch for stutter. Then wrap the time on the CPU by a whole number of the effect's loops, and check that the stutter is gone and the effect looks the same as with no offset. You are done when you can set the offset to any value and see no difference.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>The gap between neighbouring floats grows with the value: at most value / 8 million for 32-bit and value / 1,000 for 16-bit.</li>
+    <li>Large time makes animation stutter; large positions turn smooth shapes into blocks.</li>
+    <li><code>mediump</code> is often 16-bit on phones and 32-bit on desktops, so test on the hardware or simulate it.</li>
+    <li>Remove the big part on the CPU in double precision and send only the small remainder.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we look at branching: when an <code>if</code> in a shader costs time, and how <code>step</code> and <code>mix</code> can replace it.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Robert J. Simpson (editor), Khronos Group, <cite>The OpenGL ES Shading Language, version 1.00</cite>, section 4.5 on precision and precision qualifiers.</li>
+    <li>David Goldberg, <cite>What Every Computer Scientist Should Know About Floating-Point Arithmetic</cite>, ACM Computing Surveys, 1991.</li>
+    <li>Godot Engine documentation, <cite>Shading language</cite> (precision qualifiers) and the <cite>ProjectSettings</cite> page for <code>time_rollover_secs</code>.</li>
+    <li>Unity Manual, <cite>Shader data types and precision</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FRAG = [
+    "#ifdef GL_FRAGMENT_PRECISION_HIGH",
+    "precision highp float;",
+    "#else",
+    "precision mediump float;",
+    "#endif",
+    "",
+    "uniform vec2 u_resolution;",
+    "uniform float u_T;       // time sent to the shader, in seconds",
+    "uniform float u_X;       // world x offset sent to the shader, in cells",
+    "uniform float u_exactT;  // fract(T * SPEED), worked out on the CPU in double precision",
+    "uniform float u_exactX;  // fract(X), also worked out on the CPU",
+    "uniform float u_half;    // 1.0 = simulate a 16-bit mediump float",
+    "uniform float u_stage;   // 0.0 input, 1.0 rounding error, 2.0 final colour",
+    "",
+    "const float SCALE = 6.0; // cells per screen height",
+    "const float SPEED = 0.5; // cells per second",
+    "",
+    "// Round x to the nearest 16-bit float, which keeps 11 significant bits.",
+    "float toHalf(float x) {",
+    "  float a = abs(x);",
+    "  if (a < 0.00006103515625) return 0.0;  // below the smallest normal half",
+    "  float e = floor(log2(a));",
+    "  if (exp2(e) > a) e -= 1.0;              // guard against log2 rounding",
+    "  if (exp2(e + 1.0) <= a) e += 1.0;",
+    "  float gap = exp2(e - 10.0);             // distance to the next half",
+    "  return sign(x) * floor(a / gap + 0.5) * gap;",
+    "}",
+    "",
+    "void main() {",
+    "  // 0,0 is the bottom-left corner in WebGL.",
+    "  vec2 local = gl_FragCoord.xy / u_resolution.y * SCALE;",
+    "",
+    "  // What the GPU computes: this pixel's x position in the scrolling grid.",
+    "  float phase;",
+    "  bool overflow = false;",
+    "  if (u_half > 0.5) {",
+    "    overflow = abs(u_T) > 65504.0 || abs(u_X) > 65504.0;",
+    "    float T = toHalf(u_T);",
+    "    float X = toHalf(u_X);",
+    "    phase = toHalf(toHalf(toHalf(local.x) + X) - toHalf(T * SPEED));",
+    "  } else {",
+    "    phase = local.x + u_X - u_T * SPEED;",
+    "  }",
+    "",
+    "  // The same position, with the big whole parts removed on the CPU.",
+    "  float exact = local.x + u_exactX - u_exactT;",
+    "  float err = fract(phase) - fract(exact);",
+    "  err = err - floor(err + 0.5);           // wrap into -0.5 .. 0.5 cells",
+    "",
+    "  vec2 cell = fract(vec2(phase, local.y)) - 0.5;",
+    "  float d = length(cell);",
+    "  float edge = 1.5 * SCALE / u_resolution.y;  // 1.5 pixels, in cells",
+    "  float dotMask = 1.0 - smoothstep(0.28, 0.28 + edge, d);",
+    "",
+    "  vec3 col;",
+    "  if (u_stage < 0.5) {",
+    "    col = vec3(fract(phase));             // stage 1: the input as a ramp",
+    "  } else if (u_stage < 1.5) {",
+    "    float k = clamp(abs(err) / 0.1, 0.0, 1.0);  // full colour at 0.1 cell",
+    "    vec3 side = err > 0.0 ? vec3(1.0, 0.55, 0.15) : vec3(0.25, 0.55, 1.0);",
+    "    col = mix(vec3(0.06), side, k);",
+    "  } else {",
+    "    col = mix(vec3(0.08, 0.10, 0.16), vec3(1.0, 0.62, 0.2), dotMask);",
+    "  }",
+    "",
+    "  if (overflow) {                         // 16-bit floats stop at 65504",
+    "    float band = step(0.5, fract((gl_FragCoord.x + gl_FragCoord.y) / 24.0));",
+    "    col = mix(vec3(0.12), vec3(0.85, 0.1, 0.5), band);",
+    "  }",
+    "  gl_FragColor = vec4(col, 1.0);",
+    "}"
+  ].join('\n');
+
+  var SPEED = 0.5;
+  var PERIOD = 2.0;
+
+  var ui = DemoKit.controls('[data-demo="precision"]');
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Input: fract(x)' },
+      { value: '1', label: '2. Rounding error' },
+      { value: '2', label: '3. Final colour' }
+    ],
+    value: '2',
+    onChange: refresh
+  });
+  var target = ui.select({
+    label: 'Large value in',
+    options: [{ value: 'time', label: 'Time' }, { value: 'position', label: 'Position' }],
+    value: 'time',
+    onChange: refresh
+  });
+  var power = ui.slider({ label: 'Offset (power of ten)', min: 0, max: 7, step: 0.1, value: 0, onInput: refresh });
+  var precision = ui.select({
+    label: 'Precision',
+    options: [
+      { value: 'high', label: 'highp (32-bit, real)' },
+      { value: 'half', label: 'mediump (16-bit, simulated)' }
+    ],
+    value: 'high',
+    onChange: refresh
+  });
+  var wrap = ui.toggle({ label: 'Wrap on the CPU', value: false, onChange: refresh });
+  var sentOut = ui.readout({ label: 'Value sent' });
+  var gapOut = ui.readout({ label: 'Gap to the next float' });
+
+  function offset() { return Math.pow(10, power.value) - 1; }
+
+  // Every number here is a JavaScript double, like a Lua number in LÖVE.
+  function values(t) {
+    var big = offset();
+    var T = target.value === 'time' ? big + t : t;
+    var X = target.value === 'position' ? big : 0;
+    var exactT = ((T * SPEED) % 1 + 1) % 1;
+    var exactX = ((X % 1) + 1) % 1;
+    if (wrap.value) {
+      T = T % PERIOD;
+      X = X % 1;
+    }
+    return { T: T, X: X, exactT: exactT, exactX: exactX };
+  }
+
+  function gap(v, bits) {
+    v = Math.abs(v);
+    if (bits === 10 && v > 65504) return 'overflow';
+    var smallest = bits === 10 ? Math.pow(2, -14) : Math.pow(2, -126);
+    var e = Math.floor(Math.log2(Math.max(v, smallest)));
+    var g = Math.pow(2, e - bits);
+    return g >= 1 ? String(g) : '1/' + Math.round(1 / g);
+  }
+
+  function fmt(v) {
+    return v.toLocaleString('en-US', { maximumFractionDigits: v < 100 ? 3 : 1 });
+  }
+
+  var handle = null;
+
+  function updateReadouts(t) {
+    var v = values(t);
+    var big = target.value === 'time' ? v.T : v.X;
+    var unit = target.value === 'time' ? ' s' : ' cells';
+    var text = fmt(big) + unit;
+    if (target.value === 'time' && big >= 3600) {
+      text += big >= 86400 ? ' (' + fmt(big / 86400) + ' days)' : ' (' + fmt(big / 3600) + ' hours)';
+    }
+    sentOut.set(text);
+    gapOut.set('32-bit ' + gap(big, 23) + ', 16-bit ' + gap(big, 10));
+  }
+
+  function refresh() {
+    if (!handle) return;
+    updateReadouts(handle.state.time);
+    handle.redraw();
+  }
+
+  handle = DemoKit.shader('#precision', {
+    fragment: FRAG,
+    aspect: 16 / 9,
+    minHeight: 240,
+    maxHeight: 420,
+    label: 'A grid of orange dots scrolling sideways. Large time or position values make it stutter or break into blocks.',
+    uniforms: {
+      u_T: function (s) { return values(s.time).T; },
+      u_X: function (s) { return values(s.time).X; },
+      u_exactT: function (s) { return values(s.time).exactT; },
+      u_exactX: function (s) { return values(s.time).exactX; },
+      u_half: function () { return precision.value === 'half' ? 1 : 0; },
+      u_stage: function () { return Number(stage.value); }
+    },
+    update: function (dt, s) {
+      if (s.frame % 6 === 0) updateReadouts(s.time);
+    }
+  });
+
+  updateReadouts(0);
+})();
+</script>
+</body>
+</html>

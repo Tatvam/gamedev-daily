@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Readable interfaces: show what matters when it matters · Game Dev Daily</title>
+<meta name="description" content="How to decide which HUD elements stay on, which appear only when their value changes, and which wait until the player asks.">
+<meta name="gdd:topic" content="game-design">
+<meta name="gdd:date" content="2026-12-10">
+<meta name="gdd:level" content="beginner">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-design">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Readable interfaces: show what matters when it matters</h1>
+  <p class="lede">How to decide which parts of a game's display stay on screen, which appear only when their value changes, and which wait until the player asks for them.</p>
+</header>
+
+<section data-section="hook">
+  <p>An enemy walks out from behind the minimap and hits you before you ever saw it. A minute later you press fire and get an empty click, because someone tidied the ammo counter away.</p>
+  <p>Both are interface failures, in opposite directions. The first screen showed too much. The second showed too little, at the moment it mattered.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Every element costs space and attention</h2>
+  <p>A <dfn>HUD</dfn> (heads-up display) is the information drawn over the game view: health, ammo, score, a map. Each element costs two things. It covers part of the play area, and it competes for the player's eyes. In an action game, players tend to look at their character and the space around it, and only glance at the edges.</p>
+  <p>So the question for each element is not "is this useful?" Almost everything is useful sometimes. The question is "does the player need this <em>right now</em>?"</p>
+
+  <h3>Three places an element can live</h3>
+  <ul>
+    <li><strong>Always on.</strong> Information the player checks every few seconds. Keep it small and in one fixed place, so a glance finds it.</li>
+    <li><strong>Show on change.</strong> Information that only needs attention when it changes. It appears when its value changes, stays for a while, then fades out.</li>
+    <li><strong>On demand.</strong> Information the player uses to plan, not to react: a full map, a quest log, detailed stats. It appears when the player presses a button or opens a menu.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 296" role="img" aria-label="A decision chart. Start with a HUD element and ask whether it is checked every few seconds. If yes, keep it always on. If no, ask whether a change needs action. If yes, show it on change and pin it while it is critical. If no, put it on demand behind a button or menu.">
+      <rect class="d-box" x="12" y="28" width="108" height="44" rx="6"/>
+      <text class="d-text" x="66" y="55" text-anchor="middle">HUD element</text>
+      <path class="d-stroke" d="M120 50 H152"/>
+      <path class="d-accent-fill" d="M160 50 L150 45 L150 55 Z"/>
+
+      <rect class="d-fill" x="160" y="26" width="214" height="48" rx="24"/>
+      <text class="d-text" x="267" y="55" text-anchor="middle">Checked every few seconds?</text>
+      <path class="d-stroke" d="M374 50 H410"/>
+      <path class="d-accent-fill" d="M418 50 L408 45 L408 55 Z"/>
+      <text class="d-muted" x="394" y="40" text-anchor="middle">yes</text>
+
+      <rect class="d-accent-soft" x="418" y="22" width="210" height="56" rx="8"/>
+      <text class="d-label" x="523" y="45" text-anchor="middle">Always on</text>
+      <text class="d-muted" x="523" y="64" text-anchor="middle">health in an action game</text>
+
+      <path class="d-stroke" d="M267 74 V108"/>
+      <path class="d-accent-fill" d="M267 116 L262 106 L272 106 Z"/>
+      <text class="d-muted" x="279" y="98">no</text>
+
+      <rect class="d-fill" x="160" y="116" width="214" height="48" rx="24"/>
+      <text class="d-text" x="267" y="145" text-anchor="middle">Does a change need action?</text>
+      <path class="d-stroke" d="M374 140 H410"/>
+      <path class="d-accent-fill" d="M418 140 L408 135 L408 145 Z"/>
+      <text class="d-muted" x="394" y="130" text-anchor="middle">yes</text>
+
+      <rect class="d-accent-soft" x="418" y="112" width="210" height="56" rx="8"/>
+      <text class="d-label" x="523" y="135" text-anchor="middle">Show on change</text>
+      <text class="d-muted" x="523" y="154" text-anchor="middle">ammo, coins; pin when low</text>
+
+      <path class="d-stroke" d="M267 164 V230 H410"/>
+      <path class="d-accent-fill" d="M418 230 L408 225 L408 235 Z"/>
+      <text class="d-muted" x="279" y="196">no</text>
+
+      <rect class="d-accent-soft" x="418" y="202" width="210" height="56" rx="8"/>
+      <text class="d-label" x="523" y="225" text-anchor="middle">On demand</text>
+      <text class="d-muted" x="523" y="244" text-anchor="middle">map, quest log, full stats</text>
+
+      <text class="d-muted" x="12" y="284">Anything that fits none of these: move it into the world, or cut it.</text>
+    </svg>
+    <figcaption>Two questions sort most elements. The answers depend on the genre: in a strategy game, far more belongs in the top box.</figcaption>
+  </figure>
+
+  <h3>The timing of "show on change"</h3>
+  <p>An element that shows on change needs three numbers. Treat these as starting points to tune:</p>
+  <ul>
+    <li><strong>Linger</strong>, how long it stays after the value changes. About 2 seconds is a fair start. Much under 1 second and it can vanish before the player's eyes get there.</li>
+    <li><strong>Fade</strong>, how long it takes to appear or disappear. About 0.25 seconds. A pop-in catches the eye; a slow fade-out does not distract.</li>
+    <li><strong>Pin</strong>, a condition that keeps it visible no matter what. Low health and low ammo are the classic cases: when the player needs to act on a value, it must not hide. In the demo both pin at 2 or less.</li>
+  </ul>
+
+  <h3>Put it where the eyes already are</h3>
+  <p>Placement matters as much as timing. The demo's "on change" display draws the ammo as small pips under the character, because that is where the player is looking when they fire. Erik Fagerholt and Magnus Lorentzon's 2009 thesis <cite>Beyond the HUD</cite> sorts interface elements into four kinds, by whether they sit in the game's space and whether they belong to its story:</p>
+  <ul>
+    <li><dfn>Non-diegetic</dfn>: a classic overlay, like a health bar in a corner.</li>
+    <li><dfn>Diegetic</dfn>: part of the world, something the character could see, like a fuel gauge on a vehicle's dashboard.</li>
+    <li><dfn>Spatial</dfn>: placed in the scene but not part of the story, like the ammo pips under the character.</li>
+    <li><dfn>Meta</dfn>: part of the story but drawn on the screen, like blood smeared across the view.</li>
+  </ul>
+  <p>You do not need to make everything diegetic. The vocabulary simply reminds you that the corner of the screen is one option among several.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>If the player will not look at it in the next few seconds, it probably does not need to be on screen now. If they need it to decide what to do next, it must not be hidden.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Survive in a small arena, picking up coins and shooting slimes, under three displays. Start with "Cluttered" and watch the edges: slimes walk in from under the panels. Then try "Minimal" and run out of ammo. Then "Show on change", and drag the linger slider down to 0.5 seconds and up to 5. Each display keeps its own counters.</p>
+
+  <figure class="demo wide" data-demo="hud">
+    <canvas id="hud"></canvas>
+    <canvas id="hud-timeline"></canvas>
+    <figcaption>Controls: click or tap the arena to start. Move with the arrow keys or WASD, or hold a finger or the mouse where you want to go. Space or the Fire button shoots at the nearest slime. R or Reload refills the 8-shot magazine in 0.9 seconds. M or Map opens the map and objective in the "Show on change" display. The strip below the arena shows which elements were on screen over the last 10 seconds, with a tick where a value changed. "From under the HUD" counts hits by a slime that was hidden by a panel in the 0.6 seconds before it touched you.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The "show on change" logic from the demo, with the same names and numbers. Game code only ever changes <code>value</code>, for example <code>elements.ammo.value = elements.ammo.value - 1</code>. The element notices the change itself.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- HUD elements that appear when their value changes, then fade out.</span>
+local LINGER = 2.0   <span class="c">-- seconds an element stays after a change</span>
+local FADE = 0.25    <span class="c">-- seconds to fade fully in or out</span>
+local LOW = 2        <span class="c">-- at or below this, health and ammo stay pinned</span>
+
+local function newElement(value, pinWhen)
+  return { value = value, last = value, shownUntil = -1,
+           alpha = 0, pinWhen = pinWhen }
+end
+
+local function isLow(v) return v &lt;= LOW end
+
+local elements = {
+  health = newElement(5, isLow),
+  ammo   = newElement(8, isLow),
+  coins  = newElement(0, nil),
+  score  = newElement(0, nil),
+}
+local clock = 0
+
+local function updateElement(e, dt)
+  if e.value ~= e.last then
+    e.last = e.value
+<span class="k">    e.shownUntil = clock + LINGER</span>
+  end
+  local pinned = e.pinWhen ~= nil and e.pinWhen(e.value)
+  local target = 0
+<span class="k">  if clock &lt; e.shownUntil or pinned then target = 1 end</span>
+  local step = dt / FADE
+  if e.alpha &lt; target then
+    e.alpha = math.min(target, e.alpha + step)
+  else
+    e.alpha = math.max(target, e.alpha - step)
+  end
+end
+
+function love.update(dt)
+  clock = clock + dt
+  for _, e in pairs(elements) do updateElement(e, dt) end
+end
+
+function love.draw()
+  for name, e in pairs(elements) do
+    if e.alpha &gt; 0 then
+      love.graphics.setColor(1, 1, 1, e.alpha)
+      drawElement(name, e)   <span class="c">-- your own drawing code</span>
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end</code></pre>
+  </div>
+  <p>The cluttered and minimal displays in the demo skip this and simply set <code>alpha</code> to 1 or 0. The map is the on-demand case: a key flips a flag, and the same fade runs toward it.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Hiding what the player plans with.</strong> The minimal display looks clean and causes empty clicks. If a value decides the player's next action, pin it when it gets critical, or keep it on.</li>
+    <li><strong>Values that change every frame.</strong> A timer or a smoothly filling bar retriggers "show on change" constantly, so it never hides. Trigger on meaningful steps instead, such as the last ten seconds of a timer.</li>
+    <li><strong>Covering the places where danger appears.</strong> If enemies enter from the edges, the corners are not free real estate. Keep panels small, or away from spawn points.</li>
+    <li><strong>A linger that is too short.</strong> The value is gone before the eyes arrive, and the player learns not to look.</li>
+    <li><strong>One display for everyone.</strong> Some players want everything visible all the time, and some need larger text. Letting each element be set to always, on change or off is a common and cheap option.</li>
+  </ul>
+  <h3>When not to use it</h3>
+  <p>In strategy games, management sims and many online role-playing games, the interface <em>is</em> the game, and dense, always-on information is correct. Competitive players often want constant numbers so they never have to wait for them. Horror games may hide information on purpose, because uncertainty is the point.</p>
+  <p>Be honest about one misuse. The always-on layer is the most valuable space on the screen, and some games fill it with store buttons, flashing badges and premium currency counters that exist to pull attention toward spending. That works against the player. If something stays on screen, it should be because the player needs it.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p><cite>Dead Space</cite> (2008) is the well-known diegetic example: the player's health is shown as a light strip along the back of the character's suit, and the ammo count is projected from the weapon itself, so the information sits where the player is already looking.</p>
+  <p>Many open-world games ship with a sparse display and a settings page to adjust it. <cite>Red Dead Redemption 2</cite> (2018), for example, lets players turn off the minimap and the HUD.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>List every element on your game's screen. For each, answer the two questions in the diagram and write "always", "on change" or "on demand" beside it. Pick one element marked "on change", add the <code>updateElement</code> logic with a 2 second linger, and give it a pin condition if it can become critical. You are done when, during a minute of normal play, that element is hidden most of the time and is always visible when you need to act on it.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Every HUD element costs screen space and attention. Ask whether the player needs it right now.</li>
+    <li>Sort elements into always on, show on change, and on demand.</li>
+    <li>For show on change, start from about 2 seconds of linger and 0.25 seconds of fade, and pin values the player must act on.</li>
+    <li>Place information where the player is already looking, sometimes in the world itself.</li>
+    <li>Dense displays are right for some genres, and the always-on layer should serve the player, not the store.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, control remapping and input options: why letting players rebind keys and switch hold to toggle opens a game to more people.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Erik Fagerholt and Magnus Lorentzon, <cite>Beyond the HUD: User Interfaces for Increased Player Immersion in FPS Games</cite>, Master's thesis, Chalmers University of Technology, 2009.</li>
+    <li>Celia Hodent, <cite>The Gamer's Brain: How Neuroscience and UX Can Impact Video Game Design</cite> (2017), for attention and perception in interface design.</li>
+    <li><cite>Game Accessibility Guidelines</cite>, a collaborative set of guidelines from developers and accessibility specialists, for interface options such as resizable text.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var LINGER_DEFAULT = 2.0, FADE = 0.25, LOW = 2;
+  var MAX_HEALTH = 5, MAG = 8, RELOAD_TIME = 0.9;
+  var PLAYER_SPEED = 170, PLAYER_R = 9;
+  var ENEMY_SPEED = 55, ENEMY_R = 8, SPAWN_EVERY = 1.5, MAX_ENEMIES = 6;
+  var BULLET_SPEED = 420, FIRE_COOLDOWN = 0.18, INVULN = 1.0, HIDDEN_WINDOW = 0.6;
+  var COIN_R = 6, MAX_COINS = 3, XP_PER_LEVEL = 10;
+  var SAMPLE = 0.1, SAMPLES = 100;
+  var MODES = ['clutter', 'minimal', 'change'];
+
+  var rand = DemoKit.rng(11);
+  var clamp = DemoKit.clamp;
+
+  // ------------------------------------------------------------ show on change
+  function isLow(v) { return v <= LOW; }
+  function newElement(value, pinWhen) {
+    return { value: value, last: value, shownUntil: -1, alpha: 0, pinWhen: pinWhen, changed: false };
+  }
+  var elements = {
+    health: newElement(MAX_HEALTH, isLow),
+    ammo: newElement(MAG, isLow),
+    coins: newElement(0, null),
+    score: newElement(0, null),
+    xp: newElement(0, null)
+  };
+  var NAMES = ['health', 'ammo', 'coins', 'score', 'xp'];
+  var clock = 0;
+  var linger = LINGER_DEFAULT;
+
+  function approach(v, target, step) {
+    return v < target ? Math.min(target, v + step) : Math.max(target, v - step);
+  }
+  function updateElement(e, dt) {
+    if (e.value !== e.last) {
+      e.last = e.value;
+      e.shownUntil = clock + linger;
+      e.changed = true;
+    }
+    var pinned = e.pinWhen !== null && e.pinWhen(e.value);
+    var target = (clock < e.shownUntil || pinned) ? 1 : 0;
+    e.alpha = approach(e.alpha, target, dt / FADE);
+  }
+
+  // ------------------------------------------------------------ game state
+  var mode = 'clutter';
+  var running = false;
+  var message = 'Click or tap the arena to start';
+  var W = 640, H = 340;
+  var player = { x: 320, y: 170, fx: 0, fy: -1, invuln: 0 };
+  var enemies = [], bullets = [], coins = [], popups = [], feed = [];
+  var spawnT = 0, cool = 0, reloadT = 0, runTime = 0, level = 1;
+  var mapOpen = false, mapAlpha = 0;
+  var counters = {};
+  var history = [], sampleT = 0, coverage = 0;
+
+  function zeroCounters() {
+    MODES.forEach(function (m) { counters[m] = { hits: 0, hidden: 0, dry: 0, hiddenDry: 0 }; });
+  }
+  zeroCounters();
+
+  function log(text) {
+    feed.push(text);
+    if (feed.length > 3) feed.shift();
+  }
+  function popup(text, x, y) { popups.push({ text: text, x: x, y: y, life: 0.8 }); }
+
+  function visible(name) {
+    if (mode === 'clutter') return 1;
+    if (mode === 'minimal') return name === 'health' ? 1 : 0;
+    if (name === 'map') return mapAlpha;
+    return elements[name].alpha;
+  }
+
+  function spawnEnemy() {
+    var p = rand() * 2 * (W + H), x, y;
+    if (p < W) { x = p; y = 10; }
+    else if (p < W + H) { x = W - 10; y = p - W; }
+    else if (p < 2 * W + H) { x = W - (p - W - H); y = H - 10; }
+    else { x = 10; y = H - (p - 2 * W - H); }
+    enemies.push({ x: clamp(x, 10, W - 10), y: clamp(y, 10, H - 10), hiddenAt: -10 });
+  }
+  function spawnCoin() {
+    var x = W / 2, y = H / 2;
+    for (var tries = 0; tries < 6; tries++) {
+      x = 30 + rand() * Math.max(1, W - 60);
+      y = 30 + rand() * Math.max(1, H - 60);
+      if (Math.hypot(x - player.x, y - player.y) > 70) break;
+    }
+    coins.push({ x: x, y: y });
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    message = '';
+    enemies = []; bullets = []; popups = [];
+    player.x = W / 2; player.y = H / 2; player.invuln = 0;
+    elements.health.value = MAX_HEALTH;
+    elements.ammo.value = MAG;
+    reloadT = 0; cool = 0; spawnT = 0.6; runTime = 0;
+    while (coins.length < MAX_COINS) spawnCoin();
+    log('Run started');
+  }
+
+  function fire() {
+    if (!running) { start(); return; }
+    if (reloadT > 0 || cool > 0) return;
+    cool = FIRE_COOLDOWN;
+    if (elements.ammo.value === 0) {
+      var c = counters[mode];
+      c.dry += 1;
+      if (visible('ammo') < 0.5) c.hiddenDry += 1;
+      popup('click', player.x, player.y - 16);
+      return;
+    }
+    elements.ammo.value -= 1;
+    var tx = player.fx, ty = player.fy, best = Infinity;
+    enemies.forEach(function (e) {
+      var dx = e.x - player.x, dy = e.y - player.y, d = dx * dx + dy * dy;
+      if (d < best) {
+        best = d;
+        var l = Math.sqrt(d) || 1;
+        tx = dx / l; ty = dy / l;
+      }
+    });
+    bullets.push({ x: player.x, y: player.y, vx: tx * BULLET_SPEED, vy: ty * BULLET_SPEED, life: 1.2 });
+  }
+  function reload() {
+    if (!running) { start(); return; }
+    if (reloadT > 0 || elements.ammo.value === MAG) return;
+    elements.ammo.value = 0;
+    reloadT = RELOAD_TIME;
+  }
+  function toggleMap() {
+    if (!running) { start(); return; }
+    mapOpen = !mapOpen;
+  }
+
+  // ------------------------------------------------------------ HUD layout
+  function layout() {
+    var out = [];
+    var m = clamp(Math.round(W * 0.22), 70, 120);
+    if (mode === 'clutter') {
+      out.push({ id: 'status', x: 8, y: 8, w: 150, h: 80, a: 1, solid: true });
+      out.push({ id: 'quest', x: 8, y: 94, w: 150, h: 42, a: 1, solid: true });
+      out.push({ id: 'map', x: W - m - 8, y: 8, w: m, h: m, a: 1, solid: true });
+      out.push({ id: 'buffs', x: W - 36, y: m + 16, w: 28, h: 108, a: 1, solid: true });
+      out.push({ id: 'feed', x: 8, y: H - 84, w: Math.min(230, W - 120), h: 58, a: 1, solid: true });
+      out.push({ id: 'xp', x: 8, y: H - 18, w: W - 104, h: 10, a: 1, solid: true });
+    } else if (mode === 'minimal') {
+      out.push({ id: 'hearts', x: 8, y: 8, w: 96, h: 24, a: 1, solid: true });
+    } else {
+      out.push({ id: 'hearts', x: 8, y: 8, w: 96, h: 24, a: elements.health.alpha, solid: true });
+      out.push({ id: 'coins', x: 8, y: 38, w: 84, h: 22, a: elements.coins.alpha, solid: true });
+      out.push({ id: 'score', x: W / 2 - 48, y: 8, w: 96, h: 22, a: elements.score.alpha, solid: true });
+      out.push({ id: 'xp', x: 8, y: H - 12, w: W - 104, h: 5, a: elements.xp.alpha, solid: false });
+      out.push({ id: 'pips', x: player.x - 20, y: player.y + 14, w: 40, h: 5, a: elements.ammo.alpha, solid: false });
+      out.push({ id: 'map', x: W - m - 8, y: 8, w: m, h: m, a: mapAlpha, solid: true });
+      out.push({ id: 'quest', x: 8, y: 66, w: 150, h: 42, a: mapAlpha, solid: true });
+    }
+    return out;
+  }
+  function underHud(e, boxes) {
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i];
+      if (b.solid && b.a > 0.5 && e.x > b.x && e.x < b.x + b.w && e.y > b.y && e.y < b.y + b.h) return true;
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------ controls
+  var ui = DemoKit.controls('[data-demo="hud"]');
+  ui.select({
+    label: 'Display',
+    options: [
+      { value: 'clutter', label: 'Cluttered: everything always on' },
+      { value: 'minimal', label: 'Minimal: health only' },
+      { value: 'change', label: 'Show on change' }
+    ],
+    value: mode,
+    onChange: function (v) { mode = v; mapOpen = false; showReadouts(); }
+  });
+  ui.slider({
+    label: 'Linger after a change', min: 0.5, max: 5, step: 0.5, value: LINGER_DEFAULT, unit: ' s',
+    onInput: function (v) { linger = v; }
+  });
+  ui.button({ label: 'Fire (Space)', onClick: fire });
+  ui.button({ label: 'Reload (R)', onClick: reload });
+  ui.button({ label: 'Map (M)', onClick: toggleMap });
+  ui.button({ label: 'Reset counters', onClick: function () { zeroCounters(); showReadouts(); } });
+  var rHits = ui.readout({ label: 'Hits (from under the HUD)' });
+  var rDry = ui.readout({ label: 'Empty clicks (ammo hidden)' });
+  var rCover = ui.readout({ label: 'Screen covered by HUD' });
+
+  function showReadouts() {
+    var c = counters[mode];
+    rHits.set(c.hits + ' (' + c.hidden + ')');
+    rDry.set(c.dry + ' (' + c.hiddenDry + ')');
+    rCover.set(Math.round(coverage * 100) + '%');
+  }
+
+  // ------------------------------------------------------------ timeline strip
+  var ROWS = [['Health', 'health'], ['Ammo', 'ammo'], ['Coins', 'coins'], ['Score', 'score'], ['Map', 'map']];
+  var timeline = DemoKit.canvas('#hud-timeline', {
+    animate: false,
+    height: 128,
+    label: 'Timeline of which HUD elements were visible over the last ten seconds',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.fillStyle = c.ink3;
+      ctx.fillText('On screen, last 10 s. Tick = value changed', 6, 14);
+      var x0 = 58, x1 = s.width - 8, cell = (x1 - x0) / SAMPLES;
+      ROWS.forEach(function (row, i) {
+        var y = 24 + i * 20;
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = c.ink2;
+        ctx.fillText(row[0], 6, y + 11);
+        ctx.fillStyle = c.line;
+        ctx.fillRect(x0, y, x1 - x0, 14);
+        var offset = SAMPLES - history.length;
+        history.forEach(function (h, j) {
+          var x = x0 + (j + offset) * cell;
+          var v = h.v[row[1]];
+          if (v > 0.02) {
+            ctx.globalAlpha = v;
+            ctx.fillStyle = c.topic;
+            ctx.fillRect(x, y, cell + 0.6, 14);
+          }
+          if (h.ch[row[1]]) {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = c.ink;
+            ctx.fillRect(x, y - 2, 2, 18);
+          }
+        });
+      });
+      ctx.globalAlpha = 1;
+    }
+  });
+
+  function takeSample() {
+    var h = { v: {}, ch: {} };
+    ROWS.forEach(function (row) {
+      var k = row[1];
+      h.v[k] = visible(k);
+      h.ch[k] = k !== 'map' && elements[k].changed;
+    });
+    NAMES.forEach(function (k) { elements[k].changed = false; });
+    history.push(h);
+    if (history.length > SAMPLES) history.shift();
+    timeline.redraw();
+  }
+
+  // ------------------------------------------------------------ drawing helpers
+  function rr(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+  function heart(ctx, x, y, r, full, c) {
+    ctx.beginPath();
+    ctx.moveTo(x, y + r * 0.9);
+    ctx.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.6, y - r * 1.3, x, y - r * 0.4);
+    ctx.bezierCurveTo(x + r * 0.6, y - r * 1.3, x + r * 1.6, y - r * 0.2, x, y + r * 0.9);
+    ctx.closePath();
+    if (full) { ctx.fillStyle = c.bad; ctx.fill(); }
+    else { ctx.strokeStyle = c.ink3; ctx.lineWidth = 1.2; ctx.stroke(); }
+  }
+  function hearts(ctx, x, y, c) {
+    for (var i = 0; i < MAX_HEALTH; i++) heart(ctx, x + 12 + i * 17, y, 5.5, i < elements.health.value, c);
+  }
+  function clockText(t) {
+    var sec = Math.floor(t);
+    var m = Math.floor(sec / 60), r = sec % 60;
+    return m + ':' + (r < 10 ? '0' : '') + r;
+  }
+
+  function drawBox(ctx, b, c) {
+    if (b.a <= 0.01) return;
+    ctx.save();
+    if (b.solid) {
+      ctx.globalAlpha = b.a * 0.93;
+      ctx.fillStyle = c.surface;
+      rr(ctx, b.x, b.y, b.w, b.h, 6);
+      ctx.fill();
+      ctx.globalAlpha = b.a;
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = (b.id === 'hearts' && elements.health.value <= LOW) ? c.bad : c.line;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = b.a;
+    ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = c.ink;
+    var i;
+    if (b.id === 'hearts') {
+      hearts(ctx, b.x, b.y + b.h / 2, c);
+    } else if (b.id === 'status') {
+      hearts(ctx, b.x, b.y + 15, c);
+      ctx.fillStyle = c.ink;
+      ctx.fillText('Ammo ' + elements.ammo.value + '/' + MAG + (reloadT > 0 ? ' reloading' : ''), b.x + 8, b.y + 40);
+      ctx.fillText('Coins ' + elements.coins.value, b.x + 8, b.y + 56);
+      ctx.fillText('Score ' + elements.score.value + '   Time ' + clockText(runTime), b.x + 8, b.y + 72);
+    } else if (b.id === 'quest') {
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('Objective: find 3 relics', b.x + 8, b.y + 17);
+      ctx.fillText('in the north ruins (0/3)', b.x + 8, b.y + 33);
+    } else if (b.id === 'map') {
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(b.x + 5, b.y + 5, b.w - 10, b.h - 10);
+      var mx = function (x) { return b.x + 5 + (x / W) * (b.w - 10); };
+      var my = function (y) { return b.y + 5 + (y / H) * (b.h - 10); };
+      ctx.fillStyle = c.warn;
+      coins.forEach(function (k) { ctx.fillRect(mx(k.x) - 1.5, my(k.y) - 1.5, 3, 3); });
+      ctx.fillStyle = c.bad;
+      enemies.forEach(function (e) { ctx.fillRect(mx(e.x) - 1.5, my(e.y) - 1.5, 3, 3); });
+      ctx.fillStyle = c.topic;
+      ctx.fillRect(mx(player.x) - 2, my(player.y) - 2, 4, 4);
+    } else if (b.id === 'buffs') {
+      var letters = ['S', 'R', 'H', '+'];
+      ctx.textAlign = 'center';
+      for (i = 0; i < 4; i++) {
+        ctx.fillStyle = c.surface2;
+        ctx.fillRect(b.x + 3, b.y + 4 + i * 26, 22, 22);
+        ctx.fillStyle = c.ink2;
+        ctx.fillText(letters[i], b.x + 14, b.y + 19 + i * 26);
+      }
+      ctx.textAlign = 'left';
+    } else if (b.id === 'feed') {
+      ctx.fillStyle = c.ink2;
+      for (i = 0; i < feed.length; i++) ctx.fillText(feed[i], b.x + 8, b.y + 16 + i * 17);
+    } else if (b.id === 'xp') {
+      ctx.fillStyle = c.line;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      ctx.fillStyle = c.topic;
+      ctx.fillRect(b.x, b.y, b.w * (elements.xp.value / XP_PER_LEVEL), b.h);
+    } else if (b.id === 'coins') {
+      ctx.fillText('Coins ' + elements.coins.value, b.x + 8, b.y + 15);
+    } else if (b.id === 'score') {
+      ctx.textAlign = 'center';
+      ctx.fillText('Score ' + elements.score.value, b.x + b.w / 2, b.y + 15);
+      ctx.textAlign = 'left';
+    } else if (b.id === 'pips') {
+      for (i = 0; i < MAG; i++) {
+        if (i < elements.ammo.value) {
+          ctx.fillStyle = elements.ammo.value <= LOW ? c.bad : c.ink;
+          ctx.fillRect(b.x + i * 5, b.y, 3.5, b.h);
+        } else {
+          ctx.strokeStyle = c.ink3;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(b.x + i * 5 + 0.5, b.y + 0.5, 2.5, b.h - 1);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  // ------------------------------------------------------------ the arena
+  DemoKit.canvas('#hud', {
+    height: 340,
+    keys: true,
+    drag: true,
+    label: 'A small arena game with a heads-up display that can be cluttered, minimal, or shown only when values change',
+    onResize: function (s) {
+      W = s.width; H = s.height;
+      player.x = clamp(running ? player.x : W / 2, PLAYER_R, W - PLAYER_R);
+      player.y = clamp(running ? player.y : H / 2, PLAYER_R, H - PLAYER_R);
+      coins.forEach(function (k) { k.x = clamp(k.x, 20, W - 20); k.y = clamp(k.y, 20, H - 20); });
+      enemies.forEach(function (e) { e.x = clamp(e.x, 10, W - 10); e.y = clamp(e.y, 10, H - 10); });
+    },
+    onDown: function () { if (!running) start(); },
+    onKey: function (key, down) {
+      if (!down) return;
+      if (key === 'space') fire();
+      else if (key === 'r') reload();
+      else if (key === 'm') toggleMap();
+      else if (!running && (key === 'enter' || key.indexOf('arrow') === 0 || 'wasd'.indexOf(key) !== -1)) start();
+    },
+    update: function (dt, s) {
+      var i, j;
+      clock += dt;
+      NAMES.forEach(function (k) { updateElement(elements[k], dt); });
+      mapAlpha = approach(mapAlpha, (mapOpen && mode === 'change') ? 1 : 0, dt / FADE);
+      for (i = popups.length - 1; i >= 0; i--) {
+        popups[i].life -= dt;
+        popups[i].y -= 20 * dt;
+        if (popups[i].life <= 0) popups.splice(i, 1);
+      }
+
+      var boxes = layout();
+      coverage = 0;
+      boxes.forEach(function (b) { coverage += b.w * b.h * b.a; });
+      coverage = coverage / Math.max(1, W * H);
+
+      if (!running) { showReadouts(); return; }
+
+      sampleT += dt;
+      while (sampleT >= SAMPLE) { sampleT -= SAMPLE; takeSample(); showReadouts(); }
+
+      runTime += dt;
+      cool = Math.max(0, cool - dt);
+      player.invuln = Math.max(0, player.invuln - dt);
+      if (reloadT > 0) {
+        reloadT -= dt;
+        if (reloadT <= 0) { reloadT = 0; elements.ammo.value = MAG; }
+      }
+
+      // movement: keys first, otherwise follow a held pointer
+      var k = s.keys, mx = 0, my = 0;
+      if (k.has('arrowleft') || k.has('a')) mx -= 1;
+      if (k.has('arrowright') || k.has('d')) mx += 1;
+      if (k.has('arrowup') || k.has('w')) my -= 1;
+      if (k.has('arrowdown') || k.has('s')) my += 1;
+      if (mx === 0 && my === 0 && s.pointer.down) {
+        var pdx = s.pointer.x - player.x, pdy = s.pointer.y - player.y, pd = Math.hypot(pdx, pdy);
+        if (pd > 6) { mx = pdx / pd; my = pdy / pd; }
+      }
+      var len = Math.hypot(mx, my);
+      if (len > 0) {
+        mx /= len; my /= len;
+        player.fx = mx; player.fy = my;
+        player.x = clamp(player.x + mx * PLAYER_SPEED * dt, PLAYER_R, W - PLAYER_R);
+        player.y = clamp(player.y + my * PLAYER_SPEED * dt, PLAYER_R, H - PLAYER_R);
+      }
+
+      spawnT -= dt;
+      if (spawnT <= 0) {
+        spawnT = SPAWN_EVERY;
+        if (enemies.length < MAX_ENEMIES) spawnEnemy();
+      }
+
+      // bullets
+      for (i = bullets.length - 1; i >= 0; i--) {
+        var bl = bullets[i];
+        bl.x += bl.vx * dt; bl.y += bl.vy * dt; bl.life -= dt;
+        var gone = bl.life <= 0 || bl.x < -10 || bl.x > W + 10 || bl.y < -10 || bl.y > H + 10;
+        for (j = enemies.length - 1; j >= 0 && !gone; j--) {
+          if (Math.hypot(enemies[j].x - bl.x, enemies[j].y - bl.y) < ENEMY_R + 3) {
+            enemies.splice(j, 1);
+            gone = true;
+            elements.score.value += 10;
+            elements.xp.value += 1;
+            if (elements.xp.value >= XP_PER_LEVEL) { elements.xp.value = 0; level += 1; log('Level ' + level); }
+            else log('Slime defeated');
+          }
+        }
+        if (gone) bullets.splice(i, 1);
+      }
+
+      // coins
+      for (i = coins.length - 1; i >= 0; i--) {
+        if (Math.hypot(coins[i].x - player.x, coins[i].y - player.y) < PLAYER_R + COIN_R) {
+          coins.splice(i, 1);
+          elements.coins.value += 1;
+          elements.score.value += 5;
+          log('Coin picked up');
+          spawnCoin();
+        }
+      }
+
+      // enemies
+      for (i = enemies.length - 1; i >= 0; i--) {
+        var e = enemies[i];
+        var dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+        e.x += (dx / d) * ENEMY_SPEED * dt;
+        e.y += (dy / d) * ENEMY_SPEED * dt;
+        if (underHud(e, boxes)) e.hiddenAt = clock;
+        if (d < PLAYER_R + ENEMY_R && player.invuln <= 0) {
+          enemies.splice(i, 1);
+          player.invuln = INVULN;
+          elements.health.value -= 1;
+          var c = counters[mode];
+          c.hits += 1;
+          var hidden = clock - e.hiddenAt < HIDDEN_WINDOW;
+          if (hidden) c.hidden += 1;
+          log(hidden ? 'Hit from under the HUD' : 'Hit by a slime');
+          popup(hidden ? 'unseen!' : '-1', player.x, player.y - 16);
+          if (elements.health.value <= 0) {
+            running = false;
+            message = 'Down! Tap or press Enter to play again';
+            elements.health.value = MAX_HEALTH;
+            elements.ammo.value = MAG;
+            reloadT = 0;
+            showReadouts();
+            break;
+          }
+        }
+      }
+    },
+    draw: function (ctx, s) {
+      var c = s.colors, x, y;
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = c.line;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (x = 40; x < W; x += 40) { ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, H); }
+      for (y = 40; y < H; y += 40) { ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5); }
+      ctx.stroke();
+
+      ctx.fillStyle = c.warn;
+      coins.forEach(function (k) { ctx.beginPath(); ctx.arc(k.x, k.y, COIN_R, 0, Math.PI * 2); ctx.fill(); });
+
+      enemies.forEach(function (e) {
+        ctx.fillStyle = c.bad;
+        ctx.beginPath(); ctx.arc(e.x, e.y, ENEMY_R, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = c.surface;
+        ctx.fillRect(e.x - 4, e.y - 3, 2.5, 2.5);
+        ctx.fillRect(e.x + 1.5, e.y - 3, 2.5, 2.5);
+      });
+
+      ctx.fillStyle = c.ink;
+      bullets.forEach(function (b) { ctx.beginPath(); ctx.arc(b.x, b.y, 2.5, 0, Math.PI * 2); ctx.fill(); });
+
+      ctx.fillStyle = c.topic;
+      ctx.beginPath(); ctx.arc(player.x, player.y, PLAYER_R, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = c.surface;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(player.x, player.y); ctx.lineTo(player.x + player.fx * 7, player.y + player.fy * 7); ctx.stroke();
+      if (player.invuln > 0) {
+        ctx.strokeStyle = c.ink2;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.arc(player.x, player.y, PLAYER_R + 4, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (reloadT > 0) {
+        ctx.fillStyle = c.line;
+        ctx.fillRect(player.x - 15, player.y + 23, 30, 4);
+        ctx.fillStyle = c.ink2;
+        ctx.fillRect(player.x - 15, player.y + 23, 30 * (1 - reloadT / RELOAD_TIME), 4);
+      }
+
+      ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      popups.forEach(function (p) {
+        ctx.globalAlpha = clamp(p.life / 0.8, 0, 1);
+        ctx.fillStyle = c.ink;
+        ctx.fillText(p.text, p.x, p.y);
+      });
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'left';
+
+      layout().forEach(function (b) { drawBox(ctx, b, c); });
+
+      if (!running) {
+        var bw = Math.min(300, W - 40), bh = 74, bx = (W - bw) / 2, by = (H - bh) / 2;
+        ctx.globalAlpha = 0.95;
+        ctx.fillStyle = c.surface;
+        rr(ctx, bx, by, bw, bh, 8);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = c.line;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = c.ink;
+        ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.fillText(message, W / 2, by + 24);
+        ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.fillStyle = c.ink2;
+        ctx.fillText('Move: arrows, WASD or hold a finger', W / 2, by + 44);
+        ctx.fillText('Fire: Space   Reload: R   Map: M', W / 2, by + 62);
+        ctx.textAlign = 'left';
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>
