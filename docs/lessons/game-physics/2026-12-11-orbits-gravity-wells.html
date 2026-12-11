@@ -1,0 +1,745 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbits and gravity wells · Game Dev Daily</title>
+<meta name="description" content="How a pull that weakens with the square of the distance makes orbits, flybys and crashes, and how to stop a close pass flinging a body off screen.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-12-11">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Orbits and gravity wells</h1>
+  <p class="lede">How a pull that weakens with the square of the distance makes orbits, flybys and crashes, and how to stop a close pass flinging a body off screen.</p>
+</header>
+
+<section data-section="hook">
+  <p>You give a planet gravity and ships curve around it beautifully. Then one ship dives almost straight at the centre and leaves the screen at thirty times the speed of anything else in the game, never to return.</p>
+  <p>This lesson builds gravity that points at a planet, shows why it makes orbits, and fixes that one-way trip.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A pull that weakens with distance</h2>
+  <p>Until now gravity was one constant arrow pointing down. Around a planet it points at the centre and weakens with distance, following the <dfn>inverse-square law</dfn>:</p>
+<pre><code>pull = GM / (r * r)</code></pre>
+  <p>In words: a fixed strength divided by the distance squared, so twice as far means a quarter of the pull.</p>
+  <p><code>r</code> is the distance from the centre in pixels. <code>GM</code> is the <dfn>gravitational parameter</dfn>, the gravitational constant times the mass. Games treat it as one tuning number in px³/s², because dividing by px² must give px/s². For a vector, take the arrow <code>d</code> from the satellite to the planet:</p>
+<pre><code>accel = d * GM / (r * r * r)</code></pre>
+  <p>In words: <code>d / r</code> is a unit arrow towards the planet, made <code>GM / r²</code> long. The <code>r³</code> is not a different law.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Left: a planet with three satellites at distances r, 2r and 3r. The arrow pulling each one towards the planet is a quarter as long at 2r and a ninth as long at 3r. Right: three launches from the same point. A slow one curves into the planet, one at circular speed goes round on a circle, and one at escape speed or more curves away and leaves.">
+      <circle class="d-accent-soft" cx="50" cy="125" r="18"/>
+      <path class="d-thin" d="M68 125 H270"/>
+      <circle class="d-accent-fill" cx="120" cy="125" r="5"/>
+      <circle class="d-accent-fill" cx="190" cy="125" r="5"/>
+      <circle class="d-accent-fill" cx="260" cy="125" r="5"/>
+      <path class="d-stroke" d="M115 125 H71 M79 120 L71 125 L79 130"/>
+      <path class="d-stroke" d="M185 125 H174 M179 121 L174 125 L179 129"/>
+      <path class="d-stroke" d="M255 125 H250"/>
+      <g text-anchor="middle">
+        <text class="d-text" x="120" y="152">r</text>
+        <text class="d-text" x="190" y="152">2r</text>
+        <text class="d-text" x="260" y="152">3r</text>
+        <text class="d-muted" x="100" y="104">pull ×1</text>
+        <text class="d-muted" x="182" y="104">×¼</text>
+        <text class="d-muted" x="256" y="104">×1/9</text>
+        <text class="d-muted" x="160" y="190">twice as far, a quarter of the pull</text>
+      </g>
+
+      <circle class="d-accent-soft" cx="480" cy="140" r="18"/>
+      <circle class="d-accent" cx="480" cy="140" r="85"/>
+      <path class="d-bad" d="M480 55 C540 55 548 110 497 129"/>
+      <path class="d-good" d="M480 55 Q610 55 632 200"/>
+      <circle class="d-accent-fill" cx="480" cy="55" r="5"/>
+      <text class="d-text" x="470" y="42" text-anchor="end">launch sideways</text>
+      <text class="d-label" x="388" y="144" text-anchor="end">circular</text>
+      <text class="d-text" x="630" y="32" text-anchor="end">escape</text>
+      <text class="d-muted" x="480" y="188" text-anchor="middle">slower: hits</text>
+      <text class="d-muted" x="480" y="203" text-anchor="middle">the planet</text>
+    </svg>
+    <figcaption>Left: the pull falls off fast with distance. Right: from the same point, the sideways launch speed decides whether the satellite falls in, circles, or leaves.</figcaption>
+  </figure>
+
+  <h2>An orbit is falling and missing</h2>
+  <p>A satellite launched sideways falls towards the planet the whole time, but if it moves sideways fast enough the ground curves away as fast as it falls. That is an <dfn>orbit</dfn>. For a circle, the pull must exactly bend the path: <code>v² / r = GM / r²</code>, so:</p>
+<pre><code>circular_speed = math.sqrt(GM / r)</code></pre>
+  <p>In words: the further out, the slower a circular orbit. Faster stretches it into an ellipse; slower gives a smaller ellipse that may hit the surface. The speed at which it never comes back is:</p>
+<pre><code>escape_speed = math.sqrt(2 * GM / r)</code></pre>
+  <p>In words: escape speed is always √2, about 1.41, times circular speed at the same distance.</p>
+  <p>Both come from the <dfn>orbital energy</dfn> per unit of mass, <code>E = ½v² − GM / r</code>. Below zero the satellite is bound; at zero or above it leaves for good. With only gravity acting, <code>E</code> should never change, which makes it a perfect bug detector.</p>
+
+  <h3>The numbers, by hand</h3>
+  <p>Take the demo's defaults: <code>GM</code> = 2,000,000 px³/s² and a satellite 140 px above the planet.</p>
+  <ul>
+    <li>Pull: 2,000,000 / 140² = 2,000,000 / 19,600 ≈ 102.0 px/s², pointing down the screen at the planet.</li>
+    <li>Circular speed: √(2,000,000 / 140) = √14,286 ≈ 119.5 px/s. Escape speed: 119.5 × 1.414 ≈ 169.0 px/s.</li>
+    <li>One lap takes 2π × 140 / 119.5 ≈ 7.36 s. The energy is ½ × 119.5² − 14,286 ≈ −7,143: bound.</li>
+    <li>One step of 1/60 s with semi-implicit Euler (velocity first): the downward speed becomes 102.0 / 60 = 1.70 px/s, then the satellite moves 1.99 px right and 0.028 px down. Its new distance is 139.986 px, just inside the circle, and it stays there over many laps.</li>
+  </ul>
+
+  <h2>Flybys and slingshots</h2>
+  <p>A fast, close pass swings round the planet and leaves in a new direction, but at the speed it arrived with, because the energy is unchanged. A real <dfn>gravity assist</dfn> gains speed only because the planet itself moves. The demo planet is fixed, so you see the bend, not the gain.</p>
+
+  <h2>The bug: the pull has no ceiling</h2>
+  <p>As <code>r</code> shrinks, <code>GM / r²</code> grows without limit. At 3 px from the centre the pull is 2,000,000 / 9 ≈ 222,000 px/s². One step of 1/60 s adds 3,700 px/s of speed.</p>
+  <p>A real satellite would whip round the centre within a fraction of a step, slowing on the way out by exactly what it gained on the way in. The stepped one gets a full step of the giant pull, then lands far away where the pull is weak, so nothing takes the speed back. Energy appears from nowhere.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 200" role="img" aria-label="A satellite falls almost straight at a point planet in steps shown as dots. The real path swings round the centre and comes back. The stepped satellite lands one step 3 pixels from the centre, gets an enormous pull, and its next step throws it far away to the right.">
+      <path class="d-dash" d="M60 96 L296 106 Q338 112 296 118 L60 130"/>
+      <circle class="d-accent-fill" cx="60" cy="96" r="4"/>
+      <circle class="d-accent-fill" cx="150" cy="99" r="4"/>
+      <circle class="d-accent-fill" cx="222" cy="102" r="4"/>
+      <circle class="d-accent-fill" cx="274" cy="105" r="4"/>
+      <circle class="d-accent-fill" cx="314" cy="108" r="4"/>
+      <circle class="d-stroke" cx="320" cy="111" r="2.5"/>
+      <path class="d-bad" d="M314 108 L600 150"/>
+      <circle class="d-bad-fill" cx="600" cy="150" r="4"/>
+      <path class="d-thin" d="M314 102 L330 62"/>
+      <text class="d-text" x="60" y="80">steps falling in</text>
+      <text class="d-text" x="334" y="40">3 px from the centre:</text>
+      <text class="d-text" x="334" y="56">pull ≈ 222,000 px/s²</text>
+      <text class="d-text" x="600" y="176" text-anchor="end">next step: thrown out</text>
+      <text class="d-muted" x="60" y="156">real path: swings round and comes back</text>
+      <text class="d-muted" x="320" y="138" text-anchor="middle">centre</text>
+    </svg>
+    <figcaption>Near a point mass the pull changes enormously within one step. The step samples it at its worst moment and never pays it back.</figcaption>
+  </figure>
+
+  <p>A higher physics rate cannot cure it, because a path can always pass closer. Games use one of two fixes:</p>
+  <ul>
+    <li><strong>A solid planet.</strong> The satellite crashes at the surface, so the pull never exceeds <code>GM / R²</code> for radius <code>R</code>: about 4,130 px/s² at 22 px.</li>
+    <li><strong>Softening.</strong> Use <code>r² + ε²</code> instead of <code>r²</code>, with a small length <code>ε</code> (epsilon). Far away nothing visibly changes. Close in, the pull tops out at about 0.385 × <code>GM / ε²</code> (1,925 px/s² for <code>ε</code> = 20 px), and a body can pass through the centre and fall back.</li>
+  </ul>
+
+  <div class="callout">
+    <p class="callout-title">The game answer is not the physics answer</p>
+    <p>Softening is not real gravity: at 140 px the circular speed drops from 119.5 to 117.7 px/s. Nobody notices that, but everyone notices a ship vanishing at 4,000 px/s. Use solid planets where bodies should crash, and softening for things they fly through, such as black holes or gas clouds.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>With debug drawing on, the dark arrow is the velocity, the orange arrow the pull, the dashed line the predicted path, and the strip at the bottom left the energy change since launch.</p>
+  <ol>
+    <li>Press <em>Dive</em>. The satellite is released almost still and crashes.</li>
+    <li>Set <em>Near the centre</em> to <em>Point mass</em> and dive again. It is thrown off screen at thousands of px/s and the energy strip jumps. That is the bug.</li>
+    <li>Raise <em>Physics rate</em> to 240 Hz and dive again. Still thrown out.</li>
+    <li>Choose <em>Softened pull</em> and dive. It swings through the centre and back forever, energy flat.</li>
+    <li>Press where it should start and drag in the direction to throw it. <em>Circular orbit</em> puts it on a circle where it is; then move <em>Planet strength</em> and watch the orbit change shape.</li>
+  </ol>
+
+  <figure class="demo wide" data-demo="orbit">
+    <canvas id="orbit"></canvas>
+    <figcaption>Drag to launch. With the canvas focused, the arrow keys fire small thrusts and Space puts the satellite on a circular orbit. Reset restores the default settings and orbit.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The demo's satellite in LÖVE, with a fixed timestep. <code>EPS = 0</code> with <code>SOLID = false</code> is the point mass bug, <code>EPS = 20</code> the softened pull, <code>SOLID = true</code> the crashing planet. Drag the mouse to launch.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local GM = 2000000      <span class="c">-- planet strength, px^3/s^2</span>
+local EPS = 0           <span class="c">-- softening length in px; 0 = point mass</span>
+local SOLID = true      <span class="c">-- crash at the surface</span>
+local PLANET_R = 22
+local STEP = 1 / 60
+local planet = { x = 320, y = 220 }
+local sat = { x = 320, y = 80, vx = 119.5, vy = 0, crashed = false }
+local accumulator = 0
+local aim = nil
+
+local function gravityAt(x, y)
+  local dx, dy = planet.x - x, planet.y - y          <span class="c">-- points at the planet</span>
+<span class="k">  local r2 = dx * dx + dy * dy + EPS * EPS
+  local k = GM / (r2 * math.sqrt(r2))                <span class="c">-- GM / r^3</span></span>
+  return dx * k, dy * k
+end
+
+function love.update(dt)
+  accumulator = accumulator + math.min(dt, 0.25)
+  while accumulator &gt;= STEP do
+    if not sat.crashed and not aim then
+      local ax, ay = gravityAt(sat.x, sat.y)
+      sat.vx = sat.vx + ax * STEP                    <span class="c">-- velocity first</span>
+      sat.vy = sat.vy + ay * STEP
+      sat.x = sat.x + sat.vx * STEP                  <span class="c">-- then position</span>
+      sat.y = sat.y + sat.vy * STEP
+      local dx, dy = sat.x - planet.x, sat.y - planet.y
+      if SOLID and dx * dx + dy * dy &lt; PLANET_R * PLANET_R then
+        sat.crashed = true
+      end
+    end
+    accumulator = accumulator - STEP
+  end
+end
+
+function love.mousepressed(x, y)
+  aim = { x = x, y = y }
+end
+
+function love.mousereleased(x, y)
+  if not aim then return end
+  sat = { x = aim.x, y = aim.y, crashed = false,
+          vx = (x - aim.x) * 1.5, vy = (y - aim.y) * 1.5 }   <span class="c">-- 1.5 px/s per px dragged</span>
+  aim = nil
+end
+
+function love.draw()
+  love.graphics.circle("line", planet.x, planet.y, PLANET_R)
+  love.graphics.circle("fill", sat.x, sat.y, 5)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. A RigidBody2D with gravity_scale = 0, so only the planet pulls it.</span>
+extends RigidBody2D
+
+@export var planet: Node2D
+@export var planet_gm := 2000000.0   <span class="c"># px^3/s^2</span>
+@export var softening := 20.0         <span class="c"># px</span>
+
+func _ready() -&gt; void:
+    gravity_scale = 0.0
+
+func _physics_process(_delta: float) -&gt; void:
+    var d := planet.global_position - global_position
+<span class="k">    var r2 := d.length_squared() + softening * softening
+    var accel := d * planet_gm / (r2 * sqrt(r2))</span>
+    apply_central_force(accel * mass)   <span class="c"># force = mass * acceleration</span></code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity. Set Gravity Scale to 0 on the Rigidbody2D. Units are metres.</span>
+using UnityEngine;
+
+public class Orbiter : MonoBehaviour
+{
+    public Transform planet;
+    public float planetGM = 50f;     <span class="c">// m^3/s^2</span>
+    public float softening = 0.2f;   <span class="c">// m</span>
+    Rigidbody2D body;
+
+    void Awake() { body = GetComponent&lt;Rigidbody2D&gt;(); }
+
+    void FixedUpdate()
+    {
+        Vector2 d = (Vector2)planet.position - body.position;
+<span class="k">        float r2 = d.sqrMagnitude + softening * softening;
+        Vector2 accel = d * (planetGM / (r2 * Mathf.Sqrt(r2)));</span>
+        body.AddForce(accel * body.mass);
+    }
+}</code></pre>
+  </div>
+  <p>The demo also tests the whole step segment against the planet, as in the tunnelling lesson, so a fast satellite at a low physics rate cannot skip through. Testing where each step ends is enough at 60 Hz with these numbers.</p>
+  <p>Without code: in Godot 4 an <code>Area2D</code> can pull towards a point (<code>gravity_point</code>), with inverse-square falloff set by <code>gravity_point_unit_distance</code>. In Unity a <code>PointEffector2D</code> with an inverse squared force mode does the same. The crash is yours to add.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Dividing by <code>r²</code> instead of <code>r³</code>.</strong> <code>d * GM / r²</code> is <code>GM / r</code> long. Orbits still form, so the bug hides, but none of the speed formulas match.</li>
+    <li><strong>Distance zero.</strong> A body exactly on the centre gives 0 / 0 and a <code>nan</code> velocity. A solid planet or softening prevents it.</li>
+    <li><strong>The wrong step.</strong> Explicit Euler or a variable timestep makes orbits drift. Use semi-implicit Euler in a fixed step.</li>
+    <li><strong>Many attracting bodies.</strong> Sum every planet's pull. If every body pulls every other, the cost grows with the square of the count, and a broad phase cannot help because gravity has no range. Let only a few large bodies pull.</li>
+    <li><strong>Tuning <code>GM</code> by feel.</strong> Choose the orbit first: a circle of radius <code>r</code> taking <code>T</code> seconds needs <code>GM = 4π² r³ / T²</code>. 140 px in 7.36 s gives about 2,000,000.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p><cite>Spacewar!</cite> (1962), one of the earliest video games, put a star in the middle of the screen whose gravity pulls both players' ships, so using and avoiding the well is part of the game.</p>
+  <p><cite>Kerbal Space Program</cite> is widely documented to use <dfn>patched conics</dfn>: a craft is pulled by only one body at a time, whichever body's sphere of influence it is in. That keeps orbits stable and predictable, a game answer chosen over full physics.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Put one planet in a scene and a ship that thrusts with the arrow keys.</p>
+  <ol>
+    <li>Print the orbital energy <code>½v² − GM / r</code> every second. Coast and check it stays nearly constant.</li>
+    <li>Fly straight at the centre with <code>EPS = 0</code> and no solid surface. Watch the energy jump.</li>
+    <li>Add a solid surface, and draw a predicted path by running 300 steps on a copy of the ship each frame.</li>
+  </ol>
+  <p>You are done when coasting keeps the energy flat, a dive ends in a crash, and the predicted path matches where the ship goes.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Gravity towards a planet is <code>d * GM / r³</code>: a unit arrow at the planet, <code>GM / r²</code> long.</li>
+    <li>Circular speed is <code>√(GM / r)</code> and escape speed is √2 times that. The energy <code>½v² − GM / r</code> says bound (negative) or gone (zero or above).</li>
+    <li>Near a point mass the pull grows without limit, and a fixed step turns that into free energy. A higher physics rate does not cure it.</li>
+    <li>Make planets solid, or soften the distance with <code>r² + ε²</code>. The softened pull is not real physics, and that is fine.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, a different force that depends on where a body is: buoyancy, the upward push from the water a body pushes aside.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Wikipedia, <cite>Orbital speed</cite> and <cite>Escape velocity</cite>. The circular and escape speed formulas, and the specific orbital energy.</li>
+    <li>Sverre J. Aarseth, <cite>Gravitational N-Body Simulations</cite> (Cambridge University Press, 2003). The standard reference on simulating many bodies under gravity, including softening.</li>
+    <li>Godot Engine documentation, <cite>Area2D</cite> class reference, the point gravity properties.</li>
+    <li>Unity Manual, <cite>Point Effector 2D</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var W = 640, H = 440;            // world size in px, y points DOWN like the screen
+  var PLANET = { x: 320, y: 220 };
+  var PLANET_R = 22;
+  var EPS = 20;                    // softening length, px
+  var SAT_R = 5;
+  var START = { x: 320, y: 80 };   // 140 px above the planet
+  var LAUNCH_SCALE = 1.5;          // px/s of launch speed per px dragged
+  var THRUST = 10;                 // px/s per key press
+  var ESCAPE_R = 3000;
+  var MAX_FRAME = 0.25;
+  var TRAIL_MAX = 900;
+  var HIST_MAX = 600;
+
+  var ui = DemoKit.controls('[data-demo="orbit"]');
+  var mass = ui.slider({ label: 'Planet strength GM', min: 0.5, max: 4, step: 0.1, value: 2,
+    unit: ' million px³/s²', onInput: rebase });
+  var near = ui.select({ label: 'Near the centre', value: 'solid', options: [
+    { value: 'solid', label: 'Solid planet (crash)' },
+    { value: 'point', label: 'Point mass (the bug)' },
+    { value: 'soft', label: 'Softened pull' }
+  ], onChange: rebase });
+  var rate = ui.slider({ label: 'Physics rate', min: 15, max: 240, step: 15, value: 60, unit: ' Hz' });
+  var debug = ui.toggle({ label: 'Show debug drawing', value: true });
+  ui.button({ label: 'Circular orbit', onClick: circular });
+  ui.button({ label: 'Dive', onClick: dive });
+  ui.button({ label: 'Reset', onClick: reset });
+  var readout = ui.readout({ label: 'At the satellite' });
+
+  var sat, status, trail, hist, E0, Escale, accumulator, stepCount, aimFrom, aimTo, readoutClock;
+  var A = { x: 0, y: 0 };
+
+  function GM() { return mass.value * 1e6; }
+  function softened() { return near.value === 'soft'; }
+
+  // Acceleration towards the planet: d * GM / r^3, with r^2 + EPS^2 when softened.
+  function accel(x, y, out) {
+    var dx = PLANET.x - x, dy = PLANET.y - y;
+    var r2 = dx * dx + dy * dy;
+    if (softened()) r2 += EPS * EPS;
+    if (r2 < 1e-6) r2 = 1e-6;
+    var k = GM() / (r2 * Math.sqrt(r2));
+    out.x = dx * k;
+    out.y = dy * k;
+  }
+
+  function energy(b) {
+    var dx = b.x - PLANET.x, dy = b.y - PLANET.y;
+    var r2 = dx * dx + dy * dy;
+    if (softened()) r2 += EPS * EPS;
+    return 0.5 * (b.vx * b.vx + b.vy * b.vy) - GM() / Math.sqrt(Math.max(r2, 1e-6));
+  }
+
+  // Earliest t in [0, 1] where the segment from (ox, oy) along (ex, ey) enters the planet, or -1.
+  function hitPlanet(ox, oy, ex, ey) {
+    var fx = ox - PLANET.x, fy = oy - PLANET.y;
+    var c = fx * fx + fy * fy - PLANET_R * PLANET_R;
+    if (c <= 0) return 0;
+    var a = ex * ex + ey * ey;
+    if (a < 1e-12) return -1;
+    var b = 2 * (fx * ex + fy * ey);
+    var disc = b * b - 4 * a * c;
+    if (disc < 0) return -1;
+    var t = (-b - Math.sqrt(disc)) / (2 * a);
+    return (t >= 0 && t <= 1) ? t : -1;
+  }
+
+  // One semi-implicit Euler step. Returns 'ok', 'crashed' or 'escaped'.
+  function advance(b, h) {
+    accel(b.x, b.y, A);
+    b.vx += A.x * h;
+    b.vy += A.y * h;
+    var ox = b.x, oy = b.y;
+    var ex = b.vx * h, ey = b.vy * h;
+    b.x += ex;
+    b.y += ey;
+    if (near.value === 'solid') {
+      var t = hitPlanet(ox, oy, ex, ey);
+      if (t >= 0) {
+        b.x = ox + ex * t;
+        b.y = oy + ey * t;
+        return 'crashed';
+      }
+    }
+    if (!isFinite(b.x) || !isFinite(b.y)) return 'escaped';
+    var dx = b.x - PLANET.x, dy = b.y - PLANET.y;
+    if (dx * dx + dy * dy > ESCAPE_R * ESCAPE_R) return 'escaped';
+    return 'ok';
+  }
+
+  function rebase() {
+    if (!sat) return;
+    E0 = energy(sat);
+    var r = Math.sqrt((sat.x - PLANET.x) * (sat.x - PLANET.x) + (sat.y - PLANET.y) * (sat.y - PLANET.y));
+    Escale = GM() / Math.max(r, PLANET_R);
+    hist = [];
+    showReadout();
+  }
+
+  function launch(x, y, vx, vy) {
+    sat = { x: x, y: y, vx: vx, vy: vy };
+    status = 'flying';
+    trail = [[x, y]];
+    accumulator = 0;
+    stepCount = 0;
+    aimFrom = null;
+    rebase();
+  }
+
+  // Circular velocity at (x, y): v^2 / r equals the pull there. sense +1 is clockwise on screen.
+  function circularVelocity(x, y, sense) {
+    var dx = x - PLANET.x, dy = y - PLANET.y;
+    var r = Math.sqrt(dx * dx + dy * dy);
+    accel(x, y, A);
+    var v = Math.sqrt(Math.sqrt(A.x * A.x + A.y * A.y) * r);
+    return { x: -dy / r * v * sense, y: dx / r * v * sense };
+  }
+
+  function circular() {
+    var x = START.x, y = START.y, sense = 1;
+    if (sat && status === 'flying') {
+      var dx = sat.x - PLANET.x, dy = sat.y - PLANET.y;
+      var r = Math.sqrt(dx * dx + dy * dy);
+      if (r >= PLANET_R + 4 && r <= 900) {
+        x = sat.x;
+        y = sat.y;
+        var cross = dx * sat.vy - dy * sat.vx;
+        sense = cross < 0 ? -1 : 1;
+      }
+    }
+    var v = circularVelocity(x, y, sense);
+    launch(x, y, v.x, v.y);
+  }
+
+  function dive() {
+    launch(START.x, START.y, 10, 0);
+  }
+
+  function reset() {
+    mass.set(2);
+    near.set('solid');
+    rate.set(60);
+    debug.set(true);
+    sat = null;
+    var v = circularVelocity(START.x, START.y, 1);
+    launch(START.x, START.y, v.x, v.y);
+  }
+
+  function fmt(n) {
+    if (!isFinite(n)) return '∞';
+    return Math.round(n).toLocaleString('en-US');
+  }
+
+  function showReadout() {
+    if (!sat) return;
+    var dx = sat.x - PLANET.x, dy = sat.y - PLANET.y;
+    var r = Math.sqrt(dx * dx + dy * dy);
+    var speed = Math.sqrt(sat.vx * sat.vx + sat.vy * sat.vy);
+    var rr = Math.max(r, 1);
+    readout.set('r ' + fmt(r) + ' px, speed ' + fmt(speed) + ' px/s, circular ' +
+      fmt(Math.sqrt(GM() / rr)) + ', escape ' + fmt(Math.sqrt(2 * GM() / rr)));
+  }
+
+  function simulate(h) {
+    var result = advance(sat, h);
+    stepCount += 1;
+    var every = Math.max(1, Math.round(rate.value / 60));
+    if (stepCount % every === 0 || result !== 'ok') {
+      trail.push([sat.x, sat.y]);
+      if (trail.length > TRAIL_MAX) trail.shift();
+      hist.push(energy(sat));
+      if (hist.length > HIST_MAX) hist.shift();
+    }
+    if (result !== 'ok') {
+      status = result;
+      if (result === 'crashed') { sat.vx = 0; sat.vy = 0; }
+    }
+  }
+
+  // World <-> screen.
+  var view = { k: 1, ox: 0, oy: 0 };
+  function layout(s) {
+    view.k = Math.min(s.width / W, s.height / H);
+    view.ox = (s.width - W * view.k) / 2;
+    view.oy = (s.height - H * view.k) / 2;
+  }
+  function X(x) { return view.ox + x * view.k; }
+  function Y(y) { return view.oy + y * view.k; }
+  function toWorld(p) { return { x: (p.x - view.ox) / view.k, y: (p.y - view.oy) / view.k }; }
+
+  function startPoint(w) {
+    var x = DemoKit.clamp(w.x, 0, W), y = DemoKit.clamp(w.y, 0, H);
+    var dx = x - PLANET.x, dy = y - PLANET.y;
+    var r = Math.sqrt(dx * dx + dy * dy);
+    var min = PLANET_R + 6;
+    if (r < min) {
+      if (r < 1e-6) { dx = 0; dy = -1; r = 1; }
+      x = PLANET.x + dx / r * min;
+      y = PLANET.y + dy / r * min;
+    }
+    return { x: x, y: y };
+  }
+
+  function arrow(ctx, x, y, dx, dy, maxLen) {
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 3) return;
+    if (len > maxLen) { dx = dx / len * maxLen; dy = dy / len * maxLen; len = maxLen; }
+    var ux = dx / len, uy = dy / len;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + dx, y + dy);
+    ctx.moveTo(x + dx - ux * 7 - uy * 4, y + dy - uy * 7 + ux * 4);
+    ctx.lineTo(x + dx, y + dy);
+    ctx.lineTo(x + dx - ux * 7 + uy * 4, y + dy - uy * 7 - ux * 4);
+    ctx.stroke();
+  }
+
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var FONT_BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  reset();
+
+  DemoKit.canvas('#orbit', {
+    aspect: W / H,
+    minHeight: 320,
+    maxHeight: 480,
+    drag: true,
+    keys: true,
+    label: 'A satellite orbiting a planet. Drag to launch it from any point. Debug drawing shows its velocity, the pull of the planet, its predicted path and a graph of its energy.',
+    update: function (dt) {
+      if (status === 'flying' && !aimFrom) {
+        var h = 1 / rate.value;
+        accumulator += Math.min(dt, MAX_FRAME);
+        var guard = 0;
+        while (accumulator >= h && guard < 80 && status === 'flying') {
+          simulate(h);
+          accumulator -= h;
+          guard += 1;
+        }
+        if (guard === 80) accumulator = 0;
+      } else {
+        accumulator = 0;
+      }
+      readoutClock = (readoutClock || 0) + dt;
+      if (readoutClock > 0.15) {
+        readoutClock = 0;
+        showReadout();
+      }
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      layout(s);
+      var k = view.k;
+      var i;
+      var px = X(PLANET.x), py = Y(PLANET.y);
+
+      // Planet. Solid: filled. Point mass or softened: a ghost outline with a centre dot.
+      if (near.value === 'solid') {
+        ctx.fillStyle = c.surface2;
+        ctx.strokeStyle = c.ink2;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, PLANET_R * k, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = c.ink3;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.arc(px, py, PLANET_R * k, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = c.ink;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        if (softened() && debug.value) {
+          ctx.strokeStyle = c.warn;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.arc(px, py, EPS * k, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // Trail.
+      if (trail.length > 1) {
+        ctx.strokeStyle = c.topic;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(X(trail[0][0]), Y(trail[0][1]));
+        for (i = 1; i < trail.length; i++) ctx.lineTo(X(trail[i][0]), Y(trail[i][1]));
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // Predicted path: the same steps run ahead on a copy.
+      if (debug.value && (status === 'flying' || aimFrom)) {
+        var h = 1 / rate.value;
+        var n = Math.min(Math.round(12 * rate.value), 2880);
+        var every = Math.max(1, Math.round(rate.value / 30));
+        var b = { x: sat.x, y: sat.y, vx: sat.vx, vy: sat.vy };
+        ctx.strokeStyle = c.ink3;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.moveTo(X(b.x), Y(b.y));
+        for (i = 1; i <= n; i++) {
+          var res = advance(b, h);
+          if (i % every === 0 || res !== 'ok') ctx.lineTo(X(b.x), Y(b.y));
+          if (res !== 'ok') break;
+          if (b.x < -W || b.x > 2 * W || b.y < -H || b.y > 2 * H) break;
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Satellite.
+      var sx = X(sat.x), sy = Y(sat.y);
+      var onScreen = sx > -20 && sx < s.width + 20 && sy > -20 && sy < s.height + 20;
+      if (status === 'crashed') {
+        ctx.strokeStyle = c.bad;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(sx - 6, sy - 6); ctx.lineTo(sx + 6, sy + 6);
+        ctx.moveTo(sx + 6, sy - 6); ctx.lineTo(sx - 6, sy + 6);
+        ctx.stroke();
+      } else if (onScreen) {
+        ctx.fillStyle = c.topic;
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(3.5, SAT_R * k), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Debug arrows: velocity (0.5 s of travel) and pull (scaled, capped).
+      if (debug.value && status === 'flying' && !aimFrom && onScreen) {
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = c.ink;
+        arrow(ctx, sx, sy, sat.vx * 0.5 * k, sat.vy * 0.5 * k, 140);
+        accel(sat.x, sat.y, A);
+        ctx.strokeStyle = c.warn;
+        arrow(ctx, sx, sy, A.x * 0.3 * k, A.y * 0.3 * k, 90);
+      }
+
+      // Aim arrow while dragging.
+      if (aimFrom) {
+        ctx.strokeStyle = c.good;
+        ctx.lineWidth = 2;
+        arrow(ctx, X(aimFrom.x), Y(aimFrom.y), (aimTo.x - aimFrom.x) * k, (aimTo.y - aimFrom.y) * k, 1e9);
+      }
+
+      // Status text.
+      var speed = Math.sqrt(sat.vx * sat.vx + sat.vy * sat.vy);
+      var E = energy(sat);
+      ctx.textAlign = 'left';
+      ctx.font = FONT_BOLD;
+      var label, col;
+      if (aimFrom) { label = 'aiming: release to launch'; col = c.good; }
+      else if (status === 'crashed') { label = 'crashed into the planet'; col = c.bad; }
+      else if (status === 'escaped') { label = 'escaped, last speed ' + fmt(speed) + ' px/s'; col = c.warn; }
+      else { label = (E < 0 ? 'bound' : 'escaping') + ', speed ' + fmt(speed) + ' px/s'; col = E < 0 ? c.ink : c.warn; }
+      ctx.fillStyle = col;
+      ctx.fillText(label, 10, 20);
+      ctx.font = FONT;
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('energy ' + fmt(E) + ' (launch ' + fmt(E0) + ')', 10, 37);
+
+      // Energy strip: change since launch, relative to the depth of the well at launch.
+      if (debug.value) {
+        var gw = Math.min(200, s.width * 0.42), gh = 44;
+        var gx = 10, gy = s.height - gh - 12;
+        ctx.fillStyle = c.surface;
+        ctx.globalAlpha = 0.85;
+        ctx.fillRect(gx, gy, gw, gh);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = c.line;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(gx + 0.5, gy + 0.5, gw, gh);
+        var mid = gy + gh / 2;
+        ctx.strokeStyle = c.ink3;
+        ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(gx, mid);
+        ctx.lineTo(gx + gw, mid);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (hist.length > 1) {
+          ctx.strokeStyle = c.topic;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          for (i = 0; i < hist.length; i++) {
+            var v = (hist[i] - E0) / Escale;
+            if (!isFinite(v)) v = v > 0 ? 1 : -1;
+            v = DemoKit.clamp(v / 0.5, -1, 1);
+            var hx = gx + (i / (HIST_MAX - 1)) * gw;
+            var hy = mid - v * (gh / 2 - 3);
+            if (i === 0) ctx.moveTo(hx, hy); else ctx.lineTo(hx, hy);
+          }
+          ctx.stroke();
+        }
+        ctx.fillStyle = c.ink3;
+        ctx.fillText('energy change since launch', gx, gy - 5);
+      }
+    },
+    onDown: function (p, s) {
+      layout(s);
+      aimFrom = startPoint(toWorld(p));
+      aimTo = { x: aimFrom.x, y: aimFrom.y };
+      sat = { x: aimFrom.x, y: aimFrom.y, vx: 0, vy: 0 };
+      status = 'flying';
+      trail = [[sat.x, sat.y]];
+      hist = [];
+    },
+    onMove: function (p, s) {
+      if (!aimFrom || !p.down) return;
+      layout(s);
+      aimTo = toWorld(p);
+      sat.vx = (aimTo.x - aimFrom.x) * LAUNCH_SCALE;
+      sat.vy = (aimTo.y - aimFrom.y) * LAUNCH_SCALE;
+    },
+    onUp: function () {
+      if (!aimFrom) return;
+      launch(aimFrom.x, aimFrom.y, sat.vx, sat.vy);
+    },
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'space' || key === 'enter') { circular(); return; }
+      if (status !== 'flying' || aimFrom) return;
+      if (key === 'arrowleft') sat.vx -= THRUST;
+      else if (key === 'arrowright') sat.vx += THRUST;
+      else if (key === 'arrowup') sat.vy -= THRUST;
+      else if (key === 'arrowdown') sat.vy += THRUST;
+      else return;
+      rebase();
+    }
+  });
+})();
+</script>
+</body>
+</html>

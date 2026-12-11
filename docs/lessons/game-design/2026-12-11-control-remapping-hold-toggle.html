@@ -1,0 +1,840 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control remapping: rebinding, hold or toggle, one hand · Game Dev Daily</title>
+<meta name="description" content="How to route input through actions so players can rebind keys, switch hold to toggle and pick a one-handed layout.">
+<meta name="gdd:topic" content="game-design">
+<meta name="gdd:date" content="2026-12-11">
+<meta name="gdd:level" content="beginner">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-design">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Control remapping: rebinding, hold or toggle, one hand</h1>
+  <p class="lede">How to route every input through named actions, so players can rebind keys, switch a held button to a toggle, and pick a layout that needs only one hand.</p>
+</header>
+
+<section data-section="hook">
+  <p>The sprint key sits under your little finger, and the level wants you to sprint for most of a minute. By the end your hand aches. Another player has one usable hand, or a keyboard where W, A, S and D are not where the game assumes. For both of them, the default layout decides whether they can play at all.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Game code asks about actions, not keys</h2>
+  <p>An <dfn>action</dfn> is something the player wants to do: move left, sprint, grab. A <dfn>binding</dfn> connects a physical input, such as the Z key, to an action. The whole technique is one rule: the game code only ever asks "is sprint held?", never "is Z held?". The keys live in one table, and nothing else knows about them.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 226" role="img" aria-label="Four columns. Physical keys Z, X and the arrow keys point into a bindings table that says sprint equals Z, grab equals X, move equals arrows. The table points to the actions sprint, grab and move, which the game code reads. Rebinding or choosing a preset replaces only the bindings table.">
+      <text class="d-muted" x="70" y="20" text-anchor="middle">Keys</text>
+      <text class="d-muted" x="266" y="20" text-anchor="middle">Bindings (player edits)</text>
+      <text class="d-muted" x="449" y="20" text-anchor="middle">Actions</text>
+      <text class="d-muted" x="574" y="20" text-anchor="middle">Game code</text>
+
+      <rect class="d-box" x="20" y="36" width="100" height="34" rx="6"/>
+      <rect class="d-box" x="20" y="84" width="100" height="34" rx="6"/>
+      <rect class="d-box" x="20" y="132" width="100" height="34" rx="6"/>
+      <text class="d-text" x="70" y="58" text-anchor="middle">Z</text>
+      <text class="d-text" x="70" y="106" text-anchor="middle">X</text>
+      <text class="d-text" x="70" y="154" text-anchor="middle">arrow keys</text>
+
+      <path class="d-stroke" d="M120 53 H166"/>
+      <path class="d-stroke" d="M120 101 H166"/>
+      <path class="d-stroke" d="M120 149 H166"/>
+      <path class="d-accent-fill" d="M176 53 L166 48 L166 58 Z"/>
+      <path class="d-accent-fill" d="M176 101 L166 96 L166 106 Z"/>
+      <path class="d-accent-fill" d="M176 149 L166 144 L166 154 Z"/>
+
+      <rect class="d-accent-soft" x="176" y="30" width="180" height="142" rx="8"/>
+      <text class="d-mono" x="196" y="58">sprint = Z</text>
+      <text class="d-mono" x="196" y="106">grab   = X</text>
+      <text class="d-mono" x="196" y="154">move   = arrows</text>
+
+      <path class="d-stroke" d="M356 53 H394"/>
+      <path class="d-stroke" d="M356 101 H394"/>
+      <path class="d-stroke" d="M356 149 H394"/>
+      <path class="d-accent-fill" d="M404 53 L394 48 L394 58 Z"/>
+      <path class="d-accent-fill" d="M404 101 L394 96 L394 106 Z"/>
+      <path class="d-accent-fill" d="M404 149 L394 144 L394 154 Z"/>
+
+      <rect class="d-fill" x="404" y="36" width="90" height="34" rx="17"/>
+      <rect class="d-fill" x="404" y="84" width="90" height="34" rx="17"/>
+      <rect class="d-fill" x="404" y="132" width="90" height="34" rx="17"/>
+      <text class="d-text" x="449" y="58" text-anchor="middle">sprint</text>
+      <text class="d-text" x="449" y="106" text-anchor="middle">grab</text>
+      <text class="d-text" x="449" y="154" text-anchor="middle">move</text>
+
+      <path class="d-stroke" d="M494 101 H512"/>
+      <path class="d-accent-fill" d="M522 101 L512 96 L512 106 Z"/>
+      <rect class="d-box" x="522" y="36" width="106" height="130" rx="8"/>
+      <text class="d-text" x="575" y="80" text-anchor="middle">reads</text>
+      <text class="d-text" x="575" y="98" text-anchor="middle">actions</text>
+      <text class="d-text" x="575" y="116" text-anchor="middle">only</text>
+
+      <text class="d-label" x="20" y="208">Rebinding, or choosing a one-handed preset, swaps the middle table. Nothing else changes.</text>
+    </svg>
+    <figcaption>The bindings table is the only place that names keys. Everything a player can customise lives there.</figcaption>
+  </figure>
+
+  <p>Once input works this way, three player-facing options become cheap.</p>
+
+  <h3>1. Rebinding</h3>
+  <p><dfn>Rebinding</dfn> (or remapping) lets the player change the key for one action. The usual interface is a list of actions with a "change" button each. Pressing it puts the game into a listening state, and the next key pressed becomes the new binding. Three details make it work well:</p>
+  <ul>
+    <li><strong>Handle conflicts.</strong> If the new key already belongs to another action, either swap the two keys or warn and ask. Silently leaving an action with no key is the worst choice.</li>
+    <li><strong>Keep a way out.</strong> Reserve one key, often Escape, to cancel listening, and never let the player unbind the menu.</li>
+    <li><strong>Update every prompt.</strong> If the tutorial still says "press Z" after the player moved grab to E, the option is half done.</li>
+  </ul>
+
+  <h3>2. Hold or toggle</h3>
+  <p>A <dfn>hold</dfn> action is on while the key is down. A <dfn>toggle</dfn> action flips on with one press and off with the next. For a long action such as sprinting, crouching or aiming, holding means keeping one finger pressed for the whole time, which is tiring, painful for some players, and impossible for others. It also ties up a finger that a one-handed player needs for steering.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 196" role="img" aria-label="Two timelines for the same four seconds of sprinting. In hold mode the key bar and the sprint bar are both four seconds long. In toggle mode the key row has two short taps, one at the start and one at the end, while the sprint bar is still four seconds long.">
+      <text class="d-label" x="12" y="24">Hold</text>
+      <text class="d-muted" x="12" y="52">key</text>
+      <text class="d-muted" x="12" y="82">sprint</text>
+      <rect class="d-fill" x="120" y="38" width="400" height="20" rx="3"/>
+      <rect class="d-fill" x="120" y="68" width="400" height="20" rx="3"/>
+      <rect class="d-accent-fill" x="180" y="38" width="280" height="20" rx="3"/>
+      <rect class="d-accent-soft" x="180" y="68" width="280" height="20" rx="3"/>
+      <text class="d-muted" x="534" y="52">held 4 s</text>
+
+      <text class="d-label" x="12" y="122">Toggle</text>
+      <text class="d-muted" x="12" y="150">key</text>
+      <text class="d-muted" x="12" y="180">sprint</text>
+      <rect class="d-fill" x="120" y="136" width="400" height="20" rx="3"/>
+      <rect class="d-fill" x="120" y="166" width="400" height="20" rx="3"/>
+      <rect class="d-accent-fill" x="180" y="136" width="12" height="20" rx="3"/>
+      <rect class="d-accent-fill" x="448" y="136" width="12" height="20" rx="3"/>
+      <rect class="d-accent-soft" x="180" y="166" width="280" height="20" rx="3"/>
+      <text class="d-muted" x="534" y="150">2 taps</text>
+    </svg>
+    <figcaption>The same four seconds of sprinting. The bottom row is identical in both modes; only the effort in the key row changes.</figcaption>
+  </figure>
+
+  <p>Toggle has costs too. The player can forget it is on, so it needs a clear on-screen sign. And it removes fine control, because the player can no longer end the action just by letting go. A reasonable starting point is to offer a toggle for any action players tend to hold for more than a second or two at a time. Tune that from watching people play, not from this lesson.</p>
+
+  <h3>3. One-handed presets</h3>
+  <p>A <dfn>preset</dfn> is a complete bindings table with a name. A one-handed preset puts every action within reach of one hand. Rebinding six keys one at a time works, but a player who needs a left-hand layout should not have to build it themselves. Presets are just more tables:</p>
+<pre><code><span class="c">-- every action within reach of one hand</span>
+local presets = {
+  twoHands  = { left = "left", right = "right", up = "up", down = "down",
+                sprint = "z", grab = "x" },
+  leftHand  = { left = "a", right = "d", up = "w", down = "s",
+                sprint = "lshift", grab = "space" },
+  rightHand = { left = "left", right = "right", up = "up", down = "down",
+                sprint = "rshift", grab = "return" },
+}</code></pre>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>If a design reason does not tie an action to a specific key, the player should be able to move it. If players hold an action for seconds at a time, offer a toggle.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Gems appear far from you and fade quickly: walking is usually too slow, so you need to sprint. Catch a few in "Hold" mode, then switch to "Toggle" and catch a few more. Compare the readouts: how long your finger was down against how long you sprinted. Then try a one-handed preset, or rebind a key and watch the keyboard map and prompt follow.</p>
+
+  <figure class="demo wide" data-demo="remap">
+    <canvas id="remap"></canvas>
+    <canvas id="remap-keys"></canvas>
+    <canvas id="remap-timeline"></canvas>
+    <figcaption>Controls: click or tap the arena first. With the default layout, arrow keys move, Z sprints and X grabs a gem you are touching. On a phone, hold one finger where you want to go and use the Sprint and Grab buttons in the arena's bottom corner with the other thumb; they work with a mouse too. To rebind, press a "Change" button and then the new key; Escape cancels, and a key already in use is swapped. The keyboard map lights up bound keys, and the dashed line splits it between the hands. The strip at the bottom shows the last 8 seconds: when the sprint key was down, when you were sprinting, and each grab and gem.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The demo's input logic, with the same names and speeds. Game code calls <code>held("sprint")</code> and never names a key. A rebinding menu sets <code>listeningFor</code> to an action name, and the next key press fills it in.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local WALK, SPRINT = 90, 190    <span class="c">-- pixels per second</span>
+<span class="k">local bindings = { left = "left", right = "right", up = "up", down = "down",
+                   sprint = "z", grab = "x" }</span>
+local sprintMode = "hold"       <span class="c">-- or "toggle"</span>
+local sprinting = false
+local listeningFor = nil        <span class="c">-- an action name while rebinding</span>
+local player = { x = 160, y = 130 }
+
+local function tryGrab() end    <span class="c">-- your pickup code goes here</span>
+
+local function actionFor(key)
+  for action, k in pairs(bindings) do
+    if k == key then return action end
+  end
+  return nil
+end
+
+local function held(action)
+<span class="k">  return love.keyboard.isDown(bindings[action])</span>
+end
+
+function love.keypressed(key)
+  if listeningFor then
+    if key ~= "escape" then              <span class="c">-- Escape cancels</span>
+      local other = actionFor(key)
+      if other and other ~= listeningFor then
+<span class="k">        bindings[other] = bindings[listeningFor]  -- swap, nothing left unbound</span>
+      end
+      bindings[listeningFor] = key
+    end
+    listeningFor = nil
+    return
+  end
+  local action = actionFor(key)
+  if action == "sprint" and sprintMode == "toggle" then
+<span class="k">    sprinting = not sprinting</span>
+  elseif action == "grab" then
+    tryGrab()
+  end
+end
+
+function love.update(dt)
+  if sprintMode == "hold" then sprinting = held("sprint") end
+  local dx, dy = 0, 0
+  if held("left") then dx = dx - 1 end
+  if held("right") then dx = dx + 1 end
+  if held("up") then dy = dy - 1 end
+  if held("down") then dy = dy + 1 end
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len &gt; 0 then
+    local speed = WALK
+    if sprinting then speed = SPRINT end
+    player.x = player.x + dx / len * speed * dt
+    player.y = player.y + dy / len * speed * dt
+  end
+end</code></pre>
+  </div>
+  <p>To apply a preset, copy its entries into <code>bindings</code>. To keep the player's choices, write <code>bindings</code> and <code>sprintMode</code> to a settings file and load them at start-up.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Key names scattered through the code.</strong> One <code>if key == "space"</code> buried in a menu is enough to make that action impossible to rebind. Search your code for key names before you build the options screen.</li>
+    <li><strong>Binding by character on other keyboard layouts.</strong> On a French AZERTY keyboard, the keys in the WASD position print Z, Q, S and D. Default layouts are better defined by physical position. In LÖVE that is the <code>scancode</code> argument of <code>love.keypressed</code>, and <code>love.keyboard.getKeyFromScancode</code> gives the label to show the player.</li>
+    <li><strong>A toggle with no visible state.</strong> If the player cannot tell sprint is on, they will run off a ledge. The demo draws a trail and a "SPRINT ON" label, and marks the button as pressed.</li>
+    <li><strong>Losing the settings.</strong> Rebinding that resets every launch is a chore the player repeats forever. Save it.</li>
+  </ul>
+  <h3>When not to use it</h3>
+  <p>Toggle is wrong for actions where the release is the skill: a variable-height jump, a charged shot, a timed block. Offer a different assist there, not a toggle. Some inputs are better left fixed, such as the button that opens the pause menu, because a player who rebinds it badly may not be able to reach the options again. And a one-handed preset does not make a game one-handed if it still needs four simultaneous presses; check that the hardest moment in your game is possible with the preset.</p>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p><cite>The Last of Us Part II</cite> (2020) is a well-known example of input options: alongside control remapping, players can switch many held inputs, such as sprinting and aiming, to toggles one at a time, and change rapid button presses into a hold.</p>
+  <p>Platforms now do some of this below the game. Nintendo added system-level button remapping to the Switch in system update 10.0.0 in April 2020, and Xbox and PlayStation also offer button remapping in their system settings. Microsoft's Xbox Adaptive Controller (2018) lets players plug in external buttons and switches. System remapping helps, but it cannot know what your actions mean, so it cannot offer a toggle for sprint alone.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Search your project for every place that names a key directly. Move each one into a single <code>bindings</code> table and replace the check with <code>held("action")</code>. Then pick the action players hold the longest and add a hold or toggle setting for it. You are done when changing one line in the table moves an action to a new key everywhere, including the on-screen prompts.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Route all input through named actions. Only one table should know which key does what.</li>
+    <li>Rebinding needs a listening state, a cancel key, conflict handling and prompts that update.</li>
+    <li>Offer a toggle for actions held for seconds at a time, and show clearly when it is on.</li>
+    <li>One-handed presets are just more bindings tables, and they save players from building a layout themselves.</li>
+    <li>Do not offer toggle where letting go is the skill, and never let players lock themselves out of the menu.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, colour-blind friendly design: how to stop relying on colour alone by adding shape, pattern and contrast.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li><cite>Game Accessibility Guidelines</cite>, a collaborative set of guidelines from developers and accessibility specialists, including remappable controls and alternatives to holding buttons.</li>
+    <li>Microsoft, <cite>Xbox Accessibility Guidelines</cite>, the section on input.</li>
+    <li>Sony Interactive Entertainment, <cite>Accessibility options for The Last of Us Part II</cite>, the game's official accessibility page.</li>
+    <li>LÖVE wiki, <cite>love.keypressed</cite> and <cite>love.keyboard.getKeyFromScancode</cite>, for key constants and scancodes.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var WALK = 90, SPRINT = 190;
+  var PLAYER_R = 9, GEM_R = 7, GRAB_R = 24;
+  var WINDOW = 8, SAMPLE = 1 / 30, SAMPLES = Math.round(WINDOW / SAMPLE);
+  var ACTIONS = ['left', 'right', 'up', 'down', 'sprint', 'grab'];
+  var LABEL = { left: 'Move left', right: 'Move right', up: 'Move up', down: 'Move down', sprint: 'Sprint', grab: 'Grab' };
+  var PRESETS = {
+    two: { left: 'arrowleft', right: 'arrowright', up: 'arrowup', down: 'arrowdown', sprint: 'z', grab: 'x' },
+    left: { left: 'a', right: 'd', up: 'w', down: 's', sprint: 'shift', grab: 'space' },
+    right: { left: 'arrowleft', right: 'arrowright', up: 'arrowup', down: 'arrowdown', sprint: 'shift', grab: 'enter' }
+  };
+  var RESERVED = { control: 1, alt: 1, meta: 1, os: 1, capslock: 1, altgraph: 1, contextmenu: 1, dead: 1, unidentified: 1, process: 1 };
+  var SHORT = { arrowleft: '←', arrowright: '→', arrowup: '↑', arrowdown: '↓',
+    space: 'Space', shift: 'Shift', enter: 'Enter', escape: 'Esc', backspace: 'Bksp', tab: 'Tab' };
+
+  var clamp = DemoKit.clamp;
+  var rand = DemoKit.rng(7);
+
+  // ------------------------------------------------------------ bindings
+  var bindings = {};
+  function usePreset(name) {
+    var p = PRESETS[name];
+    ACTIONS.forEach(function (a) { bindings[a] = p[a]; });
+  }
+  usePreset('two');
+
+  function actionFor(key) {
+    for (var i = 0; i < ACTIONS.length; i++) {
+      if (bindings[ACTIONS[i]] === key) return ACTIONS[i];
+    }
+    return null;
+  }
+  function keyLabel(k) {
+    if (!k) return '(none)';
+    if (SHORT[k]) return SHORT[k];
+    if (k.length === 1) return k.toUpperCase();
+    return k.charAt(0).toUpperCase() + k.slice(1);
+  }
+  function keyNameOf(event) {
+    var key = event.key || '';
+    if (key === ' ' || key === 'Spacebar') return 'space';
+    return key.toLowerCase();
+  }
+
+  // Which hand reaches a key on a QWERTY keyboard. Shift and Space are reachable by either.
+  var LEFT_KEYS = 'qwertasdfgzxcvb12345`';
+  var RIGHT_KEYS = 'yuiophjklnm67890-=[];\',./\\';
+  function handOf(k) {
+    if (k === 'shift' || k === 'space' || k === 'control' || k === 'alt') return 'either';
+    if (k === 'tab') return 'left';
+    if (k.length === 1) {
+      if (LEFT_KEYS.indexOf(k) !== -1) return 'left';
+      if (RIGHT_KEYS.indexOf(k) !== -1) return 'right';
+      return 'either';
+    }
+    return 'right';
+  }
+  function handsNeeded() {
+    var l = false, r = false;
+    ACTIONS.forEach(function (a) {
+      var h = handOf(bindings[a]);
+      if (h === 'left') l = true;
+      if (h === 'right') r = true;
+    });
+    if (l && r) return '2 (left and right)';
+    if (l) return '1 (left hand)';
+    if (r) return '1 (right hand)';
+    return '1';
+  }
+
+  // ------------------------------------------------------------ game state
+  var sprintMode = 'hold';
+  var sprinting = false, sprintHeld = false, touchSprint = false, moving = false;
+  var listeningFor = null;
+  var started = false;
+  var W = 640, H = 260;
+  var player = { x: 320, y: 130 };
+  var gem = null, gemWait = 0.6;
+  var popups = [];
+  var stats = {};
+  function zeroStats() {
+    stats.hold = { held: 0, sprint: 0, presses: 0, caught: 0, missed: 0 };
+    stats.toggle = { held: 0, sprint: 0, presses: 0, caught: 0, missed: 0 };
+  }
+  zeroStats();
+
+  var samples = [], sampleAcc = 0, pendingGrab = false, pendingCatch = false, pendingMiss = false;
+
+  function popup(text, x, y, good) { popups.push({ text: text, x: x, y: y, life: 0.9, good: good }); }
+
+  function spawnGem() {
+    var minD = Math.min(260, 0.4 * Math.hypot(W, H));
+    var best = null, bestD = -1;
+    for (var i = 0; i < 12; i++) {
+      var x = 24 + rand() * Math.max(1, W - 48);
+      var y = 50 + rand() * Math.max(1, H - 116);
+      var d = Math.hypot(x - player.x, y - player.y);
+      if (d > bestD) { best = { x: x, y: y }; bestD = d; }
+      if (d >= minD) break;
+    }
+    var life = 0.8 + bestD / 160;
+    gem = { x: best.x, y: best.y, life: life, max: life };
+  }
+
+  function start() {
+    if (started) return;
+    started = true;
+    gemWait = 0.4;
+  }
+
+  function sprintPress() {
+    start();
+    stats[sprintMode].presses += 1;
+    if (sprintMode === 'toggle') sprinting = !sprinting;
+  }
+  function grab() {
+    start();
+    pendingGrab = true;
+    if (gem && Math.hypot(gem.x - player.x, gem.y - player.y) <= GRAB_R) {
+      stats[sprintMode].caught += 1;
+      pendingCatch = true;
+      popup('+1', gem.x, gem.y - 12, true);
+      gem = null;
+      gemWait = 0.4;
+    } else {
+      popup('nothing here', player.x, player.y - 16, false);
+    }
+  }
+
+  // ------------------------------------------------------------ controls
+  var ui = DemoKit.controls('[data-demo="remap"]');
+  var presetSel = ui.select({
+    label: 'Layout preset',
+    options: [
+      { value: 'two', label: 'Default (two hands)' },
+      { value: 'left', label: 'Left hand only' },
+      { value: 'right', label: 'Right hand only' },
+      { value: 'custom', label: 'Custom' }
+    ],
+    value: 'two',
+    onChange: function (v) {
+      if (v === 'custom') return;
+      usePreset(v);
+      stopListening(v === 'left' ? 'WASD moves, Shift sprints, Space grabs.' :
+        v === 'right' ? 'Arrows move, right Shift sprints, Enter grabs.' : 'Arrows move, Z sprints, X grabs.');
+    }
+  });
+  ui.select({
+    label: 'Sprint mode',
+    options: [{ value: 'hold', label: 'Hold' }, { value: 'toggle', label: 'Toggle' }],
+    value: 'hold',
+    onChange: function (v) { sprintMode = v; sprinting = false; }
+  });
+  ui.button({ label: 'Reset counters', onClick: function () { zeroStats(); samples = []; } });
+  var holdOut = ui.readout({ label: 'Hold mode' });
+  var toggleOut = ui.readout({ label: 'Toggle mode' });
+
+  // Second panel: one "Change" button per action.
+  var figure = document.querySelector('[data-demo="remap"]');
+  var holder = document.createElement('div');
+  holder.setAttribute('role', 'group');
+  holder.setAttribute('aria-label', 'Key bindings');
+  figure.insertBefore(holder, figure.querySelector('figcaption'));
+  var ui2 = DemoKit.controls(holder);
+  var statusOut = ui2.readout({ label: 'Bindings' });
+  statusOut.set('Press Change, then a key');
+  var bindBtns = {};
+  ACTIONS.forEach(function (a) {
+    bindBtns[a] = ui2.button({ label: '', onClick: function () { startListening(a); } });
+  });
+  function refreshButtons() {
+    ACTIONS.forEach(function (a) {
+      var b = bindBtns[a].el;
+      if (listeningFor === a) {
+        b.textContent = LABEL[a] + ': press a key';
+        b.setAttribute('aria-pressed', 'true');
+      } else {
+        b.textContent = LABEL[a] + ': ' + keyLabel(bindings[a]) + ' (Change)';
+        b.setAttribute('aria-pressed', 'false');
+      }
+    });
+    if (keysHandle) keysHandle.redraw();
+  }
+  function startListening(a) {
+    listeningFor = a;
+    statusOut.set('Press a key for ' + LABEL[a] + '. Esc cancels.');
+    refreshButtons();
+  }
+  function stopListening(msg) {
+    listeningFor = null;
+    if (msg) statusOut.set(msg);
+    refreshButtons();
+  }
+  function rebind(action, key) {
+    var other = actionFor(key);
+    var msg;
+    if (other && other !== action) {
+      bindings[other] = bindings[action];
+      msg = keyLabel(key) + ' was on ' + LABEL[other] + '. Swapped: ' + LABEL[other] + ' is now ' + keyLabel(bindings[other]) + '.';
+    } else {
+      msg = LABEL[action] + ' is now ' + keyLabel(key) + '.';
+    }
+    bindings[action] = key;
+    presetSel.set('custom');
+    stopListening(msg);
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (!listeningFor) return;
+    var k = keyNameOf(e);
+    if (k === 'tab') { stopListening('Cancelled.'); return; }
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    if (k === 'escape') { stopListening('Cancelled. Esc is kept for cancelling.'); return; }
+    if (RESERVED[k] || k === '') { statusOut.set('That key cannot be bound here. Try another.'); return; }
+    rebind(listeningFor, k);
+  }, true);
+
+  // ------------------------------------------------------------ arena
+  var keysHandle = null, timelineHandle = null;
+
+  var arena = DemoKit.canvas('#remap', {
+    height: 260,
+    keys: true,
+    drag: true,
+    label: 'Arena: a player circle collects gems that fade after a few seconds. Sprinting is needed to reach most of them.',
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      var a = actionFor(key);
+      if (!a) return;
+      start();
+      if (a === 'sprint') sprintPress();
+      else if (a === 'grab') grab();
+    },
+    update: function (dt, s) {
+      W = s.width; H = s.height;
+      function held(a) { return s.keys.has(bindings[a]); }
+      sprintHeld = held('sprint') || touchSprint;
+      if (sprintMode === 'hold') sprinting = sprintHeld;
+
+      var dx = (held('right') ? 1 : 0) - (held('left') ? 1 : 0);
+      var dy = (held('down') ? 1 : 0) - (held('up') ? 1 : 0);
+      if (movePtr) {
+        var px = movePtr.x - player.x, py = movePtr.y - player.y;
+        var pl = Math.hypot(px, py);
+        if (pl > 6) { dx = px / pl; dy = py / pl; } else { dx = 0; dy = 0; }
+      }
+      var len = Math.hypot(dx, dy);
+      moving = len > 0;
+      if (moving) {
+        var speed = sprinting ? SPRINT : WALK;
+        player.x = clamp(player.x + dx / len * speed * dt, PLAYER_R, W - PLAYER_R);
+        player.y = clamp(player.y + dy / len * speed * dt, PLAYER_R, H - PLAYER_R);
+      } else {
+        player.x = clamp(player.x, PLAYER_R, W - PLAYER_R);
+        player.y = clamp(player.y, PLAYER_R, H - PLAYER_R);
+      }
+
+      if (started) {
+        var st = stats[sprintMode];
+        if (sprintHeld) st.held += dt;
+        if (sprinting && moving) st.sprint += dt;
+        if (gem) {
+          gem.life -= dt;
+          if (gem.life <= 0) {
+            st.missed += 1;
+            pendingMiss = true;
+            popup('missed', gem.x, gem.y - 12, false);
+            gem = null;
+            gemWait = 0.4;
+          }
+        } else {
+          gemWait -= dt;
+          if (gemWait <= 0) spawnGem();
+        }
+      }
+
+      grabFlash = Math.max(0, grabFlash - dt);
+      for (var i = popups.length - 1; i >= 0; i--) {
+        popups[i].life -= dt;
+        popups[i].y -= 20 * dt;
+        if (popups[i].life <= 0) popups.splice(i, 1);
+      }
+
+      sampleAcc += dt;
+      while (sampleAcc >= SAMPLE) {
+        sampleAcc -= SAMPLE;
+        samples.push({ key: sprintHeld, run: sprinting, grab: pendingGrab, caught: pendingCatch, miss: pendingMiss });
+        pendingGrab = pendingCatch = pendingMiss = false;
+        if (samples.length > SAMPLES) samples.shift();
+      }
+
+      holdOut.set(statLine(stats.hold));
+      toggleOut.set(statLine(stats.toggle));
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      W = s.width; H = s.height;
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(0, 0, s.width, s.height);
+
+      if (gem) {
+        var f = clamp(gem.life / gem.max, 0, 1);
+        ctx.strokeStyle = c.line;
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(gem.x, gem.y, GRAB_R, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = f < 0.3 ? c.bad : c.good;
+        ctx.beginPath(); ctx.arc(gem.x, gem.y, GRAB_R, -Math.PI / 2, -Math.PI / 2 + f * Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = c.good;
+        ctx.beginPath();
+        ctx.moveTo(gem.x, gem.y - GEM_R); ctx.lineTo(gem.x + GEM_R, gem.y);
+        ctx.lineTo(gem.x, gem.y + GEM_R); ctx.lineTo(gem.x - GEM_R, gem.y);
+        ctx.closePath(); ctx.fill();
+      }
+
+      if (sprinting) {
+        ctx.strokeStyle = c.topic;
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 2;
+        for (var k = 1; k <= 3; k++) {
+          ctx.beginPath(); ctx.arc(player.x, player.y, PLAYER_R + 3 * k, 0, Math.PI * 2); ctx.stroke();
+          ctx.globalAlpha *= 0.6;
+        }
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = c.topic;
+      ctx.beginPath(); ctx.arc(player.x, player.y, PLAYER_R, 0, Math.PI * 2); ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.font = '12px system-ui, sans-serif';
+      popups.forEach(function (p) {
+        ctx.globalAlpha = clamp(p.life / 0.9, 0, 1);
+        ctx.fillStyle = p.good ? c.good : c.ink2;
+        ctx.fillText(p.text, p.x, p.y);
+      });
+      ctx.globalAlpha = 1;
+
+      // Prompts follow the bindings.
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.ink2;
+      ctx.font = '12px system-ui, sans-serif';
+      var moveKeys = keyLabel(bindings.up) + keyLabel(bindings.left) + keyLabel(bindings.down) + keyLabel(bindings.right);
+      if (moveKeys.length > 8) moveKeys = [bindings.up, bindings.left, bindings.down, bindings.right].map(keyLabel).join(' ');
+      ctx.fillText('Move ' + moveKeys + '   Sprint ' + keyLabel(bindings.sprint) + '   Grab ' + keyLabel(bindings.grab), 10, 38);
+
+      // On-screen buttons for touch and mouse.
+      layoutButtons();
+      [[sprintRect, 'Sprint', sprinting], [grabRect, 'Grab', grabFlash > 0]].forEach(function (b) {
+        var r = b[0];
+        ctx.fillStyle = c.surface;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        if (b[2]) {
+          ctx.fillStyle = c.topic;
+          ctx.globalAlpha = 0.35;
+          ctx.fillRect(r.x, r.y, r.w, r.h);
+          ctx.globalAlpha = 1;
+        }
+        ctx.strokeStyle = b[2] ? c.topic : c.line;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        ctx.fillStyle = c.ink;
+        ctx.font = '13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(b[1], r.x + r.w / 2, r.y + r.h / 2 + 5);
+        ctx.textAlign = 'left';
+      });
+
+      ctx.fillStyle = sprinting ? c.topic : c.ink3;
+      ctx.font = 'bold 12px system-ui, sans-serif';
+      var tag = sprintMode === 'toggle' ? (sprinting ? 'SPRINT ON' : 'SPRINT OFF') : (sprinting ? 'SPRINTING' : 'WALKING');
+      ctx.fillText(tag + '  (' + sprintMode + ')', 10, 20);
+
+      if (!started) {
+        ctx.textAlign = 'center';
+        ctx.fillStyle = c.ink;
+        ctx.font = '14px system-ui, sans-serif';
+        ctx.fillText('Click or tap here, then move', s.width / 2, s.height / 2 - 24);
+      }
+
+      if (keysHandle) keysHandle.redraw();
+      if (timelineHandle) timelineHandle.redraw();
+    }
+  });
+
+  // Multi-touch: one finger steers, others can hold Sprint or tap Grab at the same time.
+  var sprintRect = { x: 0, y: 0, w: 0, h: 0 }, grabRect = { x: 0, y: 0, w: 0, h: 0 };
+  var movePtr = null, sprintPtrs = {}, grabFlash = 0;
+  function layoutButtons() {
+    sprintRect = { x: 10, y: H - 54, w: 84, h: 44 };
+    grabRect = { x: 102, y: H - 54, w: 72, h: 44 };
+  }
+  function inRect(p, r) { return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; }
+  function localPoint(e) {
+    var rect = arena.canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+  function countSprintPtrs() {
+    touchSprint = Object.keys(sprintPtrs).length > 0;
+  }
+  arena.canvas.addEventListener('pointerdown', function (e) {
+    var p = localPoint(e);
+    layoutButtons();
+    start();
+    if (inRect(p, sprintRect)) {
+      sprintPtrs[e.pointerId] = 1;
+      countSprintPtrs();
+      sprintPress();
+    } else if (inRect(p, grabRect)) {
+      grabFlash = 0.15;
+      grab();
+    } else {
+      movePtr = { id: e.pointerId, x: p.x, y: p.y };
+    }
+  });
+  arena.canvas.addEventListener('pointermove', function (e) {
+    if (movePtr && e.pointerId === movePtr.id) {
+      var p = localPoint(e);
+      movePtr.x = p.x; movePtr.y = p.y;
+    }
+  });
+  function pointerEnd(e) {
+    delete sprintPtrs[e.pointerId];
+    countSprintPtrs();
+    if (movePtr && e.pointerId === movePtr.id) movePtr = null;
+  }
+  arena.canvas.addEventListener('pointerup', pointerEnd);
+  arena.canvas.addEventListener('pointercancel', pointerEnd);
+  arena.canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  function statLine(st) {
+    return 'key held ' + st.held.toFixed(1) + ' s, sprinted ' + st.sprint.toFixed(1) + ' s, ' +
+      st.presses + ' presses, gems ' + st.caught + '/' + (st.caught + st.missed);
+  }
+
+  // ------------------------------------------------------------ keyboard map
+  var ROWS = [
+    { y: 0, keys: 'qwertyuiop', x0: 1.5 },
+    { y: 1, keys: 'asdfghjkl', x0: 1.8 },
+    { y: 2, keys: 'zxcvbnm', x0: 2.3 }
+  ];
+  var EXTRA = [
+    { k: 'enter', x: 10.8, y: 1, w: 1.7 },
+    { k: 'shift', x: 0, y: 2, w: 2.2 },
+    { k: 'shift', x: 9.3, y: 2, w: 2.0 },
+    { k: 'space', x: 3.3, y: 3, w: 5.0 },
+    { k: 'arrowup', x: 12.9, y: 2, w: 1 },
+    { k: 'arrowleft', x: 11.9, y: 3, w: 1 },
+    { k: 'arrowdown', x: 12.9, y: 3, w: 1 },
+    { k: 'arrowright', x: 13.9, y: 3, w: 1 }
+  ];
+  var DRAWN = {};
+  ROWS.forEach(function (r) { r.keys.split('').forEach(function (ch) { DRAWN[ch] = 1; }); });
+  EXTRA.forEach(function (e) { DRAWN[e.k] = 1; });
+
+  keysHandle = DemoKit.canvas('#remap-keys', {
+    aspect: 2.6,
+    minHeight: 128,
+    maxHeight: 170,
+    animate: false,
+    label: 'Keyboard map showing which keys are bound, with a dashed line dividing the left and right hand.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var u = Math.min(28, (s.width - 16) / 14.9);
+      var gap = 3;
+      var left = (s.width - 14.9 * u) / 2;
+      var top = 30;
+      var rowH = u * 1.1;
+      var pressed = arena.state.keys;
+      var bound = {};
+      ACTIONS.forEach(function (a) { bound[bindings[a]] = 1; });
+
+      ctx.fillStyle = c.ink;
+      ctx.font = '13px system-ui, sans-serif';
+      ctx.fillText('Hands needed: ' + handsNeeded(), 8, 18);
+
+      function key(k, x, y, w, label) {
+        var px = left + x * u, py = top + y * rowH;
+        var isBound = !!bound[k];
+        ctx.fillStyle = isBound ? c.topic : c.surface;
+        ctx.globalAlpha = isBound ? (pressed.has(k) ? 1 : 0.55) : 1;
+        ctx.fillRect(px, py, w * u - gap, u - gap);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = c.line;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px + 0.5, py + 0.5, w * u - gap - 1, u - gap - 1);
+        ctx.fillStyle = isBound ? c.ink : c.ink3;
+        ctx.font = (isBound ? 'bold ' : '') + Math.max(10, Math.round(u * 0.42)) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, px + (w * u - gap) / 2, py + (u - gap) / 2 + 4);
+        ctx.textAlign = 'left';
+      }
+      ROWS.forEach(function (r) {
+        r.keys.split('').forEach(function (ch, i) { key(ch, r.x0 + i, r.y, 1, ch.toUpperCase()); });
+      });
+      EXTRA.forEach(function (e) { key(e.k, e.x, e.y, e.w, keyLabel(e.k)); });
+
+      // Hand split between T|Y, G|H, B|N.
+      ctx.strokeStyle = c.ink2;
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(left + 6.5 * u - gap / 2, top - 6);
+      ctx.lineTo(left + 6.5 * u - gap / 2, top + rowH);
+      ctx.lineTo(left + 6.8 * u - gap / 2, top + rowH);
+      ctx.lineTo(left + 6.8 * u - gap / 2, top + 2 * rowH);
+      ctx.lineTo(left + 7.3 * u - gap / 2, top + 2 * rowH);
+      ctx.lineTo(left + 7.3 * u - gap / 2, top + 3 * rowH - gap);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      var others = ACTIONS.filter(function (a) { return !DRAWN[bindings[a]]; })
+        .map(function (a) { return LABEL[a] + ' ' + keyLabel(bindings[a]); });
+      if (others.length) {
+        ctx.fillStyle = c.ink2;
+        ctx.font = '12px system-ui, sans-serif';
+        ctx.fillText('Not shown: ' + others.join(', '), 8, Math.min(s.height - 6, top + 4 * rowH + 10));
+      }
+    }
+  });
+
+  // ------------------------------------------------------------ timeline
+  timelineHandle = DemoKit.canvas('#remap-timeline', {
+    height: 104,
+    animate: false,
+    label: 'Timeline of the last 8 seconds: sprint key held, sprinting, grabs and gems.',
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var lx = 86, w = Math.max(10, s.width - lx - 10);
+      var rows = [{ y: 10, name: 'Sprint key' }, { y: 40, name: 'Sprinting' }, { y: 70, name: 'Grab, gems' }];
+      ctx.font = '12px system-ui, sans-serif';
+      rows.forEach(function (r) {
+        ctx.fillStyle = c.ink2;
+        ctx.fillText(r.name, 8, r.y + 14);
+        ctx.fillStyle = c.surface2;
+        ctx.fillRect(lx, r.y, w, 20);
+      });
+      var bw = w / SAMPLES;
+      var off = SAMPLES - samples.length;
+      for (var i = 0; i < samples.length; i++) {
+        var sm = samples[i];
+        var x = lx + (off + i) * bw;
+        if (sm.key) { ctx.fillStyle = c.topic; ctx.fillRect(x, 10, bw + 0.6, 20); }
+        if (sm.run) { ctx.fillStyle = c.topic; ctx.globalAlpha = 0.45; ctx.fillRect(x, 40, bw + 0.6, 20); ctx.globalAlpha = 1; }
+        if (sm.grab) { ctx.fillStyle = c.ink2; ctx.fillRect(x, 72, 2, 16); }
+        if (sm.caught) { ctx.fillStyle = c.good; ctx.beginPath(); ctx.arc(x + 1, 80, 5, 0, Math.PI * 2); ctx.fill(); }
+        if (sm.miss) { ctx.strokeStyle = c.bad; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - 4, 76); ctx.lineTo(x + 4, 84); ctx.moveTo(x + 4, 76); ctx.lineTo(x - 4, 84); ctx.stroke(); }
+      }
+      ctx.fillStyle = c.ink3;
+      ctx.textAlign = 'right';
+      ctx.fillText('now', lx + w, 102);
+      ctx.textAlign = 'left';
+      ctx.fillText('8 s ago', lx, 102);
+    }
+  });
+
+  // Stop the browser acting on bound keys (for example quick find on '/').
+  arena.canvas.addEventListener('keydown', function (e) {
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && actionFor(keyNameOf(e))) e.preventDefault();
+  });
+
+  refreshButtons();
+})();
+</script>
+</body>
+</html>

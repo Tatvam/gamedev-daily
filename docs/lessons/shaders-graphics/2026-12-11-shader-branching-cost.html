@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Branching in shaders: when an if costs you · Game Dev Daily</title>
+<meta name="description" content="Pixels run in groups that share one instruction stream. See when an if skips work, when it costs both sides, and when step and mix are the better choice.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-11">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Branching in shaders: when an if costs you</h1>
+  <p class="lede">Pixels run in groups that share one instruction stream. See when an if skips work, when it costs both sides, and when step and mix are the better choice.</p>
+</header>
+
+<section data-section="hook">
+  <p>You add a shield effect that only covers a small circle on screen, and you wrap the expensive part in an <code>if</code> so the rest of the screen skips it. On your PC nothing changes. Then an artist swaps the solid circle for a fine ring pattern and the game drops frames on a phone, even though the rings cover less of the screen than the circle did.</p>
+  <p>Someone on a forum says "never use if in a shader". Someone else says "that advice is ten years out of date". Both are partly right, and this lesson shows which part.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Pixels do not run alone</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. What goes in is the pixel position and some uniforms; what comes out is one colour. So far we have pictured every pixel running its own copy of that function.</p>
+  <p>The hardware does not work like that. A GPU core runs one instruction for a whole group of pixels at the same moment, each pixel in its own <dfn>lane</dfn>. NVIDIA calls such a group a <dfn>warp</dfn> (32 lanes). AMD calls it a <dfn>wavefront</dfn>, 64 lanes on older GCN chips and 32 or 64 on RDNA chips. Mobile GPUs use other sizes, and most vendors do not document how pixels on screen are packed into groups. The lanes share one instruction stream: they can hold different numbers, but they cannot run different instructions at the same time.</p>
+
+  <h3>What an if does to a group</h3>
+  <p>When a group reaches an <code>if</code>, each lane works out the condition. Then one of two things happens:</p>
+  <ul>
+    <li><strong>All lanes agree.</strong> The group runs only the side they chose and jumps over the other side. The skipped side costs nothing.</li>
+    <li><strong>Lanes disagree.</strong> This is <dfn>divergence</dfn>. The group runs the first side with the lanes that chose the other side switched off, then runs the second side with the first set switched off. It pays for both sides, and the switched-off lanes just wait.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Three groups of eight pixels. A group whose pixels all want the expensive path spends time on that path only. A group with three pixels inside and five outside runs the expensive path and then the cheap path. A branch-free group always runs both.">
+      <text class="d-muted" x="20" y="24">8 pixels in one group</text>
+      <text class="d-muted" x="210" y="24">time the group spends</text>
+
+      <text class="d-text" x="20" y="54">All inside</text>
+      <g>
+        <rect class="d-accent-fill" x="20" y="64" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="40" y="64" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="60" y="64" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="80" y="64" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="100" y="64" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="120" y="64" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="140" y="64" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="160" y="64" width="16" height="16" rx="3"/>
+      </g>
+      <rect class="d-accent-soft" x="210" y="60" width="240" height="24" rx="4"/>
+      <text class="d-text" x="330" y="77" text-anchor="middle">expensive side</text>
+      <text class="d-label" x="512" y="77">one side</text>
+
+      <text class="d-text" x="20" y="124">Mixed: 3 in, 5 out</text>
+      <g>
+        <rect class="d-accent-fill" x="20" y="134" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="40" y="134" width="16" height="16" rx="3"/>
+        <rect class="d-accent-fill" x="60" y="134" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="80" y="134" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="100" y="134" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="120" y="134" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="140" y="134" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="160" y="134" width="16" height="16" rx="3"/>
+      </g>
+      <rect class="d-accent-soft" x="210" y="130" width="240" height="24" rx="4"/>
+      <text class="d-text" x="330" y="147" text-anchor="middle">expensive (5 lanes wait)</text>
+      <rect class="d-box" x="450" y="130" width="50" height="24" rx="4"/>
+      <text class="d-text" x="475" y="147" text-anchor="middle">cheap</text>
+      <text class="d-label" x="512" y="147">both sides</text>
+
+      <text class="d-text" x="20" y="194">Branch-free (mix)</text>
+      <g>
+        <rect class="d-accent-fill" x="20" y="204" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="40" y="204" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="60" y="204" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="80" y="204" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="100" y="204" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="120" y="204" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="140" y="204" width="16" height="16" rx="3"/>
+        <rect class="d-fill" x="160" y="204" width="16" height="16" rx="3"/>
+      </g>
+      <rect class="d-accent-soft" x="210" y="200" width="240" height="24" rx="4"/>
+      <text class="d-text" x="330" y="217" text-anchor="middle">expensive (all lanes)</text>
+      <rect class="d-box" x="450" y="200" width="50" height="24" rx="4"/>
+      <text class="d-text" x="475" y="217" text-anchor="middle">cheap</text>
+      <text class="d-label" x="512" y="217">both, always</text>
+    </svg>
+    <figcaption>Filled squares are pixels that want the expensive side. A group pays for a side if any one of its pixels wants it. Branch-free code pays for both sides in every group, even one with a single pixel inside.</figcaption>
+  </figure>
+
+  <h3>Three kinds of if</h3>
+  <p>So the question is never "is there an if?" but "do neighbouring pixels agree?"</p>
+  <ul>
+    <li><strong>Uniform condition.</strong> The condition only reads uniforms or constants, such as <code>if (u_quality &gt; 1.0)</code>. Every pixel agrees, always. This is close to free.</li>
+    <li><strong>Coherent condition.</strong> The condition depends on the pixel, but changes over large areas: inside a big circle, the sky versus the ground. Only groups on the border diverge.</li>
+    <li><strong>Divergent condition.</strong> The condition flips every few pixels: noise, thin stripes, fine rings. Almost every group runs both sides, so the if saves nothing.</li>
+  </ul>
+
+  <h3>Replacing an if with step and mix</h3>
+  <p>When both sides are a few instructions, you can compute both and pick with maths. <code>step(edge, x)</code> returns 0.0 below the edge and 1.0 at or above it, and <code>mix(a, b, t)</code> picks <code>a</code> at 0 and <code>b</code> at 1.</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>With an if</th><th>Without</th></tr></thead>
+    <tbody>
+      <tr><td><code>if (x &gt; e) c = a; else c = b;</code></td><td><code>c = mix(b, a, step(e, x));</code></td></tr>
+      <tr><td><code>if (d &lt; 0.0) v = 1.0; else v = 0.0;</code></td><td><code>v = 1.0 - step(0.0, d);</code></td></tr>
+      <tr><td><code>if (v &gt; hi) v = hi;</code></td><td><code>v = min(v, hi);</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>The first row differs from the if at exactly <code>x == e</code>, because <code>step</code> counts equal as above. That almost never matters for colours.</p>
+  <p>Two honest warnings. First, shader compilers already turn short ifs like these into a select instruction on their own, so the rewrite often changes nothing in the compiled code. Second, branch-free code <em>always</em> runs both sides. If one side is a 40-step loop and most groups would skip it, the if is the faster choice.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Small sides: write whichever reads better; the compiler will probably pick for you. Big side that large areas skip: keep the if. Big side and a condition that flips every few pixels: you pay for both sides either way, so make the expensive side cheaper.</p>
+  </div>
+
+  <h3>What is cheap and what is expensive</h3>
+  <p>Add, multiply, <code>mix</code>, <code>step</code>, <code>min</code> and <code>max</code> are the cheapest things a GPU does. <code>sin</code>, <code>cos</code>, <code>exp</code>, <code>pow</code> and square roots cost more, by an amount that varies between GPUs. Texture reads wait on memory. A loop multiplies whatever is inside it. On a phone, all of that is multiplied again by a high-resolution screen and a small, heat-limited GPU, so a loop over every pixel is where frame time goes.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>A disc runs an expensive loop; the background is a cheap gradient. Start on stage <em>2. Groups</em> with <em>Condition</em> set to <em>Solid disc</em>: only the groups on the rim are red. Switch <em>Condition</em> to <em>Rings</em> and lower <em>Ring width</em> below the group width: the whole disc turns red. Then switch <em>Version</em> to <em>Branch-free</em>: every group is red, even outside the disc. Watch <em>Estimated work</em> as you go, and press <em>Measure</em> to time both versions on your own GPU.</p>
+
+  <figure class="demo wide" data-demo="branching">
+    <canvas id="branching"></canvas>
+    <figcaption>Stage 1 shows the condition: white pixels want the expensive side. Stage 2 colours each group by what it runs: grey-blue for the cheap side only, orange for the expensive side only, red for both. Stage 3 is the final colour, which looks the same in both versions. Group sizes are a model: real GPUs pack pixels in their own, mostly undocumented, way. Pixels here are device pixels, so on a high-DPI screen a ring of 4 is 2 CSS pixels wide.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program draws the final colour with the same numbers as the demo. Press B to switch between the if and the branch-free version, R to cut the disc into rings, and the arrow keys to change the loop count. The frame time on screen is LÖVE's average over the last second. LÖVE puts 0,0 at the top-left, so the shader flips y to match the WebGL demo, where 0,0 is the bottom-left.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- B: if or branch-free.  R: rings.  Up / Down: loop count.</span>
+local ITER = 24      <span class="c">-- loop count of the expensive side</span>
+local RING = 6       <span class="c">-- ring width in pixels</span>
+local useBranch = true
+local useRings = false
+local shader
+
+local code = [[
+uniform vec2 u_resolution;
+uniform float u_iter;
+uniform float u_branch;
+uniform float u_mask;
+uniform float u_ring;
+
+const float RADIUS = 0.38;
+
+float inside(vec2 px) {
+  vec2 p = (px - 0.5 * u_resolution) / u_resolution.y;
+  float r = length(p);
+  float disc = step(r, RADIUS);
+  float rings = 1.0 - step(0.5, fract(r * u_resolution.y / (2.0 * u_ring)));
+  return disc * mix(1.0, rings, u_mask);
+}
+
+vec3 expensive(vec2 p) {
+  vec2 q = p * 4.0;
+  float a = 0.0;
+  for (int i = 0; i &lt; 64; i++) {
+    if (float(i) &gt;= u_iter) break;
+    float k = float(i);
+    q += 0.3 * vec2(sin(q.y * 1.7 + 0.4 * k), cos(q.x * 1.3 - 0.3 * k));
+    a += sin(q.x + q.y);
+  }
+  a /= u_iter;
+  float v = 0.5 + 0.5 * sin(3.0 * a + 2.0 * length(q));
+  return mix(vec3(0.95, 0.42, 0.12), vec3(0.18, 0.72, 0.92), v);
+}
+
+vec3 cheap(vec2 uv) {
+  return mix(vec3(0.07, 0.08, 0.12), vec3(0.15, 0.17, 0.25), uv.y);
+}
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  // LÖVE has 0,0 at the top-left; flip y so up is up, as in WebGL.
+  vec2 px = vec2(screen_coords.x, u_resolution.y - screen_coords.y);
+  vec2 uv = px / u_resolution;
+  vec2 p = (px - 0.5 * u_resolution) / u_resolution.y;
+  float m = inside(px);
+  vec3 col;
+  if (u_branch &gt; 0.5) {
+    if (m &gt; 0.5) {
+      col = expensive(p);
+    } else {
+      col = cheap(uv);
+    }
+  } else {
+    col = mix(cheap(uv), expensive(p), m);
+  }
+  return vec4(col, 1.0) * color;
+}
+]]
+
+function love.load()
+  shader = love.graphics.newShader(code)
+end
+
+function love.keypressed(key)
+  if key == "b" then useBranch = not useBranch end
+  if key == "r" then useRings = not useRings end
+  if key == "up" then ITER = math.min(ITER + 8, 64) end
+  if key == "down" then ITER = math.max(ITER - 8, 1) end
+end
+
+function love.draw()
+  local w, h = love.graphics.getPixelDimensions()  <span class="c">-- screen_coords are in pixels</span>
+  shader:send("u_resolution", { w, h })
+  shader:send("u_iter", ITER)
+<span class="k">  shader:send("u_branch", useBranch and 1 or 0)</span>
+  shader:send("u_mask", useRings and 1 or 0)
+  shader:send("u_ring", RING)
+  love.graphics.setShader(shader)
+  love.graphics.rectangle("fill", 0, 0, love.graphics.getDimensions())
+  love.graphics.setShader()
+  local ms = love.timer.getAverageDelta() * 1000
+  local name = useBranch and "if" or "branch-free"
+  love.graphics.print(name .. "  loop " .. ITER .. "  " .. string.format("%.2f ms", ms), 10, 10)
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_iter;    // loop count of the expensive path, 1.0 to 64.0
+uniform float u_branch;  // 1.0 = if/else, 0.0 = branch-free mix
+uniform float u_mask;    // 0.0 = solid disc, 1.0 = disc cut into rings
+uniform float u_ring;    // ring width in pixels
+uniform vec2 u_group;    // size of one group of pixels, for example (8.0, 4.0)
+uniform float u_stage;   // 0.0 condition, 1.0 groups, 2.0 final colour
+
+const float RADIUS = 0.38;  // disc radius, in screen heights
+
+// The condition: 1.0 where this pixel wants the expensive path.
+float inside(vec2 px) {
+  vec2 p = (px - 0.5 * u_resolution) / u_resolution.y;
+  float r = length(p);
+  float disc = step(r, RADIUS);                                 // r &lt;= RADIUS
+  float rings = 1.0 - step(0.5, fract(r * u_resolution.y / (2.0 * u_ring)));
+  return disc * mix(1.0, rings, u_mask);
+}
+
+// Expensive path: a loop of sines that warps space u_iter times.
+vec3 expensive(vec2 p) {
+  vec2 q = p * 4.0;
+  float a = 0.0;
+  for (int i = 0; i &lt; 64; i++) {
+    if (float(i) &gt;= u_iter) break;
+    float k = float(i);
+    q += 0.3 * vec2(sin(q.y * 1.7 + 0.4 * k), cos(q.x * 1.3 - 0.3 * k));
+    a += sin(q.x + q.y);
+  }
+  a /= u_iter;
+  float v = 0.5 + 0.5 * sin(3.0 * a + 2.0 * length(q));
+  return mix(vec3(0.95, 0.42, 0.12), vec3(0.18, 0.72, 0.92), v);
+}
+
+// Cheap path: a flat vertical gradient.
+vec3 cheap(vec2 uv) {
+  return mix(vec3(0.07, 0.08, 0.12), vec3(0.15, 0.17, 0.25), uv.y);
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL, so uv.y grows upwards.
+  vec2 uv = gl_FragCoord.xy / u_resolution;
+  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
+  float m = inside(gl_FragCoord.xy);
+
+  vec3 col;
+  if (u_stage &lt; 0.5) {
+    col = vec3(m);                                  // stage 1: the condition
+  } else if (u_stage &lt; 1.5) {
+    // Stage 2: ask every pixel of this group which side it wants.
+    vec2 g0 = floor(gl_FragCoord.xy / u_group) * u_group;
+    float nIn = 0.0;
+    float nAll = 0.0;
+    for (int j = 0; j &lt; 8; j++) {
+      for (int i = 0; i &lt; 8; i++) {
+        vec2 s = g0 + vec2(float(i), float(j)) + 0.5;   // pixel centre
+        float use = step(float(i) + 0.5, u_group.x) * step(float(j) + 0.5, u_group.y)
+                  * step(s.x, u_resolution.x) * step(s.y, u_resolution.y);
+        nIn += use * inside(s);
+        nAll += use;
+      }
+    }
+    // Branch-free code runs both sides in every group.
+    float runsA = mix(1.0, step(0.5, nIn), u_branch);          // expensive side
+    float runsB = mix(1.0, step(0.5, nAll - nIn), u_branch);   // cheap side
+    col = vec3(0.22, 0.25, 0.34);                               // cheap only
+    col = mix(col, vec3(0.95, 0.58, 0.16), runsA);              // expensive only
+    col = mix(col, vec3(0.88, 0.16, 0.38), runsA * runsB);      // both sides
+    vec2 gi = floor(gl_FragCoord.xy / u_group);
+    float checker = mod(gi.x + gi.y, 2.0);                      // tell groups apart
+    col *= (0.8 + 0.2 * checker) * (0.8 + 0.2 * m);
+  } else {
+    // Stage 3: the effect itself.
+    if (u_branch &gt; 0.5) {
+      if (m &gt; 0.5) {
+        col = expensive(p);                         // only these pixels run the loop
+      } else {
+        col = cheap(uv);
+      }
+    } else {
+      col = mix(cheap(uv), expensive(p), m);        // every pixel runs both
+    }
+  }
+  gl_FragColor = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code><span class="c">// Godot 4, canvas_item, on a square ColorRect. UV has 0,0 at the top-left.</span>
+shader_type canvas_item;
+
+uniform float iterations : hint_range(1.0, 64.0) = 24.0;
+uniform bool use_branch = true;
+
+vec3 expensive(vec2 p, float n) {
+    vec2 q = p * 4.0;
+    float a = 0.0;
+    for (int i = 0; i &lt; 64; i++) {
+        if (float(i) &gt;= n) {
+            break;
+        }
+        float k = float(i);
+        q += 0.3 * vec2(sin(q.y * 1.7 + 0.4 * k), cos(q.x * 1.3 - 0.3 * k));
+        a += sin(q.x + q.y);
+    }
+    a /= n;
+    float v = 0.5 + 0.5 * sin(3.0 * a + 2.0 * length(q));
+    return mix(vec3(0.95, 0.42, 0.12), vec3(0.18, 0.72, 0.92), v);
+}
+
+void fragment() {
+    vec2 p = vec2(UV.x - 0.5, 0.5 - UV.y);   <span class="c">// flip y so up is up</span>
+    float m = step(length(p), 0.38);
+    vec3 cheap = mix(vec3(0.07, 0.08, 0.12), vec3(0.15, 0.17, 0.25), 1.0 - UV.y);
+    if (use_branch) {                         <span class="c">// a uniform: every pixel agrees</span>
+<span class="k">        if (m &gt; 0.5) {
+            COLOR.rgb = expensive(p, iterations);
+        } else {
+            COLOR.rgb = cheap;
+        }</span>
+    } else {
+        COLOR.rgb = mix(cheap, expensive(p, iterations), m);
+    }
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code><span class="c">// Built-in pipeline: the fragment function of an unlit shader whose v2f has uv.</span>
+<span class="c">// Unity UVs have 0,0 at the bottom-left, like WebGL.</span>
+float _Iterations;   <span class="c">// 1 to 64</span>
+float _UseBranch;    <span class="c">// 1 = if, 0 = branch-free</span>
+
+float3 Expensive(float2 p)
+{
+    float2 q = p * 4.0;
+    float a = 0.0;
+    [loop] for (int i = 0; i &lt; 64; i++)
+    {
+        if ((float)i &gt;= _Iterations) break;
+        float k = (float)i;
+        q += 0.3 * float2(sin(q.y * 1.7 + 0.4 * k), cos(q.x * 1.3 - 0.3 * k));
+        a += sin(q.x + q.y);
+    }
+    a /= _Iterations;
+    float v = 0.5 + 0.5 * sin(3.0 * a + 2.0 * length(q));
+    return lerp(float3(0.95, 0.42, 0.12), float3(0.18, 0.72, 0.92), v);
+}
+
+float4 frag (v2f i) : SV_Target
+{
+    float2 p = i.uv - 0.5;
+    float m = step(length(p), 0.38);
+    float3 cheap = lerp(float3(0.07, 0.08, 0.12), float3(0.15, 0.17, 0.25), i.uv.y);
+    float3 col;
+    if (_UseBranch &gt; 0.5)
+    {
+<span class="k">        [branch] if (m &gt; 0.5) col = Expensive(p);   // ask for a real jump
+        else col = cheap;</span>
+    }
+    else
+    {
+        col = lerp(cheap, Expensive(p), m);
+    }
+    return float4(col, 1.0);
+}</code></pre>
+  </div>
+  <p>In HLSL, <code>[branch]</code> asks the compiler for a real jump and <code>[flatten]</code> asks it to run both sides and select. GLSL and Godot have no such hint; the driver decides.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Assuming branch-free is always faster.</strong> It is only faster when both sides are tiny, and then the compiler has usually done it for you. Rewriting an if that skips a big loop makes every pixel pay for the loop.</li>
+    <li><strong>Branching on noise.</strong> A condition that comes from noise, a dither pattern or a fine texture diverges in almost every group. Look at the condition as a picture, as in stage 1 of the demo, before you trust an if to save time.</li>
+    <li><strong>Loops that stop at different times.</strong> A loop whose length depends on the pixel is a branch too. A group keeps going until its slowest lane is done, so one pixel that needs 64 steps holds back the other 31. This matters for ray marching, coming next.</li>
+    <li><strong>Texture reads inside a divergent if.</strong> A normal texture read uses differences between neighbouring pixels to pick a mipmap level. If the neighbours did not run that code, the result is undefined. Read the texture before the if, or give the mipmap level yourself.</li>
+    <li><strong>Measuring on a desktop only.</strong> A desktop GPU can hide a slow shader behind vsync. Measure on the slowest phone you support, with the effect covering as much of the screen as it will in the game.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Engines avoid branching on settings by compiling separate versions of a shader. Unity calls these shader variants and selects them with keywords declared by <code>multi_compile</code> or <code>shader_feature</code>. Godot's StandardMaterial3D generates its shader code from the features you enable on the material, which you can see by converting it to a ShaderMaterial. Post-processing effects often start with an early test, for example skipping pixels whose depth says they are sky, because the sky covers large, coherent areas.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Pick a shader in your project that has an if. Temporarily return the condition as a colour, white for true and black for false, and look at it in the game. Decide which kind it is: uniform, coherent or divergent. If both sides are short, rewrite it with <code>step</code> and <code>mix</code> and compare the frame time shown by <code>love.timer.getAverageDelta()</code> with the effect drawn full screen. You are done when you can say, for that if, which kind it is and whether the rewrite changed the frame time.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Pixels run in groups that share one instruction stream, so a group pays for every side any of its pixels takes.</li>
+    <li>An if costs little when neighbours agree, and costs both sides when they disagree.</li>
+    <li><code>step</code> and <code>mix</code> replace small ifs, but branch-free code always runs both sides.</li>
+    <li>Keep an if that lets large areas skip expensive work. Draw the condition as a picture to check.</li>
+    <li>Measure on the slowest device you support; desktop GPUs hide the problem.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we use a loop on purpose: ray marching steps along a ray with a distance function to draw 3D shapes without any triangles.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>NVIDIA, <cite>CUDA C++ Programming Guide</cite>, the section on the SIMT architecture (warps and divergence).</li>
+    <li>AMD, <cite>RDNA Architecture</cite> white paper (wave32 and wave64).</li>
+    <li>Microsoft, <cite>HLSL reference: if statement</cite> (the <code>branch</code> and <code>flatten</code> attributes).</li>
+    <li>Inigo Quilez, <cite>Avoiding shader conditionals</cite>.</li>
+    <li>Khronos Group, <cite>The OpenGL ES Shading Language, version 1.00</cite>, Appendix A on limits for loops.</li>
+    <li>Unity Manual, <cite>Shader variants and keywords</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FRAG = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_iter;    // loop count of the expensive path, 1.0 to 64.0
+uniform float u_branch;  // 1.0 = if/else, 0.0 = branch-free mix
+uniform float u_mask;    // 0.0 = solid disc, 1.0 = disc cut into rings
+uniform float u_ring;    // ring width in pixels
+uniform vec2 u_group;    // size of one group of pixels, for example (8.0, 4.0)
+uniform float u_stage;   // 0.0 condition, 1.0 groups, 2.0 final colour
+
+const float RADIUS = 0.38;  // disc radius, in screen heights
+
+// The condition: 1.0 where this pixel wants the expensive path.
+float inside(vec2 px) {
+  vec2 p = (px - 0.5 * u_resolution) / u_resolution.y;
+  float r = length(p);
+  float disc = step(r, RADIUS);                                 // r <= RADIUS
+  float rings = 1.0 - step(0.5, fract(r * u_resolution.y / (2.0 * u_ring)));
+  return disc * mix(1.0, rings, u_mask);
+}
+
+// Expensive path: a loop of sines that warps space u_iter times.
+vec3 expensive(vec2 p) {
+  vec2 q = p * 4.0;
+  float a = 0.0;
+  for (int i = 0; i < 64; i++) {
+    if (float(i) >= u_iter) break;
+    float k = float(i);
+    q += 0.3 * vec2(sin(q.y * 1.7 + 0.4 * k), cos(q.x * 1.3 - 0.3 * k));
+    a += sin(q.x + q.y);
+  }
+  a /= u_iter;
+  float v = 0.5 + 0.5 * sin(3.0 * a + 2.0 * length(q));
+  return mix(vec3(0.95, 0.42, 0.12), vec3(0.18, 0.72, 0.92), v);
+}
+
+// Cheap path: a flat vertical gradient.
+vec3 cheap(vec2 uv) {
+  return mix(vec3(0.07, 0.08, 0.12), vec3(0.15, 0.17, 0.25), uv.y);
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL, so uv.y grows upwards.
+  vec2 uv = gl_FragCoord.xy / u_resolution;
+  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
+  float m = inside(gl_FragCoord.xy);
+
+  vec3 col;
+  if (u_stage < 0.5) {
+    col = vec3(m);                                  // stage 1: the condition
+  } else if (u_stage < 1.5) {
+    // Stage 2: ask every pixel of this group which side it wants.
+    vec2 g0 = floor(gl_FragCoord.xy / u_group) * u_group;
+    float nIn = 0.0;
+    float nAll = 0.0;
+    for (int j = 0; j < 8; j++) {
+      for (int i = 0; i < 8; i++) {
+        vec2 s = g0 + vec2(float(i), float(j)) + 0.5;   // pixel centre
+        float use = step(float(i) + 0.5, u_group.x) * step(float(j) + 0.5, u_group.y)
+                  * step(s.x, u_resolution.x) * step(s.y, u_resolution.y);
+        nIn += use * inside(s);
+        nAll += use;
+      }
+    }
+    // Branch-free code runs both sides in every group.
+    float runsA = mix(1.0, step(0.5, nIn), u_branch);          // expensive side
+    float runsB = mix(1.0, step(0.5, nAll - nIn), u_branch);   // cheap side
+    col = vec3(0.22, 0.25, 0.34);                               // cheap only
+    col = mix(col, vec3(0.95, 0.58, 0.16), runsA);              // expensive only
+    col = mix(col, vec3(0.88, 0.16, 0.38), runsA * runsB);      // both sides
+    vec2 gi = floor(gl_FragCoord.xy / u_group);
+    float checker = mod(gi.x + gi.y, 2.0);                      // tell groups apart
+    col *= (0.8 + 0.2 * checker) * (0.8 + 0.2 * m);
+  } else {
+    // Stage 3: the effect itself.
+    if (u_branch > 0.5) {
+      if (m > 0.5) {
+        col = expensive(p);                         // only these pixels run the loop
+      } else {
+        col = cheap(uv);
+      }
+    } else {
+      col = mix(cheap(uv), expensive(p), m);        // every pixel runs both
+    }
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+  var RADIUS = 0.38;
+  var GROUPS = { '4x4': [4, 4], '8x4': [8, 4], '8x8': [8, 8] };
+
+  var ui = DemoKit.controls('[data-demo="branching"]');
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Condition' },
+      { value: '1', label: '2. Groups' },
+      { value: '2', label: '3. Final colour' }
+    ],
+    value: '1',
+    onChange: refresh
+  });
+  var version = ui.select({
+    label: 'Version',
+    options: [{ value: 'branch', label: 'if / else' }, { value: 'free', label: 'Branch-free (mix)' }],
+    value: 'branch',
+    onChange: refresh
+  });
+  var mask = ui.select({
+    label: 'Condition',
+    options: [{ value: 'disc', label: 'Solid disc' }, { value: 'rings', label: 'Rings' }],
+    value: 'disc',
+    onChange: refresh
+  });
+  var ring = ui.slider({ label: 'Ring width', min: 1, max: 48, step: 1, value: 6, unit: ' px', onInput: refresh });
+  var iter = ui.slider({ label: 'Loop count (expensive side)', min: 1, max: 64, step: 1, value: 24, onInput: refresh });
+  var group = ui.select({
+    label: 'Group size',
+    options: [
+      { value: '4x4', label: '4 × 4 (16 lanes)' },
+      { value: '8x4', label: '8 × 4 (32 lanes)' },
+      { value: '8x8', label: '8 × 8 (64 lanes)' }
+    ],
+    value: '8x4',
+    onChange: refresh
+  });
+  var insideOut = ui.readout({ label: 'Pixels that want the loop' });
+  var bothOut = ui.readout({ label: 'Groups running both sides' });
+  var workOut = ui.readout({ label: 'Estimated work' });
+  ui.button({ label: 'Measure', onClick: measure });
+  var measuredOut = ui.readout({ label: 'Measured on your GPU' });
+  measuredOut.set('press Measure');
+
+  // Overrides used while measuring.
+  var forceBranch = null;
+  var forceStage = null;
+
+  var handle = null;
+  handle = DemoKit.shader('#branching', {
+    fragment: FRAG,
+    animate: false,
+    aspect: 16 / 9,
+    minHeight: 240,
+    maxHeight: 440,
+    label: 'A disc filled with a swirling pattern on a dark background, with views that show which groups of pixels run the expensive code.',
+    uniforms: {
+      u_iter: function () { return iter.value; },
+      u_branch: function () {
+        if (forceBranch !== null) return forceBranch;
+        return version.value === 'branch' ? 1 : 0;
+      },
+      u_mask: function () { return mask.value === 'rings' ? 1 : 0; },
+      u_ring: function () { return ring.value; },
+      u_group: function () { return GROUPS[group.value]; },
+      u_stage: function () { return forceStage !== null ? forceStage : Number(stage.value); }
+    },
+    onResize: function () { estimate(); }
+  });
+
+  // The same condition as inside() in the shader, in device pixels with 0,0 at the bottom-left.
+  function inside(x, y, W, H, rings, ringW) {
+    var px = (x - 0.5 * W) / H;
+    var py = (y - 0.5 * H) / H;
+    var r = Math.sqrt(px * px + py * py);
+    if (r > RADIUS) return 0;
+    if (!rings) return 1;
+    var f = r * H / (2 * ringW);
+    return f - Math.floor(f) < 0.5 ? 1 : 0;
+  }
+
+  function pct(a, b) {
+    if (b <= 0) return '0%';
+    var v = 100 * a / b;
+    return (v < 10 ? v.toFixed(1) : Math.round(v)) + '%';
+  }
+
+  // Cost model: the cheap side costs 1, the expensive side costs the loop count.
+  // A group pays for a side if any of its pixels takes it.
+  function estimate() {
+    if (!handle) return;
+    var cv = handle.canvas;
+    if (!cv || !cv.width) return;
+    var W = cv.width, H = cv.height;
+    var g = GROUPS[group.value];
+    var gw = g[0], gh = g[1];
+    var rings = mask.value === 'rings';
+    var ringW = ring.value;
+    var N = iter.value;
+    var groups = 0, both = 0, pixels = 0, pixelsIn = 0;
+    var ideal = 0, branchWork = 0;
+    for (var gy = 0; gy < H; gy += gh) {
+      for (var gx = 0; gx < W; gx += gw) {
+        var nIn = 0, nAll = 0;
+        for (var j = 0; j < gh && gy + j < H; j++) {
+          for (var i = 0; i < gw && gx + i < W; i++) {
+            nIn += inside(gx + i + 0.5, gy + j + 0.5, W, H, rings, ringW);
+            nAll += 1;
+          }
+        }
+        groups += 1;
+        pixels += nAll;
+        pixelsIn += nIn;
+        if (nIn > 0 && nIn < nAll) both += 1;
+        ideal += nIn * N + (nAll - nIn);
+        branchWork += nAll * ((nIn > 0 ? N : 0) + (nIn < nAll ? 1 : 0));
+      }
+    }
+    var freeWork = pixels * (N + 1);
+    insideOut.set(pct(pixelsIn, pixels));
+    bothOut.set(version.value === 'branch' ? pct(both, groups) : '100%');
+    workOut.set('if ' + pct(branchWork, freeWork) + ', branch-free 100% (perfect ' + pct(ideal, freeWork) + ')');
+  }
+
+  function refresh() {
+    estimate();
+    handle.redraw();
+  }
+
+  // Draw the final colour several times and wait for the GPU by reading one pixel back.
+  function measure() {
+    var gl = handle.gl;
+    if (!gl) { measuredOut.set('not available'); return; }
+    measuredOut.set('measuring...');
+    window.setTimeout(function () {
+      var px = new Uint8Array(4);
+      var DRAWS = 4;
+      var total = { 1: 0, 0: 0 };
+      forceStage = 2;
+      try {
+        [1, 0, 1, 0].forEach(function (b) {
+          forceBranch = b;
+          handle.redraw();
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);   // warm up
+          var t0 = window.performance.now();
+          for (var k = 0; k < DRAWS; k++) handle.redraw();
+          gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          total[b] += window.performance.now() - t0;
+        });
+        var a = total[1] / (2 * DRAWS);
+        var f = total[0] / (2 * DRAWS);
+        measuredOut.set('if ' + a.toFixed(2) + ' ms, branch-free ' + f.toFixed(2) + ' ms per frame');
+      } finally {
+        forceBranch = null;
+        forceStage = null;
+        handle.redraw();
+      }
+    }, 30);
+  }
+
+  estimate();
+})();
+</script>
+</body>
+</html>

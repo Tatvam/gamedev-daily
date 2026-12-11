@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job systems: splitting work across cores without races · Game Dev Daily</title>
+<meta name="description" content="How engines deal small jobs out to worker threads on every core, and why two threads writing one counter silently lose updates.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-11">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="13">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Job systems: splitting work across cores without races</h1>
+  <p class="lede">How engines deal small jobs out to worker threads on every core, and why two threads writing one counter silently lose updates.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your enemy AI takes 17 milliseconds a frame, and the profiler shows one processor core at full load while the other seven sit idle. You move the work onto threads, the frame time drops, and the kill counter starts coming out a little short. It is short by a different amount on every run.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Threads, workers and jobs</h2>
+  <p>A <dfn>thread</dfn> is one sequence of instructions the operating system runs on a processor core. Your game code normally runs on the <dfn>main thread</dfn>, the one that runs the game loop and touches the scene. With several cores, several threads run at the same moment.</p>
+  <p>Starting a thread per task is slow, and more threads than cores just take turns. So engines start a fixed set of <dfn>worker threads</dfn> once, usually about one per core. Work is handed to them as <dfn>jobs</dfn>: a small function plus the data it works on. A <dfn>job system</dfn> is the queue and the workers together.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="The main thread puts jobs into a queue. Three worker threads each take the next job from the queue and write a result into their own slot. When all jobs are complete, the main thread sums the slots.">
+      <defs>
+        <marker id="js-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path class="d-accent-fill" d="M0 0 L10 5 L0 10 Z"/>
+        </marker>
+      </defs>
+      <rect class="d-box" x="14" y="92" width="112" height="66" rx="8"/>
+      <text class="d-text" x="70" y="120" text-anchor="middle">Main thread</text>
+      <text class="d-muted" x="70" y="140" text-anchor="middle">splits the work</text>
+      <path class="d-accent" d="M126 125 H158" marker-end="url(#js-arrow)"/>
+
+      <text class="d-label" x="210" y="30" text-anchor="middle">Job queue</text>
+      <rect class="d-fill" x="164" y="40" width="92" height="170" rx="6"/>
+      <rect class="d-accent-soft" x="174" y="52" width="72" height="28" rx="4"/>
+      <text class="d-mono" x="210" y="71" text-anchor="middle">job 5</text>
+      <rect class="d-accent-soft" x="174" y="88" width="72" height="28" rx="4"/>
+      <text class="d-mono" x="210" y="107" text-anchor="middle">job 6</text>
+      <rect class="d-accent-soft" x="174" y="124" width="72" height="28" rx="4"/>
+      <text class="d-mono" x="210" y="143" text-anchor="middle">job 7</text>
+      <text class="d-muted" x="210" y="186" text-anchor="middle">and so on</text>
+
+      <path class="d-accent" d="M256 100 L296 52" marker-end="url(#js-arrow)"/>
+      <path class="d-accent" d="M256 125 H296" marker-end="url(#js-arrow)"/>
+      <path class="d-accent" d="M256 150 L296 198" marker-end="url(#js-arrow)"/>
+      <rect class="d-box" x="300" y="30" width="112" height="44" rx="6"/>
+      <text class="d-text" x="356" y="57" text-anchor="middle">Worker 1</text>
+      <rect class="d-box" x="300" y="103" width="112" height="44" rx="6"/>
+      <text class="d-text" x="356" y="130" text-anchor="middle">Worker 2</text>
+      <rect class="d-box" x="300" y="176" width="112" height="44" rx="6"/>
+      <text class="d-text" x="356" y="203" text-anchor="middle">Worker 3</text>
+
+      <path class="d-accent" d="M412 52 H446" marker-end="url(#js-arrow)"/>
+      <path class="d-accent" d="M412 125 H446" marker-end="url(#js-arrow)"/>
+      <path class="d-accent" d="M412 198 H446" marker-end="url(#js-arrow)"/>
+      <text class="d-label" x="490" y="22" text-anchor="middle">Results</text>
+      <rect class="d-box" x="450" y="36" width="80" height="32" rx="4"/>
+      <text class="d-mono" x="490" y="57" text-anchor="middle">slot 1</text>
+      <rect class="d-box" x="450" y="109" width="80" height="32" rx="4"/>
+      <text class="d-mono" x="490" y="130" text-anchor="middle">slot 2</text>
+      <rect class="d-box" x="450" y="182" width="80" height="32" rx="4"/>
+      <text class="d-mono" x="490" y="203" text-anchor="middle">slot 3</text>
+
+      <path class="d-accent" d="M530 125 H556" marker-end="url(#js-arrow)"/>
+      <rect class="d-box" x="560" y="100" width="72" height="50" rx="8"/>
+      <text class="d-text" x="596" y="122" text-anchor="middle">Main</text>
+      <text class="d-muted" x="596" y="140" text-anchor="middle">sums</text>
+      <text class="d-muted" x="596" y="176" text-anchor="middle">after all</text>
+      <text class="d-muted" x="596" y="192" text-anchor="middle">complete</text>
+    </svg>
+    <figcaption>The main thread fills a queue. Each free worker takes the next job and writes only its own result slot. The main thread waits, then combines.</figcaption>
+  </figure>
+
+  <p>The order in one frame is always the same three steps:</p>
+  <ol>
+    <li><strong>Schedule.</strong> The main thread splits the work, for example 240 enemies into 24 jobs of 10, and puts them in the queue.</li>
+    <li><strong>Run.</strong> Each idle worker takes the next job. Jobs finish in no particular order.</li>
+    <li><strong>Complete.</strong> The main thread waits until every job is done, called <dfn>joining</dfn>, then uses the results.</li>
+  </ol>
+  <p>Because idle workers pull from a shared queue, a worker that finishes early simply takes more, so many small jobs balance better than one big slice per core.</p>
+  <p>Some work cannot be split: scheduling, waiting, combining. That serial part sets a ceiling on the speed-up no matter how many cores you add, an observation known as <dfn>Amdahl's law</dfn>.</p>
+
+  <h2>Shared data and the race</h2>
+  <p>Now let every job add its count to one shared variable: <code>counter = counter + 10</code>. That line looks like one step, but the processor does three: <em>read</em> the counter, <em>add</em>, <em>write</em> it back. If two threads interleave those steps, one write overwrites the other.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 200" role="img" aria-label="Timeline. Worker A reads 50, adds 10 and writes 60. Worker B reads 50 before A writes, adds 10 and writes 60. The counter ends at 60 instead of 70.">
+      <text class="d-text" x="14" y="52">Worker A</text>
+      <rect class="d-accent-soft" x="110" y="34" width="88" height="28" rx="4"/>
+      <text class="d-mono" x="154" y="53" text-anchor="middle">read 50</text>
+      <rect class="d-box" x="204" y="34" width="88" height="28" rx="4"/>
+      <text class="d-mono" x="248" y="53" text-anchor="middle">add 10</text>
+      <rect class="d-accent-soft" x="298" y="34" width="88" height="28" rx="4"/>
+      <text class="d-mono" x="342" y="53" text-anchor="middle">write 60</text>
+
+      <text class="d-text" x="14" y="104">Worker B</text>
+      <rect class="d-accent-soft" x="160" y="86" width="88" height="28" rx="4"/>
+      <text class="d-mono" x="204" y="105" text-anchor="middle">read 50</text>
+      <rect class="d-box" x="254" y="86" width="88" height="28" rx="4"/>
+      <text class="d-mono" x="298" y="105" text-anchor="middle">add 10</text>
+      <rect class="d-accent-soft" x="348" y="86" width="88" height="28" rx="4"/>
+      <text class="d-mono" x="392" y="105" text-anchor="middle">write 60</text>
+
+      <text class="d-text" x="14" y="156">counter</text>
+      <rect class="d-fill" x="110" y="138" width="276" height="28"/>
+      <text class="d-mono" x="248" y="157" text-anchor="middle">50</text>
+      <rect class="d-fill" x="386" y="138" width="50" height="28"/>
+      <text class="d-mono" x="411" y="157" text-anchor="middle">60</text>
+      <rect class="d-fill" x="436" y="138" width="50" height="28"/>
+      <text class="d-mono" x="461" y="157" text-anchor="middle">60</text>
+      <path class="d-bad" d="M436 132 V172"/>
+      <text class="d-text" x="500" y="146">Expected 70</text>
+      <text class="d-text" x="500" y="166">Got 60</text>
+      <path class="d-dash" d="M110 186 H486"/>
+      <text class="d-muted" x="494" y="190">time</text>
+    </svg>
+    <figcaption>B read the counter before A wrote it back, so B's write erases A's update. Nothing crashes; a number is just wrong.</figcaption>
+  </figure>
+
+  <p>This is a <dfn>race condition</dfn>: the result depends on thread timing you do not control. It may never show on your machine, then appear on a player's. Three standard fixes:</p>
+  <ul>
+    <li><strong>Own your slot.</strong> Each job writes only its own result, and the main thread combines them after completion. No sharing, nothing to wait for. This is the default to reach for.</li>
+    <li><strong>Lock.</strong> A <dfn>mutex</dfn> (mutual exclusion lock) lets one thread at a time into the read, add, write section. Correct, but threads queue at the lock, and that section becomes serial again.</li>
+    <li><strong>Atomic operations.</strong> The processor offers an add that cannot be interrupted halfway. Good for a single counter, not for updating several related values together.</li>
+  </ul>
+
+  <div class="callout">
+    <p class="callout-title">Who owns the data</p>
+    <p>While a job runs, it owns its input slice and its output slot. The main thread must not touch either until the job completes. Nobody owns the scene tree during jobs: workers compute numbers, and the main thread applies them to nodes or GameObjects afterwards.</p>
+  </div>
+
+  <h2>What each engine gives you</h2>
+  <p><strong>Godot 4</strong> has a shared pool, the <code>WorkerThreadPool</code> singleton (new in Godot 4). <code>add_group_task(callable, count)</code> calls your function once per index across the workers and returns an id, and <code>wait_for_group_task_completion(id)</code> joins. A <code>Mutex</code> object gives you <code>lock()</code> and <code>unlock()</code>. Godot does not check what tasks touch; the active scene tree is not thread safe. Its thread-safety documentation says writing existing Array elements from several threads is fine, but changing the size needs a mutex.</p>
+  <p><strong>Unity</strong> has the C# Job System. You write a struct implementing <code>IJobParallelFor</code> with an <code>Execute(int index)</code> method, store data in <code>NativeArray&lt;T&gt;</code> containers, and call <code>Schedule</code>, which returns a <code>JobHandle</code> you <code>Complete()</code> on the main thread. Jobs cannot hold managed objects such as GameObjects. In the Editor a safety system reports an error if two scheduled jobs could write the same container at once, or a parallel job writes outside its own index.</p>
+  <p>The trade-off: Godot's pool runs any function as a task but leaves safety to you; Unity's jobs are stricter to write and catch many races before they ship.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Twenty-four jobs of different lengths are dealt to the workers. Move the <strong>Workers</strong> slider from 1 to 8 and watch the finish time fall. Then set <strong>Combine results</strong> to the shared counter: with one worker it is right, with more, red writes appear and the counter comes out short. With the lock, workers queue (amber) for their turn.</p>
+
+  <figure class="demo wide" data-demo="job-lanes">
+    <canvas id="job-lanes"></canvas>
+    <figcaption>A simplified model: jobs are taken in order by whichever worker is free first, and each write is drawn far longer than a real one so overlaps are easy to see. It leaves out thread start-up, cache effects, and other programs sharing the cores.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>A small job system in LÖVE: four worker threads pull job numbers from a channel and send counts back on another. Each LÖVE thread has its own Lua state, so threads cannot share a variable; only the main thread writes <code>total</code>. The other tabs run the same 24 jobs.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- A tiny job system: 240 items, 24 jobs of 10, 4 worker threads.</span>
+local ITEMS, JOB_SIZE, WORKERS = 240, 10, 4
+
+local WORKER_CODE = [[
+local jobs, results, jobSize = ...      -- values passed to start()
+while true do
+  local job = jobs:demand()             -- wait for the next job number
+  if job &lt; 0 then break end             -- a negative number means stop
+  local done = 0
+  for item = (job - 1) * jobSize + 1, job * jobSize do
+    for k = 1, 20000 do end             -- stand-in for real work on item
+    done = done + 1
+  end
+  results:push(done)                    -- send the result, never share it
+end
+]]
+
+local jobs = love.thread.getChannel("jobs")
+local results = love.thread.getChannel("results")
+local threads = {}                      <span class="c">-- keep each thread referenced</span>
+local total, received = 0, 0
+
+function love.load()
+  for w = 1, WORKERS do
+    threads[w] = love.thread.newThread(WORKER_CODE)
+    threads[w]:start(jobs, results, JOB_SIZE)
+  end
+  for job = 1, ITEMS / JOB_SIZE do jobs:push(job) end   <span class="c">-- schedule 24 jobs</span>
+  for w = 1, WORKERS do jobs:push(-1) end               <span class="c">-- one stop per worker</span>
+end
+
+function love.update(dt)
+  local done = results:pop()            <span class="c">-- nil when nothing has arrived</span>
+  while done do
+<span class="k">    total = total + done                <span class="c">-- only the main thread writes total</span></span>
+    received = received + 1
+    done = results:pop()
+  end
+end
+
+function love.draw()
+  love.graphics.print(received .. " of 24 jobs done, total " .. total .. " of " .. ITEMS, 10, 10)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. Attach to a Node and run; results appear in the Output panel.</span>
+extends Node
+
+const ITEMS := 240
+const JOB_SIZE := 10
+const JOBS := 24
+
+var results: Array[int] = []
+var shared_counter := 0
+var counter_lock := Mutex.new()
+
+func _ready() -&gt; void:
+    results.resize(JOBS)      <span class="c"># fix the size before any task starts</span>
+    results.fill(0)
+    var group := WorkerThreadPool.add_group_task(run_job, JOBS)
+    WorkerThreadPool.wait_for_group_task_completion(group)   <span class="c"># join</span>
+    var total := 0
+    for r in results:
+        total += r
+    print("own slots: ", total, " of ", ITEMS, "   locked counter: ", shared_counter)
+
+func run_job(job: int) -&gt; void:   <span class="c"># called once per index, on a worker</span>
+    var done := 0
+    for item in range(job * JOB_SIZE, (job + 1) * JOB_SIZE):
+        done += 1                 <span class="c"># stand-in for real work on item</span>
+<span class="k">    results[job] = done           # safe: each job owns one slot</span>
+    <span class="c"># shared_counter += done here alone would race: read, add, write.</span>
+    counter_lock.lock()
+    shared_counter += done        <span class="c"># safe: one thread at a time</span>
+    counter_lock.unlock()</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 or 2022 LTS. Add to a GameObject and press Play; the result goes to the Console.</span>
+using Unity.Collections;
+using Unity.Jobs;
+using UnityEngine;
+
+public class JobSplitDemo : MonoBehaviour
+{
+    const int Items = 240;
+    const int JobSize = 10;
+    const int Jobs = 24;
+
+    struct CountJob : IJobParallelFor
+    {
+        public NativeArray&lt;int&gt; results;    <span class="c">// one slot per job index</span>
+
+        public void Execute(int job)         <span class="c">// runs on a worker thread</span>
+        {
+            int done = 0;
+            for (int item = job * JobSize; item &lt; (job + 1) * JobSize; item++)
+                done++;                      <span class="c">// stand-in for real work on item</span>
+<span class="k">            results[job] = done;             // allowed: our own index only</span>
+        }
+    }
+
+    void Start()
+    {
+        var results = new NativeArray&lt;int&gt;(Jobs, Allocator.TempJob);
+        var job = new CountJob { results = results };
+        JobHandle handle = job.Schedule(Jobs, 4);   <span class="c">// workers take 4 indices at a time</span>
+        handle.Complete();                           <span class="c">// main thread waits here</span>
+        int total = 0;
+        for (int i = 0; i &lt; Jobs; i++) total += results[i];
+        Debug.Log($"total {total} of {Items}");
+        results.Dispose();                           <span class="c">// native memory is not garbage collected</span>
+    }
+}</code></pre>
+  </div>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Touching the scene from a worker.</strong> Moving nodes from a task is unsafe in Godot, and most of Unity's API reports an error off the main thread. Compute into arrays in the job, then apply on the main thread (in Godot, <code>call_deferred</code> hands a call back to it).</li>
+    <li><strong>Scheduling and waiting at once.</strong> Completing right after scheduling leaves the main thread idle. Schedule early, do other work, complete late.</li>
+    <li><strong>Jobs that are too small.</strong> Queueing has a cost, so tiny jobs can be slower than a plain loop. Unity's batch count in <code>Schedule</code> groups indices for this reason; in Godot, give each task a range of items.</li>
+    <li><strong>"It worked when I tested it."</strong> Races hide on fast machines and with one worker. Design ownership so a race cannot happen; testing cannot prove it away.</li>
+    <li><strong>Locks everywhere.</strong> A lock in the inner loop serialises your threads, as the demo shows.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Unity's own engine systems, such as parts of rendering and animation, run on the same worker threads that the C# Job System exposes, and Unity's Entities package schedules its systems as jobs. Godot 4 uses its <code>WorkerThreadPool</code> inside the engine as well as offering it to scripts, and its physics servers can run on a separate thread through a project setting. Outside these engines, Naughty Dog presented its fiber-based job system for <cite>The Last of Us Remastered</cite> on PlayStation 4 at GDC 2015.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Take the GDScript or C# tab and break it on purpose. Remove the lock (or, in Unity, write to <code>results[0]</code> from every index) and raise <code>JOBS</code> to 10,000 with a little real work in each job. Run it several times: expect a wrong total in Godot and a safety error in the Unity Editor. Then put the fix back. You are done when you can explain, in one sentence each, why the broken version fails and why the fixed one cannot.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A job system is a queue plus a fixed set of worker threads; the main thread schedules, workers run, the main thread completes.</li>
+    <li>Many small jobs pulled from a shared queue balance uneven work, but the serial part of the frame caps the speed-up.</li>
+    <li><code>x = x + 1</code> is read, add, write; two threads doing it at once lose updates without any error.</li>
+    <li>Prefer giving each job its own output and combining afterwards; use locks or atomics only where sharing is unavoidable.</li>
+    <li>Godot's <code>WorkerThreadPool</code> trusts you; Unity's Job System restricts what jobs touch and checks it in the Editor.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we leave the frame and turn to the editor itself: extending it with your own tools, handles and inspectors.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine documentation, <cite>WorkerThreadPool</cite> class reference and the page <cite>Thread-safe APIs</cite>.</li>
+    <li>Unity Technologies, <cite>Job system overview</cite> and <cite>Parallel jobs</cite> in the Unity Manual.</li>
+    <li>LÖVE wiki, <cite>love.thread</cite> and <cite>Channel</cite>.</li>
+    <li>Christian Gyrling, <cite>Parallelizing the Naughty Dog Engine Using Fibers</cite>, GDC 2015.</li>
+    <li>Jason Gregory, <cite>Game Engine Architecture</cite>, third edition, the chapter on parallelism and concurrent programming.</li>
+    <li>Gene Amdahl, <cite>Validity of the Single Processor Approach to Achieving Large Scale Computing Capabilities</cite>, 1967.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var SMALL = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  // ------------------------------------------------------------------ model
+  // Time is counted in ticks; one tick is 0.01 ms of model time.
+  var JOBS = 24, JOB_SIZE = 10, WRITE = 12, SCHED = 6, SUM = 10;
+  var TICKS_PER_SECOND = 240;   // playback speed
+  var HOLD = 2.5;               // seconds to hold the finished picture before looping
+
+  var dur = [];
+  (function () {
+    var r = DemoKit.rng(3);
+    for (var i = 0; i < JOBS; i++) dur.push(30 + Math.floor(r() * 61));
+  })();
+
+  // Tick-by-tick simulation, run once whenever the settings change.
+  function simulate(W, mode) {
+    var segs = [];               // { w, type: 'work'|'wait'|'write', s, e, job }
+    var history = [{ t: 0, set: [] }];   // shared counter contents over time
+    var takenAt = [];            // tick at which each job left the queue
+    var slotAt = [];             // tick at which each job's own slot was written
+    var workers = [], next = 0, done = 0, lockOwner = -1, counter = [];
+    var w, k, t = SCHED, guard = 0;
+    for (w = 0; w < W; w++) workers.push({ state: 'idle', left: 0, job: -1, segStart: 0, read: null });
+
+    function take(k) {
+      k.state = 'work'; k.job = next; k.left = dur[next]; k.segStart = t;
+      takenAt[next] = t; next += 1;
+    }
+
+    while (done < JOBS && guard < 100000) {
+      guard += 1;
+      for (w = 0; w < W; w++) {
+        k = workers[w];
+        if (k.state === 'idle' && next < JOBS) take(k);
+        if (k.state === 'work' && k.left === 0) {
+          segs.push({ w: w, type: 'work', s: k.segStart, e: t, job: k.job });
+          k.segStart = t;
+          if (mode === 'lock') {
+            k.state = 'wait';
+          } else {
+            k.state = 'write'; k.left = WRITE; k.read = counter.slice();
+          }
+        }
+        if (k.state === 'wait' && lockOwner === -1) {
+          lockOwner = w;
+          if (t > k.segStart) segs.push({ w: w, type: 'wait', s: k.segStart, e: t, job: k.job });
+          k.state = 'write'; k.segStart = t; k.left = WRITE; k.read = counter.slice();
+        }
+        if (k.state === 'write' && k.left === 0) {
+          if (mode === 'slots') {
+            slotAt[k.job] = t;
+          } else {
+            counter = k.read.concat([k.job]);       // write back what was read, plus this job
+            history.push({ t: t, set: counter });
+          }
+          segs.push({ w: w, type: 'write', s: k.segStart, e: t, job: k.job });
+          if (lockOwner === w) lockOwner = -1;
+          k.state = 'idle';
+          done += 1;
+          if (next < JOBS) take(k);
+        }
+      }
+      if (done >= JOBS) break;
+      for (w = 0; w < W; w++) {
+        k = workers[w];
+        if (k.state === 'work' || k.state === 'write') k.left -= 1;
+      }
+      t += 1;
+    }
+
+    var main = [{ type: 'sched', s: 0, e: SCHED }, { type: 'wait', s: SCHED, e: t }];
+    var finish = t;
+    if (mode === 'slots') { main.push({ type: 'sum', s: t, e: t + SUM }); finish = t + SUM; }
+    return { W: W, mode: mode, segs: segs, main: main, history: history, takenAt: takenAt,
+             slotAt: slotAt, jobsEnd: t, finish: finish };
+  }
+
+  function counterAt(run, p) {
+    var set = run.history[0].set;
+    for (var i = 0; i < run.history.length; i++) {
+      if (run.history[i].t <= p) set = run.history[i].set;
+    }
+    return set;
+  }
+
+  // ------------------------------------------------------------------ controls
+  var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var ui = DemoKit.controls('[data-demo="job-lanes"]');
+  var workersIn = ui.slider({ label: 'Workers', min: 1, max: 8, step: 1, value: 4, onInput: rebuild });
+  var modeIn = ui.select({
+    label: 'Combine results',
+    options: [
+      { value: 'slots', label: 'Each job writes its own slot' },
+      { value: 'race', label: 'All jobs add to one shared counter' },
+      { value: 'lock', label: 'Shared counter with a lock' }
+    ],
+    value: 'slots',
+    onChange: rebuild
+  });
+  ui.button({ label: 'Restart', onClick: function () { playhead = 0; hold = 0; refresh(); } });
+  ui.button({ label: 'Skip to end', onClick: function () { playhead = run.finish; hold = 0; refresh(); } });
+  var timeOut = ui.readout({ label: 'Finished in' });
+  var speedOut = ui.readout({ label: 'Speed-up over 1 worker' });
+  var resultOut = ui.readout({ label: 'Result' });
+
+  var run = null, playhead = 0, hold = 0, demo = null;
+
+  function rebuild() {
+    run = simulate(Math.round(workersIn.value), modeIn.value);
+    var single = simulate(1, modeIn.value);
+    playhead = reduce ? run.finish : 0;
+    hold = 0;
+    timeOut.set((run.finish / 100).toFixed(2) + ' ms (1 worker: ' + (single.finish / 100).toFixed(2) + ' ms)');
+    speedOut.set((single.finish / run.finish).toFixed(2) + ' times');
+    refresh();
+  }
+
+  function resultText() {
+    if (run.mode === 'slots') {
+      var filled = 0;
+      for (var j = 0; j < JOBS; j++) if (run.slotAt[j] !== undefined && run.slotAt[j] <= playhead) filled += 1;
+      if (playhead >= run.finish) return 'Sum of 24 slots = ' + (JOBS * JOB_SIZE) + ' of ' + (JOBS * JOB_SIZE);
+      return filled + ' of 24 slots filled';
+    }
+    var value = counterAt(run, playhead).length * JOB_SIZE;
+    var lost = lostAt(playhead).length;
+    return 'Counter ' + value + ' of ' + (JOBS * JOB_SIZE) + (lost ? ', ' + lost + ' updates lost' : '');
+  }
+
+  // Jobs whose write has finished but whose contribution is missing from the counter.
+  function lostAt(p) {
+    var lost = [];
+    if (run.mode === 'slots') return lost;
+    var set = counterAt(run, p);
+    for (var i = 0; i < run.segs.length; i++) {
+      var sg = run.segs[i];
+      if (sg.type === 'write' && sg.e <= p && set.indexOf(sg.job) < 0) lost.push(sg.job);
+    }
+    return lost;
+  }
+
+  function refresh() {
+    resultOut.set(resultText());
+    if (demo) demo.redraw();
+  }
+
+  function alpha(color, a) {
+    var m = /^#([0-9a-f]{6})$/i.exec(color);
+    if (m) {
+      var v = parseInt(m[1], 16);
+      return 'rgba(' + ((v >> 16) & 255) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + a + ')';
+    }
+    var nums = color.match(/[\d.]+/g);
+    if (nums && nums.length >= 3) return 'rgba(' + nums[0] + ',' + nums[1] + ',' + nums[2] + ',' + a + ')';
+    return color;
+  }
+
+  rebuild();
+
+  // ------------------------------------------------------------------ drawing
+  demo = DemoKit.canvas('#job-lanes', {
+    height: 350,
+    label: 'A timeline with one lane for the main thread and one per worker. Jobs leave a queue at the top and appear as bars on worker lanes, followed by a short write. In the shared counter mode, overwritten writes turn red; in the lock mode, amber bars show workers waiting for the lock.',
+    update: function (dt) {
+      if (playhead < run.finish) {
+        playhead = Math.min(run.finish, playhead + dt * TICKS_PER_SECOND);
+        resultOut.set(resultText());
+      } else {
+        hold += dt;
+        if (hold >= HOLD) { playhead = 0; hold = 0; resultOut.set(resultText()); }
+      }
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var W = run.W;
+      var left = 70, right = s.width - 10;
+      var plotW = Math.max(40, right - left);
+      function X(t) { return left + plotW * t / run.finish; }
+      var p = playhead;
+
+      // Job queue row
+      ctx.textAlign = 'left';
+      ctx.font = BOLD;
+      ctx.fillStyle = c.ink;
+      var queued = 0;
+      for (var j = 0; j < JOBS; j++) if (run.takenAt[j] > p) queued += 1;
+      ctx.fillText('Job queue: ' + queued + ' waiting', 8, 18);
+      var cell = Math.min(20, (s.width - 16) / JOBS);
+      for (j = 0; j < JOBS; j++) {
+        var inQueue = run.takenAt[j] > p;
+        ctx.fillStyle = inQueue ? alpha(c.topic, 0.35) : c.surface2;
+        ctx.fillRect(8 + j * cell + 1, 26, cell - 2, 14);
+      }
+
+      // Lanes
+      var top = 56;
+      var laneH = Math.min(40, (s.height - top - 90) / (W + 1));
+      var barH = Math.max(8, laneH - 8);
+      ctx.font = FONT;
+      for (var lane = 0; lane <= W; lane++) {
+        var y = top + lane * laneH;
+        ctx.fillStyle = lane % 2 ? c.surface2 : c.surface;
+        ctx.fillRect(left, y, plotW, laneH);
+        ctx.fillStyle = c.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText(lane === 0 ? 'Main' : 'Worker ' + lane, 8, y + laneH / 2 + 4);
+      }
+
+      function bar(lane, s0, e0, fill, text) {
+        if (s0 >= p) return;
+        var e1 = Math.min(e0, p);
+        var x0 = X(s0), x1 = X(e1);
+        var y = top + lane * laneH + (laneH - barH) / 2;
+        ctx.fillStyle = fill;
+        ctx.fillRect(x0, y, Math.max(1, x1 - x0 - 1), barH);
+        if (text && x1 - x0 > ctx.measureText(text).width + 6) {
+          ctx.fillStyle = c.ink;
+          ctx.textAlign = 'center';
+          ctx.fillText(text, (x0 + x1) / 2, y + barH / 2 + 4);
+        }
+      }
+
+      // Main thread lane
+      ctx.font = SMALL;
+      for (var m = 0; m < run.main.length; m++) {
+        var ms = run.main[m];
+        if (ms.type === 'sched') bar(0, ms.s, ms.e, c.ink3, '');
+        else if (ms.type === 'wait') bar(0, ms.s, ms.e, alpha(c.ink3, 0.25), 'waiting for jobs to complete');
+        else bar(0, ms.s, ms.e, c.good, 'sum');
+      }
+
+      // Worker lanes
+      var lost = lostAt(p);
+      for (var i = 0; i < run.segs.length; i++) {
+        var sg = run.segs[i];
+        var fill, text = '';
+        if (sg.type === 'work') { fill = alpha(c.topic, 0.55); text = String(sg.job + 1); }
+        else if (sg.type === 'wait') fill = alpha(c.warn, 0.6);
+        else if (lost.indexOf(sg.job) >= 0) fill = c.bad;
+        else fill = run.mode === 'slots' ? c.good : c.ink2;
+        bar(sg.w + 1, sg.s, sg.e, fill, text);
+      }
+
+      // Playhead
+      var lanesBottom = top + (W + 1) * laneH;
+      var px = X(p);
+      ctx.strokeStyle = c.ink;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(px, top - 4);
+      ctx.lineTo(px, lanesBottom + 4);
+      ctx.stroke();
+
+      // Result and legend (kept left of the pause button)
+      ctx.textAlign = 'left';
+      ctx.font = BOLD;
+      var wrong = run.mode !== 'slots' && lost.length > 0;
+      ctx.fillStyle = wrong ? c.bad : c.ink;
+      ctx.fillText(resultText(), 8, lanesBottom + 26);
+
+      var items = [['Job', alpha(c.topic, 0.55)], [run.mode === 'slots' ? 'Write own slot' : 'Read, add, write', run.mode === 'slots' ? c.good : c.ink2]];
+      if (run.mode === 'race') items.push(['Overwritten', c.bad]);
+      if (run.mode === 'lock') items.push(['Waiting for lock', alpha(c.warn, 0.6)]);
+      ctx.font = FONT;
+      var lx = 8, ly = lanesBottom + 42;
+      for (var it = 0; it < items.length; it++) {
+        var wLabel = ctx.measureText(items[it][0]).width + 30;
+        if (lx + wLabel > s.width - 90) { lx = 8; ly += 18; }
+        ctx.fillStyle = items[it][1];
+        ctx.fillRect(lx, ly, 12, 12);
+        ctx.fillStyle = c.ink;
+        ctx.fillText(items[it][0], lx + 18, ly + 11);
+        lx += wLabel;
+      }
+    }
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>
