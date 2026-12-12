@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editor scripting: @tool scripts in Godot, custom editors in Unity · Game Dev Daily</title>
+<meta name="description" content="How to add your own handles and inspectors to the editor, which code runs there, and why every edit must go through undo to be saved.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-12">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Editor scripting: @tool scripts in Godot, custom editors in Unity</h1>
+  <p class="lede">How to add your own handles and inspectors to the editor, which code runs there, and why every edit must go through undo to be saved.</p>
+</header>
+
+<section data-section="hook">
+  <p>Your guard patrols between four points, and those points are typed into an array in the inspector as numbers. Every tweak means guessing a coordinate, pressing Play, watching, stopping and guessing again. Ten guards later, level building has become data entry.</p>
+  <p>Both engines let you add your own tools to the editor. The hard part is not drawing them; it is knowing which code runs there, which data it changes, and how undo and saving find out.</p>
+</section>
+
+<section data-section="concept">
+  <h2>The editor is a program that edits your data</h2>
+  <p>While you build a level, the editor holds the scene in memory: every node or GameObject and every value you see in the inspector. Call this the <dfn>scene data</dfn>. The editor owns it, and your game code is not running.</p>
+  <p>An <dfn>editor tool</dfn> is code that runs inside that program instead of inside the game. It usually does three things:</p>
+  <ul>
+    <li><strong>Draw</strong> something that helps you see the data, such as the patrol path. Drawings that exist only in the editor are often called <dfn>gizmos</dfn>.</li>
+    <li><strong>Offer handles</strong>: small shapes in the viewport you can drag to change a value, instead of typing it.</li>
+    <li><strong>Change the inspector</strong>: extra buttons, warnings or a better layout for your fields.</li>
+  </ul>
+  <p>When you drag a handle, the order matters:</p>
+  <ol>
+    <li>The tool <strong>records the old value</strong> in the editor's <dfn>undo history</dfn>.</li>
+    <li>The tool <strong>changes the property</strong> in the scene data.</li>
+    <li>The editor <strong>redraws</strong> the viewport and the inspector, and marks the scene as unsaved.</li>
+  </ol>
+  <p>Step 1 is the one people skip. The editor learns that something changed through its undo history, so an edit that skips it cannot be undone, and the editor may not know the scene needs saving. The value is changed in memory, but nothing guarantees it reaches the file.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 270" role="img" aria-label="Tool code records undo, then changes the scene data owned by the editor, then the viewport and inspector redraw. Saving writes the scene data to a file on disk. Pressing Play gives the running game its own copy.">
+      <defs>
+        <marker id="ed-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path class="d-accent-fill" d="M0 0 L10 5 L0 10 Z"/>
+        </marker>
+      </defs>
+      <rect class="d-box" x="14" y="100" width="130" height="64" rx="8"/>
+      <text class="d-text" x="79" y="124" text-anchor="middle">Tool code</text>
+      <text class="d-muted" x="79" y="144" text-anchor="middle">handles, gizmos</text>
+      <text class="d-muted" x="79" y="158" text-anchor="middle">inspector</text>
+
+      <rect class="d-fill" x="270" y="14" width="150" height="48" rx="8"/>
+      <text class="d-text" x="345" y="43" text-anchor="middle">Undo history</text>
+
+      <rect class="d-accent-soft" x="230" y="100" width="190" height="64" rx="8"/>
+      <text class="d-text" x="325" y="126" text-anchor="middle">Scene data</text>
+      <text class="d-muted" x="325" y="146" text-anchor="middle">owned by the editor</text>
+
+      <rect class="d-box" x="490" y="100" width="136" height="64" rx="8"/>
+      <text class="d-text" x="558" y="126" text-anchor="middle">Viewport and</text>
+      <text class="d-text" x="558" y="146" text-anchor="middle">inspector</text>
+
+      <rect class="d-box" x="230" y="214" width="130" height="44" rx="8"/>
+      <text class="d-text" x="295" y="241" text-anchor="middle">Scene file</text>
+
+      <rect class="d-box" x="490" y="214" width="136" height="44" rx="8"/>
+      <text class="d-text" x="558" y="234" text-anchor="middle">Running game</text>
+      <text class="d-muted" x="558" y="250" text-anchor="middle">its own copy</text>
+
+      <path class="d-accent" d="M144 112 L266 50" marker-end="url(#ed-arrow)"/>
+      <text class="d-label" x="150" y="62">1. record</text>
+      <path class="d-accent" d="M144 132 H226" marker-end="url(#ed-arrow)"/>
+      <text class="d-label" x="185" y="121" text-anchor="middle">2. change</text>
+      <path class="d-accent" d="M420 132 H486" marker-end="url(#ed-arrow)"/>
+      <text class="d-label" x="453" y="121" text-anchor="middle">3. redraw</text>
+      <path class="d-dash" d="M345 62 V98" marker-end="url(#ed-arrow)"/>
+      <text class="d-muted" x="352" y="86">undo restores</text>
+      <path class="d-stroke" d="M295 164 V210" marker-end="url(#ed-arrow)"/>
+      <text class="d-muted" x="302" y="192">save</text>
+      <path class="d-stroke" d="M400 164 L494 210" marker-end="url(#ed-arrow)"/>
+      <text class="d-muted" x="456" y="182">play</text>
+    </svg>
+    <figcaption>One drag of a handle. The editor owns the scene data; your tool asks it to record, then changes it. Saving writes the data to disk. Pressing Play gives the game a copy to run on.</figcaption>
+  </figure>
+
+  <h2>Which code runs in the editor?</h2>
+  <p>This is where the two engines differ most.</p>
+  <p><strong>Godot 4</strong> decides per script. A script that starts with the <code>@tool</code> annotation runs in the editor, all of it: <code>_ready</code>, <code>_process</code> and <code>_draw</code> included. So your movement code walks the enemy across the level while you edit, unless you wrap it in <code>if not Engine.is_editor_hint()</code>, which is true only inside the editor. For draggable handles in the 2D viewport you write an <code>EditorPlugin</code>, which receives viewport input through <code>_forward_canvas_gui_input</code>, draws on top through <code>_forward_canvas_draw_over_viewport</code>, and records changes with the <code>EditorUndoRedoManager</code> returned by <code>get_undo_redo()</code>.</p>
+  <p><strong>Unity</strong> splits the two kinds of code into different classes. A <code>MonoBehaviour</code>'s <code>Update</code> does not run in Edit mode unless you add <code>[ExecuteAlways]</code>, so gameplay code is guarded by default. Editor code goes in a separate class deriving from <code>Editor</code>, marked <code>[CustomEditor(typeof(Patrol))]</code> and placed in a folder named <code>Editor</code> so it is left out of builds. Its <code>OnSceneGUI</code> method draws handles in the Scene view, and <code>OnInspectorGUI</code> replaces the inspector. A component can also draw gizmos itself in <code>OnDrawGizmos</code>. Changes are recorded with <code>Undo.RecordObject</code>, called <em>before</em> you change the field.</p>
+
+  <div class="callout">
+    <p class="callout-title">The trade-off</p>
+    <p>Godot's <code>@tool</code> is quick: one file, and the script draws itself in the editor exactly as in the game. The cost is that every line runs in the editor, so you guard the gameplay parts yourself. Unity costs a second class and a special folder, but gameplay and editor code cannot run in the wrong place by accident.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>This is a mock editor with one patrol node. Drag the round handles in the viewport, or click the canvas and use the arrow keys to move the selected point and <kbd>[</kbd> <kbd>]</kbd> to select another. Watch the inspector follow every edit and the title gain "unsaved".</p>
+  <p>Then break it on purpose. Switch off <strong>Record undo</strong>, drag a point and notice the title stays clean; press <strong>Reload from disk</strong> and your edit is gone. Switch off <strong>Guard game code</strong> and the enemy starts walking inside the editor, rewriting <code>enemy_position</code> in the scene. Finally press <strong>Run game</strong>: the game walks a copy, and stopping it leaves the scene untouched.</p>
+
+  <figure class="demo wide" data-demo="editor-tool">
+    <canvas id="editor-tool"></canvas>
+    <figcaption>A simplified model: one node, a viewport, an inspector, an undo history and a file. It leaves out multiple selection, merging small drags into one undo step, and how each engine starts the game.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>LÖVE has no editor, so the Lua version builds a tiny one into the game: Tab toggles editing and playing, the mouse drags points, Z undoes and S saves. The Godot tab is a complete <code>@tool</code> script that redraws its path whenever the inspector changes <code>points</code>. The Unity tab is two files, the component and its custom editor; Unity works in metres, so its numbers are divided by 100.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local points = { {x=60,y=50}, {x=260,y=50}, {x=260,y=170}, {x=100,y=190} }
+local start = { x = 30, y = 110 }        <span class="c">-- saved enemy_position</span>
+local enemy = { x = 30, y = 110, target = 2 }
+local speed, editing, dragged, undo = 80, true, nil, {}
+
+local function copyPoints()
+  local c = {}
+  for i, p in ipairs(points) do c[i] = { x = p.x, y = p.y } end
+  return c
+end
+
+function love.mousepressed(x, y)
+  if not editing then return end
+  for _, p in ipairs(points) do
+    if (x - p.x)^2 + (y - p.y)^2 &lt; 100 then
+<span class="k">      undo[#undo + 1] = copyPoints()    -- 1. record the old value first</span>
+      dragged = p                       <span class="c">-- 2. then let the drag change it</span>
+      break
+    end
+  end
+end
+function love.mousemoved(x, y) if dragged then dragged.x, dragged.y = x, y end end
+function love.mousereleased() dragged = nil end
+
+function love.keypressed(key)
+  if key == "tab" then                  <span class="c">-- play runs on a fresh start</span>
+    editing = not editing
+    enemy.x, enemy.y, enemy.target = start.x, start.y, 2
+  elseif key == "z" and #undo &gt; 0 then points = table.remove(undo)
+  elseif key == "s" then
+    local out = "return {"
+    for _, p in ipairs(points) do out = out .. ("{x=%g,y=%g},"):format(p.x, p.y) end
+    love.filesystem.write("patrol.lua", out .. "}")
+  end
+end
+
+function love.update(dt)
+<span class="k">  if editing then return end            -- the guard: no game logic while editing</span>
+  local t = points[enemy.target]
+  local dx, dy = t.x - enemy.x, t.y - enemy.y
+  local d, step = math.sqrt(dx * dx + dy * dy), speed * dt
+  if d &lt;= step then
+    enemy.x, enemy.y = t.x, t.y
+    enemy.target = enemy.target % #points + 1
+  else
+    enemy.x, enemy.y = enemy.x + dx / d * step, enemy.y + dy / d * step
+  end
+end
+
+function love.draw()
+  if editing then                       <span class="c">-- gizmos: path and handles</span>
+    for i, p in ipairs(points) do
+      local q = points[i % #points + 1]
+      love.graphics.line(p.x, p.y, q.x, q.y)
+      love.graphics.circle("line", p.x, p.y, 10)
+    end
+  end
+  love.graphics.circle("fill", enemy.x, enemy.y, 12)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. Attach to a Node2D. Edit "points" in the inspector and watch the path move.</span>
+@tool
+extends Node2D
+
+@export var speed := 80.0
+@export var enemy_position := Vector2(30, 110)
+@export var points := PackedVector2Array([Vector2(60, 50), Vector2(260, 50), Vector2(260, 170), Vector2(100, 190)]):
+    set(value):
+        points = value
+        queue_redraw()        <span class="c"># redraw the gizmo whenever the inspector edits it</span>
+
+var target := 1
+
+func _process(delta: float) -&gt; void:
+<span class="k">    if Engine.is_editor_hint():
+        return                # the guard: in the editor, draw but never walk</span>
+    if points.size() &lt; 2:
+        return
+    target = target % points.size()
+    enemy_position = enemy_position.move_toward(points[target], speed * delta)
+    if enemy_position == points[target]:
+        target = (target + 1) % points.size()
+    queue_redraw()
+
+func _draw() -&gt; void:
+    if Engine.is_editor_hint() and points.size() &gt; 1:
+        var closed := points.duplicate()
+        closed.append(points[0])
+        draw_polyline(closed, Color.ORANGE, 2.0)
+        for p in points:
+            draw_circle(p, 6.0, Color.ORANGE)
+    draw_circle(enemy_position, 12.0, Color.CRIMSON)</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// File 1: Assets/Patrol.cs. Unity 6 or 2022 LTS.</span>
+using UnityEngine;
+
+public class Patrol : MonoBehaviour
+{
+    public float speed = 0.8f;
+    public Vector3[] points =
+    {
+        new Vector3(0.6f, 0.5f, 0f), new Vector3(2.6f, 0.5f, 0f),
+        new Vector3(2.6f, 1.7f, 0f), new Vector3(1.0f, 1.9f, 0f)
+    };
+    int target = 1;
+
+    void Update()              <span class="c">// Play mode only: no [ExecuteAlways] here</span>
+    {
+        Vector3 goal = points[target];
+        transform.position = Vector3.MoveTowards(transform.position, goal, speed * Time.deltaTime);
+        if (transform.position == goal) target = (target + 1) % points.Length;
+    }
+
+    void OnDrawGizmos()        <span class="c">// the gizmo: drawn in the Scene view, also in Edit mode</span>
+    {
+        Gizmos.color = Color.yellow;
+        for (int i = 0; i &lt; points.Length; i++)
+            Gizmos.DrawLine(points[i], points[(i + 1) % points.Length]);
+    }
+}
+
+<span class="c">// File 2: Assets/Editor/PatrolEditor.cs. The Editor folder keeps it out of builds.</span>
+using UnityEditor;
+using UnityEngine;
+
+[CustomEditor(typeof(Patrol))]
+public class PatrolEditor : Editor
+{
+    void OnSceneGUI()          <span class="c">// called while a Patrol is selected</span>
+    {
+        var patrol = (Patrol)target;
+        for (int i = 0; i &lt; patrol.points.Length; i++)
+        {
+            EditorGUI.BeginChangeCheck();
+            Vector3 moved = Handles.PositionHandle(patrol.points[i], Quaternion.identity);
+            if (EditorGUI.EndChangeCheck())
+            {
+<span class="k">                Undo.RecordObject(patrol, "Move Patrol Point");   // 1. record first
+                patrol.points[i] = moved;                          // 2. then change</span>
+            }
+        }
+    }
+}</code></pre>
+  </div>
+  <p>In the Godot version, editing the array in the inspector already goes through undo, because the inspector records its own edits. Only code that sets properties itself, like a plugin's drag handler, has to call <code>create_action</code>, <code>add_do_property</code>, <code>add_undo_property</code> and <code>commit_action</code> on the undo manager.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Unguarded <code>@tool</code> scripts.</strong> Movement, timers and spawning in <code>_process</code> or <code>_ready</code> run while you edit. They can move objects, add nodes to the scene, and those changes get saved. Guard everything that is gameplay with <code>Engine.is_editor_hint()</code>. In Unity the same risk appears as soon as you add <code>[ExecuteAlways]</code>; check <code>Application.isPlaying</code> there.</li>
+    <li><strong>Changing a field without recording it.</strong> The edit cannot be undone and the scene may not be marked as changed, so it can vanish on reload. In Unity, call <code>Undo.RecordObject</code> before the change; in Godot plugins, use the undo manager.</li>
+    <li><strong>Editing in Play mode.</strong> Unity reverts changes made to the scene during Play mode when you stop. Godot runs the game as a separate process, so changes you make in its Remote scene tree are not written to your scene.</li>
+    <li><strong>Editor code in the build.</strong> Anything that uses the <code>UnityEditor</code> namespace must live in an <code>Editor</code> folder or inside <code>#if UNITY_EDITOR</code>, or the build fails to compile. Godot's <code>@tool</code> scripts are ordinary game scripts and ship with the game, so keep editor-only work behind the guard.</li>
+    <li><strong>Slow gizmos.</strong> Gizmo and handle code runs on every viewport repaint. A heavy scan there makes the editor itself stutter.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Both engines use this machinery for their own features. Godot's <code>Path2D</code> node gets its drag handles from an editor plugin, and the Godot editor itself is built from the same Control nodes your game UI uses. Unity's collider components show an edit button that turns on handles in the Scene view, and many packages on the Unity Asset Store are editor extensions rather than runtime code.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Pick one value in your project that you keep typing as numbers: a spawn radius, a trigger area or a patrol route. Make the editor draw it: a <code>@tool</code> script with <code>_draw</code> in Godot, or <code>OnDrawGizmos</code> in Unity. Then make it editable by dragging: in Unity, add the <code>OnSceneGUI</code> handle from the code tab; in Godot, the exported property in the inspector is enough for a first version. You are done when you can change the value, press undo, see it return, and the scene shows as unsaved.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>The editor owns the scene data. Editor tools change that data; the running game works on its own copy.</li>
+    <li>The order of an edit is record, change, redraw. Skipping the record breaks undo and can lose the change.</li>
+    <li>In Godot, <code>@tool</code> runs the whole script in the editor, so guard gameplay with <code>Engine.is_editor_hint()</code>.</li>
+    <li>In Unity, gameplay scripts stay out of Edit mode unless you opt in with <code>[ExecuteAlways]</code>, and editor code lives in separate <code>Editor</code> classes.</li>
+    <li>Gizmos show data; handles edit it. Start with a gizmo, add handles when dragging beats typing.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we look at hot reload: changing code and data while the game is running, and which state can survive the swap.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine documentation, <cite>Running code in the editor</cite> and <cite>Making plugins</cite>, and the class references for <cite>EditorPlugin</cite> and <cite>EditorUndoRedoManager</cite>.</li>
+    <li>Unity Technologies, <cite>Custom Editors</cite> in the Unity Manual, and the Scripting API pages for <cite>Handles</cite>, <cite>Undo</cite>, <cite>Gizmos</cite> and <cite>ExecuteAlways</cite>.</li>
+    <li>LÖVE wiki, <cite>love.filesystem.write</cite> and <cite>love.mousepressed</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var MONO = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  var BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  var WORLD_W = 360, WORLD_H = 240;
+  var SPEED = 80;           // world units per second, same as the code
+  var MIN_POINTS = 3, MAX_POINTS = 6;
+  var HANDLE = 9;           // handle radius in screen pixels
+  var NUDGE = 5;            // arrow key step in world units
+
+  // ------------------------------------------------------------------ the editor model
+  function initial() {
+    return {
+      points: [{ x: 60, y: 50 }, { x: 260, y: 50 }, { x: 260, y: 170 }, { x: 100, y: 190 }],
+      enemy: { x: 30, y: 110 }
+    };
+  }
+  function clone(d) {
+    return {
+      points: d.points.map(function (p) { return { x: p.x, y: p.y }; }),
+      enemy: { x: d.enemy.x, y: d.enemy.y }
+    };
+  }
+  function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+
+  var scene = initial();    // scene data, owned by the editor
+  var disk = clone(scene);  // the scene file
+  var history = [];         // undo entries { name, before, after, id }
+  var index = 0;            // entries 0..index-1 are applied
+  var nextId = 1;
+  var savedId = 0;
+  var selected = 0;
+  var dragging = false;
+  var dragBefore = null;
+  var editTarget = 1;       // where the unguarded editor walk is heading
+  var game = null;          // running game copy { data, target }
+  var lastAction = 'none';
+  var changedRow = -1;      // inspector row currently being edited
+
+  function currentId() { return index > 0 ? history[index - 1].id : 0; }
+  function unsaved() { return currentId() !== savedId; }
+
+  function commit(name, before) {
+    var after = clone(scene);
+    if (same(before, after)) return;
+    if (!recordIn.value) { lastAction = name + ' (not recorded)'; refresh(); return; }
+    history = history.slice(0, index);
+    history.push({ name: name, before: before, after: after, id: nextId });
+    nextId += 1;
+    index = history.length;
+    lastAction = name;
+    refresh();
+  }
+
+  function apply(d) {
+    scene = clone(d);
+    if (selected >= scene.points.length) selected = scene.points.length - 1;
+    editTarget = editTarget % scene.points.length;
+  }
+
+  function undo() {
+    if (game || index === 0) return;
+    index -= 1;
+    apply(history[index].before);
+    lastAction = 'undo ' + history[index].name;
+    refresh();
+  }
+  function redo() {
+    if (game || index >= history.length) return;
+    apply(history[index].after);
+    lastAction = 'redo ' + history[index].name;
+    index += 1;
+    refresh();
+  }
+  function save() {
+    if (game) return;
+    disk = clone(scene);
+    savedId = currentId();
+    lastAction = 'save';
+    refresh();
+  }
+  function reload() {
+    if (game) return;
+    apply(disk);
+    history = []; index = 0; savedId = 0;
+    lastAction = 'reload from disk';
+    refresh();
+  }
+  function addPoint() {
+    if (game || scene.points.length >= MAX_POINTS) return;
+    var before = clone(scene);
+    var a = scene.points[selected];
+    var b = scene.points[(selected + 1) % scene.points.length];
+    scene.points.splice(selected + 1, 0, { x: Math.round((a.x + b.x) / 2), y: Math.round((a.y + b.y) / 2) });
+    selected += 1;
+    commit('add point', before);
+    refresh();
+  }
+  function removePoint() {
+    if (game || scene.points.length <= MIN_POINTS) return;
+    var before = clone(scene);
+    scene.points.splice(selected, 1);
+    if (selected >= scene.points.length) selected = scene.points.length - 1;
+    editTarget = editTarget % scene.points.length;
+    commit('remove point', before);
+    refresh();
+  }
+
+  // Move a position toward a target point; returns true when it arrives.
+  function walk(pos, goal, dt) {
+    var dx = goal.x - pos.x, dy = goal.y - pos.y;
+    var d = Math.sqrt(dx * dx + dy * dy), step = SPEED * dt;
+    if (d <= step) { pos.x = goal.x; pos.y = goal.y; return true; }
+    pos.x += dx / d * step;
+    pos.y += dy / d * step;
+    return false;
+  }
+
+  // ------------------------------------------------------------------ controls
+  var ui = DemoKit.controls('[data-demo="editor-tool"]');
+  var recordIn = ui.toggle({ label: 'Record undo', value: true });
+  var guardIn = ui.toggle({ label: 'Guard game code (is_editor_hint)', value: true, onChange: refresh });
+  var runIn = ui.toggle({ label: 'Run game', value: false, onChange: function (on) {
+    if (on) {
+      game = { data: clone(scene), target: 1 };
+      dragging = false;
+      lastAction = 'run game on a copy';
+    } else {
+      game = null;
+      lastAction = 'stop game, copy discarded';
+    }
+    refresh();
+  } });
+  ui.button({ label: 'Undo', onClick: undo });
+  ui.button({ label: 'Redo', onClick: redo });
+  ui.button({ label: 'Add point', onClick: addPoint });
+  ui.button({ label: 'Remove point', onClick: removePoint });
+  ui.button({ label: 'Save', onClick: save });
+  ui.button({ label: 'Reload from disk', onClick: reload });
+  var statusOut = ui.readout({ label: 'Scene' });
+  var historyOut = ui.readout({ label: 'Undo history' });
+
+  var demo = null;
+
+  function refresh() {
+    statusOut.set(unsaved() ? 'unsaved changes' : 'matches the last save');
+    historyOut.set(index + ' of ' + history.length + ' steps, last action: ' + lastAction);
+    if (demo) demo.redraw();
+  }
+
+  // ------------------------------------------------------------------ layout
+  function layout(s) {
+    var wide = s.width >= 600;
+    var vp, insp;
+    if (wide) {
+      var vw = Math.round(s.width * 0.6);
+      vp = { x: 0, y: 0, w: vw, h: s.height };
+      insp = { x: vw, y: 0, w: s.width - vw, h: s.height };
+    } else {
+      vp = { x: 0, y: 0, w: s.width, h: 250 };
+      insp = { x: 0, y: 250, w: s.width, h: s.height - 250 };
+    }
+    var top = 30;
+    var scale = Math.min((vp.w - 24) / WORLD_W, (vp.h - top - 16) / WORLD_H);
+    var ox = vp.x + (vp.w - WORLD_W * scale) / 2;
+    var oy = vp.y + top + (vp.h - top - 8 - WORLD_H * scale) / 2;
+    return { wide: wide, vp: vp, insp: insp, scale: scale, ox: ox, oy: oy };
+  }
+  function toScreen(L, p) { return { x: L.ox + p.x * L.scale, y: L.oy + p.y * L.scale }; }
+  function toWorld(L, p) {
+    return {
+      x: Math.round(DemoKit.clamp((p.x - L.ox) / L.scale, 0, WORLD_W)),
+      y: Math.round(DemoKit.clamp((p.y - L.oy) / L.scale, 0, WORLD_H))
+    };
+  }
+
+  var currentLayout = null;
+
+  // ------------------------------------------------------------------ drawing
+  function drawViewport(ctx, c, L) {
+    var vp = L.vp;
+    ctx.fillStyle = c.surface2;
+    ctx.fillRect(vp.x, vp.y, vp.w, vp.h);
+
+    ctx.font = BOLD;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = c.ink;
+    var title = game ? 'Game window (a copy)' : 'patrol.tscn' + (unsaved() ? ' (unsaved)' : '');
+    ctx.fillText(title, vp.x + 10, vp.y + 20);
+
+    // World area and grid.
+    var w = WORLD_W * L.scale, h = WORLD_H * L.scale;
+    ctx.fillStyle = c.surface;
+    ctx.fillRect(L.ox, L.oy, w, h);
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var gx = 40; gx < WORLD_W; gx += 40) {
+      ctx.moveTo(Math.round(L.ox + gx * L.scale) + 0.5, L.oy);
+      ctx.lineTo(Math.round(L.ox + gx * L.scale) + 0.5, L.oy + h);
+    }
+    for (var gy = 40; gy < WORLD_H; gy += 40) {
+      ctx.moveTo(L.ox, Math.round(L.oy + gy * L.scale) + 0.5);
+      ctx.lineTo(L.ox + w, Math.round(L.oy + gy * L.scale) + 0.5);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = c.ink3;
+    ctx.strokeRect(L.ox + 0.5, L.oy + 0.5, w - 1, h - 1);
+
+    var data = game ? game.data : scene;
+    var pts = data.points;
+    var i, p, q;
+
+    // The enemy, drawn under the handles so they stay grabbable.
+    q = toScreen(L, data.enemy);
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, Math.max(6, 12 * L.scale), 0, Math.PI * 2);
+    ctx.fillStyle = c.bad;
+    ctx.fill();
+
+    if (!game) {
+      // Gizmo: the closed patrol path.
+      ctx.strokeStyle = c.topic;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (i = 0; i <= pts.length; i++) {
+        p = toScreen(L, pts[i % pts.length]);
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Handles.
+      ctx.font = FONT;
+      for (i = 0; i < pts.length; i++) {
+        p = toScreen(L, pts[i]);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, HANDLE, 0, Math.PI * 2);
+        ctx.fillStyle = i === selected ? c.topic : c.surface;
+        ctx.fill();
+        ctx.strokeStyle = c.topic;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        if (i === selected) {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, HANDLE + 4, 0, Math.PI * 2);
+          ctx.strokeStyle = c.ink;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        ctx.fillStyle = i === selected ? c.surface : c.topic;
+        ctx.textAlign = 'center';
+        ctx.fillText(String(i), p.x, p.y + 4);
+      }
+    }
+
+    // Status line under the title.
+    ctx.font = FONT;
+    ctx.textAlign = 'right';
+    if (game) {
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('stop to edit', vp.x + vp.w - 10, vp.y + 20);
+    } else if (!guardIn.value) {
+      ctx.fillStyle = c.warn;
+      ctx.fillText('game code running in editor', vp.x + vp.w - 10, vp.y + 20);
+    }
+  }
+
+  function drawInspector(ctx, c, L) {
+    var r = L.insp;
+    ctx.fillStyle = c.surface;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (L.wide) { ctx.moveTo(r.x + 0.5, r.y); ctx.lineTo(r.x + 0.5, r.y + r.h); }
+    else { ctx.moveTo(r.x, r.y + 0.5); ctx.lineTo(r.x + r.w, r.y + 0.5); }
+    ctx.stroke();
+
+    var x = r.x + 12, y = r.y + 22, row = L.wide ? 22 : 19;
+    ctx.textAlign = 'left';
+    ctx.font = BOLD;
+    ctx.fillStyle = c.ink;
+    ctx.fillText('Inspector: Patrol', x, y);
+    y += row;
+
+    function field(name, value, highlight, color) {
+      if (highlight) {
+        ctx.fillStyle = c.surface2;
+        ctx.fillRect(r.x + 4, y - 14, r.w - 8, row - 2);
+      }
+      ctx.font = FONT;
+      ctx.fillStyle = color || c.ink2;
+      ctx.fillText(name, x, y);
+      ctx.font = MONO;
+      ctx.fillStyle = color || c.ink;
+      ctx.fillText(value, x + Math.min(130, r.w * 0.45), y);
+      y += row;
+    }
+    function v(p) { return '(' + Math.round(p.x) + ', ' + Math.round(p.y) + ')'; }
+
+    var walking = !game && !guardIn.value;
+    field('speed', String(SPEED), false);
+    field('enemy_position', v(scene.enemy), walking, walking ? c.warn : null);
+    field('points', 'size ' + scene.points.length, false);
+    var pts = scene.points;
+    if (L.wide) {
+      for (var i = 0; i < pts.length; i++) {
+        field('  [' + i + ']', v(pts[i]), i === selected, dragging && i === changedRow ? c.topic : null);
+      }
+    } else {
+      // Two columns on narrow screens.
+      var colW = (r.w - 24) / 2;
+      ctx.font = MONO;
+      for (var j = 0; j < pts.length; j++) {
+        var cx = x + (j % 2) * colW, cy = y + Math.floor(j / 2) * row;
+        if (j === selected) {
+          ctx.fillStyle = c.surface2;
+          ctx.fillRect(cx - 6, cy - 14, colW - 4, row - 2);
+        }
+        ctx.fillStyle = dragging && j === changedRow ? c.topic : c.ink;
+        ctx.fillText('[' + j + '] ' + v(pts[j]), cx, cy);
+      }
+      y += Math.ceil(pts.length / 2) * row;
+    }
+
+    y += 4;
+    ctx.font = FONT;
+    ctx.fillStyle = unsaved() ? c.warn : c.good;
+    ctx.fillText(unsaved() ? 'Scene has unsaved changes' : 'Scene matches the file', x, y);
+    y += row;
+    if (y < r.y + r.h - 8) {
+      ctx.fillStyle = c.ink3;
+      var dv = disk.points.length + ' points, enemy ' + v(disk.enemy);
+      ctx.fillText('File: ' + dv, x, y);
+    }
+  }
+
+  // ------------------------------------------------------------------ input
+  function pick(p) {
+    var L = currentLayout;
+    if (!L) return -1;
+    var best = -1, bestD = (HANDLE + 8) * (HANDLE + 8);
+    for (var i = 0; i < scene.points.length; i++) {
+      var q = toScreen(L, scene.points[i]);
+      var d = (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y);
+      if (d <= bestD) { best = i; bestD = d; }
+    }
+    return best;
+  }
+
+  demo = DemoKit.canvas('#editor-tool', {
+    height: 440,
+    drag: true,
+    keys: true,
+    label: 'A mock editor. The viewport shows a patrol path with draggable numbered handles and a red enemy. The inspector beside it lists speed, enemy position and each patrol point, and shows whether the scene has unsaved changes.',
+    onDown: function (p) {
+      if (game) return;
+      var hit = pick(p);
+      if (hit < 0) return;
+      selected = hit;
+      changedRow = hit;
+      dragging = true;
+      dragBefore = clone(scene);
+    },
+    onMove: function (p) {
+      if (!dragging || game || !currentLayout) return;
+      var w = toWorld(currentLayout, p);
+      scene.points[selected].x = w.x;
+      scene.points[selected].y = w.y;
+    },
+    onUp: function () {
+      if (!dragging) return;
+      dragging = false;
+      commit('move point ' + selected, dragBefore);
+      dragBefore = null;
+    },
+    onKey: function (key, down) {
+      if (!down || game) return;
+      if (key === ']') { selected = (selected + 1) % scene.points.length; return; }
+      if (key === '[') { selected = (selected + scene.points.length - 1) % scene.points.length; return; }
+      var dx = 0, dy = 0;
+      if (key === 'arrowleft') dx = -NUDGE;
+      else if (key === 'arrowright') dx = NUDGE;
+      else if (key === 'arrowup') dy = -NUDGE;
+      else if (key === 'arrowdown') dy = NUDGE;
+      else return;
+      var before = clone(scene);
+      var p = scene.points[selected];
+      p.x = DemoKit.clamp(p.x + dx, 0, WORLD_W);
+      p.y = DemoKit.clamp(p.y + dy, 0, WORLD_H);
+      commit('move point ' + selected, before);
+    },
+    update: function (dt) {
+      if (game) {
+        var gp = game.data.points;
+        game.target = game.target % gp.length;
+        if (walk(game.data.enemy, gp[game.target], dt)) game.target = (game.target + 1) % gp.length;
+      } else if (!guardIn.value) {
+        // Unguarded game code: it walks the enemy stored in the scene itself, with no undo.
+        var sp = scene.points;
+        editTarget = editTarget % sp.length;
+        if (walk(scene.enemy, sp[editTarget], dt)) editTarget = (editTarget + 1) % sp.length;
+      }
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      currentLayout = layout(s);
+      drawViewport(ctx, c, currentLayout);
+      drawInspector(ctx, c, currentLayout);
+    }
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>

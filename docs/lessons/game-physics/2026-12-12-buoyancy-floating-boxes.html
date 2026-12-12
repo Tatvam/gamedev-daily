@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buoyancy: floating at the right depth · Game Dev Daily</title>
+<meta name="description" content="How the submerged part of a box sets its upward push, why light and heavy crates float at different depths, and how water drag stops the endless bobbing.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-12-12">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Buoyancy: floating at the right depth</h1>
+  <p class="lede">How the submerged part of a box sets its upward push, why light and heavy crates float at different depths, and how water drag stops the endless bobbing.</p>
+</header>
+
+<section data-section="hook">
+  <p>You drop a light raft and a heavy crate into the river. Both bob around exactly the same line, half under water, and neither ever comes to rest.</p>
+  <p>Both problems come from one shortcut: treating "in the water" as yes or no. This lesson replaces the switch with a push that grows with depth, and adds the drag that lets things settle.</p>
+</section>
+
+<section data-section="concept">
+  <h2>The bug: buoyancy as a switch</h2>
+  <p><dfn>Buoyancy</dfn> is the upward push that a fluid gives a body sitting in it. The quick way to fake it is to check whether the centre of the box is below the surface, and if so push up hard:</p>
+<pre><code>if box.y + box.h / 2 &gt; SURFACE_Y then   -- centre under water?
+  ay = ay - G / box.density             -- push up, full strength
+end</code></pre>
+  <p>Here <code>density</code> is the <dfn>relative density</dfn>: how heavy the box is compared to the same amount of water. Water is 1, a box of 0.5 weighs half as much as the water it could hold. The screen y axis points down, so an upward push is negative.</p>
+  <p>The force is either nothing or everything, and it flips when the centre crosses the surface. So every box lighter than water hovers with its centre on the line, whatever its density, and it falls through the line, gets shoved back, overshoots and repeats forever.</p>
+
+  <h2>The fix: push with the water you displace</h2>
+  <p>The rule found by Archimedes says how big the push really is.</p>
+<pre><code>buoyancy = waterDensity * submergedVolume * G</code></pre>
+  <p>In words: the water pushes up with the weight of the water that the box has shoved out of the way. Only the part under the surface counts.</p>
+  <p>In 2D, "volume" is area. For a box of width <code>w</code> and height <code>h</code> whose bottom is <code>d</code> pixels below the surface, the submerged area is <code>w * d</code>. The useful number is the <dfn>submerged fraction</dfn>:</p>
+<pre><code>f = clamp(d / h, 0, 1)</code></pre>
+  <p>In words: 0 when the box is dry, 1 when it is completely under, and a straight line in between.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="Left: a box half under water, with its height h, the depth d of its bottom below the surface, a weight arrow pointing down from its centre and a buoyancy arrow pointing up from the centre of the submerged part. Right: a graph of upward force against depth. The on/off version jumps from zero to full at half the height. The proportional version rises in a straight line from zero to full at the full height.">
+      <rect class="d-fill" x="20" y="100" width="270" height="130"/>
+      <path class="d-accent" d="M20 100 H290"/>
+      <text class="d-muted" x="24" y="92">surface</text>
+      <rect class="d-box" x="110" y="60" width="90" height="80"/>
+      <rect class="d-accent-soft" x="110" y="100" width="90" height="40"/>
+      <path class="d-thin" d="M98 60 H90 V140 H98"/>
+      <text class="d-text" x="82" y="82" text-anchor="end">h</text>
+      <path class="d-thin" d="M212 100 H220 V140 H212"/>
+      <text class="d-text" x="228" y="124">d</text>
+      <path class="d-bad" d="M138 100 V182"/>
+      <path class="d-bad-fill" d="M132 180 L138 194 L144 180 Z"/>
+      <circle class="d-accent-fill" cx="138" cy="100" r="3"/>
+      <text class="d-text" x="138" y="214" text-anchor="middle">weight</text>
+      <path class="d-good" d="M172 120 V42"/>
+      <path class="d-good-fill" d="M166 44 L172 30 L178 44 Z"/>
+      <circle class="d-accent-fill" cx="172" cy="120" r="3"/>
+      <text class="d-text" x="172" y="20" text-anchor="middle">buoyancy</text>
+
+      <path class="d-stroke" d="M370 200 H612 M370 200 V40"/>
+      <text class="d-muted" x="378" y="44">upward force</text>
+      <path class="d-dash" d="M370 80 H605"/>
+      <text class="d-muted" x="362" y="84" text-anchor="end">all of it</text>
+      <path class="d-bad" d="M370 199 H470 V81 H605"/>
+      <path class="d-good" d="M370 200 L570 80 H605"/>
+      <text class="d-text" x="478" y="70">on/off (bug)</text>
+      <text class="d-text" x="480" y="172">proportional (fix)</text>
+      <text class="d-muted" x="370" y="218" text-anchor="middle">0</text>
+      <text class="d-muted" x="470" y="218" text-anchor="middle">h/2</text>
+      <text class="d-muted" x="570" y="218" text-anchor="middle">h</text>
+      <text class="d-muted" x="612" y="240" text-anchor="end">depth d of the bottom</text>
+    </svg>
+    <figcaption>Left: weight acts at the centre of the box, buoyancy at the centre of the part under water. Right: the switch jumps to full force the moment the centre goes under. The real push grows in a straight line with depth.</figcaption>
+  </figure>
+
+  <p>The mass of the box is its density times its area, so dividing the force by the mass cancels the width and the water density. What is left is an acceleration you can add straight to the velocity:</p>
+<pre><code>ay = G - G * f / density</code></pre>
+  <p>In words: gravity pulls down as usual, and buoyancy pushes up with gravity scaled by how much of the box is under water, divided by how dense the box is. Mass no longer appears, so you never have to pick units for it.</p>
+  <p>The box stops accelerating when the two terms are equal, which happens when <code>f = density</code>. A box half as dense as water floats half under. A box of 0.25 shows three quarters of itself. A box denser than 1 can never get enough push, so it sinks, but slower than in air: at density 1.2 a fully submerged box falls with a sixth of normal gravity.</p>
+
+  <h3>Why the right depth still bobs</h3>
+  <p>Push the floating box a little deeper and <code>f</code> grows, so the upward push grows in proportion. A restoring force proportional to the displacement is a spring, as in the lesson on the law of Hooke. Each extra pixel under water adds <code>G / (density * h)</code> of upward acceleration, so:</p>
+<pre><code>omega = math.sqrt(G / (density * h))</code></pre>
+  <p>In words: the bob is faster for lighter and shorter boxes. With <code>G = 980</code>, <code>h = 44</code> and density 0.5 this is 6.67 radians per second, one full bob every 0.94 seconds. A spring with no damping never stops, and neither will your box.</p>
+
+  <h3>Water drag lets it settle</h3>
+  <p>Water resists motion much more than air. Add a drag that scales with the velocity and, again, with how much of the box is wet:</p>
+<pre><code>ay = ay - WATER_DRAG * f * vy</code></pre>
+  <p>In words: the faster the box moves and the deeper it is, the harder the water brakes it. A dry box gets no water drag.</p>
+  <p>Near the floating depth the damping is <code>WATER_DRAG * density</code>. For the 0.5 box, about 27 per second removes the bob completely, which is the critical damping from the damping lesson. Values of 2 to 6 leave a few shrinking bobs, which most players read as water.</p>
+
+  <div class="callout">
+    <p class="callout-title">Game answer, not the physics answer</p>
+    <p>Real water drag grows roughly with the square of speed, and a moving body also drags water along with it. Games rarely model either. Linear drag scaled by <code>f</code>, tuned by eye, settles reliably. If a crate should show more of itself than its real density allows, lower its density. Nobody measures crates.</p>
+  </div>
+
+  <h3>One step by hand</h3>
+  <p>Box of height 44, density 0.5, bottom 11 pixels under water, at rest, <code>WATER_DRAG = 4</code>, step 1/60 s. Then <code>f = 11 / 44 = 0.25</code> and <code>ay = 980 - 980 * 0.25 / 0.5 - 4 * 0.25 * 0 = 490</code> px/s², downward. The velocity becomes <code>490 / 60 = 8.17</code> px/s and the box moves 0.136 pixels deeper. It keeps sinking until the bottom is 22 pixels under, where <code>f = 0.5</code> and the acceleration is zero.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Three boxes of the same size: density 0.25 on the left, 0.75 on the right, and the orange middle one set by the slider. With debug drawing on, the red arrow is weight, the green arrow buoyancy, and the green ticks on each box mark where Archimedes says the surface should cross it.</p>
+  <ol>
+    <li>Watch the default <em>On/off switch</em>. All three bob around the same line and never stop.</li>
+    <li>Raise <em>Water drag</em> to 4. They calm down, but every box ends with its centre on the surface, still shivering slightly. The green ticks are in the wrong place.</li>
+    <li>Choose <em>Submerged depth</em>. Each box moves to its own depth and the ticks land on the surface.</li>
+    <li>Set drag back to 0 and press <em>Push down</em>. The right depth, but bobbing forever: a spring.</li>
+    <li>Raise drag to 27 and push again: the middle box makes one smooth return with no overshoot.</li>
+    <li>Raise the middle density above 1 and watch it sink slowly. Drag any box deep and let go.</li>
+  </ol>
+
+  <figure class="demo wide" data-demo="buoyancy">
+    <canvas id="buoyancy"></canvas>
+    <figcaption>Press inside a box's column and drag up or down to move it, then release to throw it. The physics runs at a fixed 60 steps per second. Drop again and Reset put the boxes back at the same height every time.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>One box, with the same numbers as the middle box in the demo. Set <code>WATER_DRAG = 0</code> to see the endless bob, or replace <code>f</code> with "1 if the centre is under, else 0" to see the switch bug.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local G = 980            <span class="c">-- gravity, px/s^2 (y points down)</span>
+local STEP = 1 / 60
+local SURFACE_Y = 170    <span class="c">-- water surface, px</span>
+local FLOOR_Y = 316      <span class="c">-- bottom of the tank, px</span>
+local WATER_DRAG = 4     <span class="c">-- per second, when fully under water</span>
+local box = { x = 134, y = 30, w = 52, h = 44, vy = 0, density = 0.5 }  <span class="c">-- density: water = 1</span>
+local accumulator = 0
+
+local function submergedFraction(b)
+  local depth = (b.y + b.h) - SURFACE_Y      <span class="c">-- how far the bottom is under</span>
+  depth = math.max(0, math.min(depth, b.h))
+  return depth / b.h                         <span class="c">-- 0 = dry, 1 = fully under</span>
+end
+
+local function step(b, dt)
+  local f = submergedFraction(b)
+  local ay = G                               <span class="c">-- gravity pulls down</span>
+<span class="k">  ay = ay - G * f / b.density                <span class="c">-- buoyancy pushes up</span>
+  ay = ay - WATER_DRAG * f * b.vy            <span class="c">-- water drag brakes it</span></span>
+  b.vy = b.vy + ay * dt                      <span class="c">-- velocity first</span>
+  b.y = b.y + b.vy * dt                      <span class="c">-- then position</span>
+  if b.y + b.h &gt; FLOOR_Y then                <span class="c">-- resting on the tank floor</span>
+    b.y = FLOOR_Y - b.h
+    if b.vy &gt; 0 then b.vy = 0 end
+  end
+end
+
+function love.update(dt)
+  accumulator = accumulator + math.min(dt, 0.25)
+  while accumulator &gt;= STEP do
+    step(box, STEP)
+    accumulator = accumulator - STEP
+  end
+end
+
+function love.draw()
+  love.graphics.line(0, SURFACE_Y, love.graphics.getWidth(), SURFACE_Y)
+  love.graphics.rectangle("fill", box.x, box.y, box.w, box.h)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. A RigidBody2D crate whose origin is its centre.</span>
+<span class="c"># Water is everything below surface_y. In Godot 2D, y points down.</span>
+extends RigidBody2D
+
+@export var surface_y := 170.0   <span class="c"># global px</span>
+@export var height := 44.0       <span class="c"># px</span>
+@export var density := 0.5       <span class="c"># water = 1</span>
+@export var water_drag := 4.0    <span class="c"># per second, fully under</span>
+
+func _physics_process(_delta: float) -&gt; void:
+    var g: float = ProjectSettings.get_setting("physics/2d/default_gravity") * gravity_scale
+    var bottom := global_position.y + height * 0.5
+    var f := clampf((bottom - surface_y) / height, 0.0, 1.0)
+<span class="k">    var up := -g * f / density
+    var drag := -water_drag * f * linear_velocity.y</span>
+    apply_central_force(Vector2(0.0, up + drag) * mass)   <span class="c"># force = mass * acceleration</span></code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity. In Unity, y points up, so the signs flip.</span>
+using UnityEngine;
+
+public class Floater : MonoBehaviour
+{
+    public float surfaceY = 0f;     <span class="c">// world units</span>
+    public float height = 1f;       <span class="c">// crate height</span>
+    public float density = 0.5f;    <span class="c">// water = 1</span>
+    public float waterDrag = 4f;    <span class="c">// per second, fully under</span>
+    Rigidbody2D body;
+
+    void Awake() { body = GetComponent&lt;Rigidbody2D&gt;(); }
+
+    void FixedUpdate()
+    {
+        float g = -Physics2D.gravity.y * body.gravityScale;   <span class="c">// a positive number</span>
+        float bottom = body.position.y - height * 0.5f;
+        float f = Mathf.Clamp01((surfaceY - bottom) / height);
+<span class="k">        float up = g * f / density;
+        float drag = -waterDrag * f * body.linearVelocity.y;   <span class="c">// body.velocity before Unity 6</span></span>
+        body.AddForce(new Vector2(0f, up + drag) * body.mass);
+    }
+}</code></pre>
+  </div>
+  <p>The engine already applies gravity to these bodies, so the scripts only add buoyancy and drag. Both run in the fixed physics callback, as in the timestep lesson. Unity also ships a <code>BuoyancyEffector2D</code> component that you put on a trigger collider marking the water, with settings for the fluid density, the surface level and drag. In Godot, an <code>Area2D</code> is the usual way to mark the water, and it can add its own linear damping to bodies inside it; the push itself is your code.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Testing only the centre.</strong> Any yes-or-no test gives a force with a cliff in it, and the box chatters at the cliff. Measure how much is under.</li>
+    <li><strong>Water drag in the air.</strong> If drag does not scale with <code>f</code>, a box thrown above the water floats down slowly as if through syrup.</li>
+    <li><strong>Mixing real and engine units.</strong> Writing the force as <code>mass * g * f / density</code> lets mass cancel, so it works with whatever units your engine uses. Plugging 1000 kg per cubic metre into a pixel world does not.</li>
+    <li><strong>Very light, small boxes are stiff springs.</strong> <code>omega</code> grows as density and height shrink. Keep <code>omega * STEP</code> well under 2, as in the stiff springs lesson, or give tiny debris a minimum density.</li>
+    <li><strong>No rotation.</strong> Pushing at the centre never tips a box over. A real hull rights itself because buoyancy acts at the centre of the submerged part. To get that, apply the force at that point, or split the body into a few columns and push each one by its own depth.</li>
+      </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Unity's 2D physics includes <code>BuoyancyEffector2D</code>, which applies this kind of depth-based push and drag to bodies inside a water collider. Godot has no buoyancy node in its core that I am aware of, so projects usually mark the water with an <code>Area2D</code> and write the force themselves, as in the code above.</p>
+  <p>Boats and floating debris in 3D games commonly use the same idea, measuring the submerged part at many points or triangles of the hull so that waves can lift one end and tilt it.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Add a rectangle of water to a project with a dynamic crate, and give the crate a script that applies the depth-based push and drag above. Print <code>f</code> every step.</p>
+  <p>You are done when a crate of density 0.5 with <code>WATER_DRAG = 4</code> settles with <code>f</code> between 0.49 and 0.51 within five seconds of being dropped, and a crate of density 1.2 sinks slowly to the bottom instead of falling at full speed.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Buoyancy equals the weight of the water displaced, so it grows with the submerged fraction, not with a yes-or-no test.</li>
+    <li>As an acceleration it is <code>G * f / density</code>, with density relative to water. Mass cancels.</li>
+    <li>A body floats where <code>f</code> equals its relative density; above 1 it sinks.</li>
+    <li>Near that depth buoyancy is a spring, so it bobs forever until you add water drag scaled by <code>f</code>.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>The next lesson takes splitting velocity into parts onto the road: separating a car's forward and sideways velocity gives grip, drift and steering.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Wikipedia, <cite>Archimedes' principle</cite> and <cite>Buoyancy</cite>. The principle, its history and the stability of floating bodies.</li>
+    <li>Unity Manual, <cite>Buoyancy Effector 2D</cite>. The built-in component and its settings.</li>
+    <li>Godot Engine documentation, <cite>Area2D</cite> class reference. The damping and gravity overrides for regions such as water.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var G = 980;          // px/s^2, y points down
+  var STEP = 1 / 60;    // fixed physics step
+  var BOX_W = 52;
+  var BOX_H = 44;
+  var DROP_Y = 30;      // top of each box when dropped
+  var SURFACE_Y = 170;
+  var FLOOR_Y = 316;
+  var HEIGHT = 360;
+  var MAX_SPEED = 1500;
+  var ARROW = 26;       // pixels per 1 g of acceleration
+  var ARROW_MAX = 110;
+  var FIXED = [0.25, null, 0.75];   // null = middle box, from the slider
+
+  var boxes = [];
+  var accumulator = 0;
+  var alpha = 0;
+  var held = -1;
+  var grabOffset = 0;
+  var pointerY = 0;
+  var width = 640;
+
+  var ui = DemoKit.controls('[data-demo="buoyancy"]');
+  var model = ui.select({ label: 'Buoyancy', value: 'switch', options: [
+    { value: 'switch', label: 'On/off switch (bug)' },
+    { value: 'depth', label: 'Submerged depth (fix)' }
+  ] });
+  var density = ui.slider({ label: 'Middle box density', min: 0.1, max: 1.6, step: 0.05, value: 0.5, unit: ' × water' });
+  var drag = ui.slider({ label: 'Water drag', min: 0, max: 30, step: 0.5, value: 0, unit: ' per s' });
+  var debug = ui.toggle({ label: 'Show debug drawing', value: true });
+  ui.button({ label: 'Drop again', onClick: drop });
+  ui.button({ label: 'Push down', onClick: function () {
+    for (var i = 0; i < boxes.length; i++) {
+      if (i !== held) boxes[i].vy = Math.min(boxes[i].vy + 500, MAX_SPEED);
+    }
+  } });
+  ui.button({ label: 'Reset', onClick: function () {
+    model.set('switch');
+    density.set(0.5);
+    drag.set(0);
+    debug.set(true);
+    drop();
+  } });
+  var out = ui.readout({ label: 'Middle box' });
+
+  function drop() {
+    held = -1;
+    accumulator = 0;
+    boxes = [];
+    for (var i = 0; i < 3; i++) {
+      boxes.push({ y: DROP_Y, prevY: DROP_Y, vy: 0 });
+    }
+  }
+  drop();
+
+  function densityOf(i) {
+    return FIXED[i] === null ? density.value : FIXED[i];
+  }
+
+  function fractionOf(y) {
+    return DemoKit.clamp((y + BOX_H - SURFACE_Y) / BOX_H, 0, 1);
+  }
+
+  // The fraction the buoyancy uses: the real one, or the on/off switch.
+  function pushFraction(y) {
+    if (model.value === 'switch') return (y + BOX_H / 2 > SURFACE_Y) ? 1 : 0;
+    return fractionOf(y);
+  }
+
+  function step(i, dt) {
+    var b = boxes[i];
+    b.prevY = b.y;
+    if (i === held) return;
+    var f = pushFraction(b.y);
+    var ay = G;
+    ay -= G * f / densityOf(i);
+    ay -= drag.value * f * b.vy;
+    b.vy += ay * dt;
+    b.vy = DemoKit.clamp(b.vy, -MAX_SPEED, MAX_SPEED);
+    b.y += b.vy * dt;
+    if (b.y + BOX_H > FLOOR_Y) {
+      b.y = FLOOR_Y - BOX_H;
+      if (b.vy > 0) b.vy = 0;
+    }
+  }
+
+  function laneX(i) {
+    return width * (2 * i + 1) / 6;
+  }
+
+  function arrow(ctx, x, y, length, color) {
+    if (Math.abs(length) < 2) return;
+    var dir = length > 0 ? 1 : -1;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + length - dir * 6);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - 5, y + length - dir * 8);
+    ctx.lineTo(x, y + length);
+    ctx.lineTo(x + 5, y + length - dir * 8);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  DemoKit.canvas('#buoyancy', {
+    height: HEIGHT,
+    drag: true,
+    label: 'A water tank with three boxes of different density. Each box can be dragged up and down and released. Debug drawing shows the weight and buoyancy arrows and where each box should float.',
+    onDown: function (p, s) {
+      var lane = DemoKit.clamp(Math.floor(p.x / (s.width / 3)), 0, 2);
+      var b = boxes[lane];
+      held = lane;
+      pointerY = p.y;
+      grabOffset = (p.y >= b.y && p.y <= b.y + BOX_H) ? p.y - b.y : BOX_H / 2;
+    },
+    onMove: function (p) {
+      pointerY = p.y;
+    },
+    onUp: function () {
+      held = -1;
+    },
+    update: function (dt, s) {
+      width = s.width;
+      if (held >= 0) {
+        var b = boxes[held];
+        var target = DemoKit.clamp(pointerY - grabOffset, 4, FLOOR_Y - BOX_H);
+        var v = dt > 0 ? (target - b.y) / dt : 0;
+        b.vy = DemoKit.clamp(DemoKit.lerp(b.vy, v, 0.5), -MAX_SPEED, MAX_SPEED);
+        b.y = target;
+        b.prevY = target;
+      }
+      accumulator += Math.min(dt, 0.25);
+      while (accumulator >= STEP) {
+        for (var i = 0; i < boxes.length; i++) step(i, STEP);
+        accumulator -= STEP;
+      }
+      alpha = accumulator / STEP;
+
+      var mid = boxes[1];
+      var under = Math.round(fractionOf(mid.y) * 100);
+      var d = density.value;
+      out.set(under + '% under water. Archimedes: ' + (d < 1 ? Math.round(d * 100) + '%' : 'sinks'));
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var w = s.width;
+      width = w;
+      ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+      // Water behind the boxes, and the floor.
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = c.topic;
+      ctx.fillRect(0, SURFACE_Y, w, FLOOR_Y - SURFACE_Y);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(0, FLOOR_Y, w, HEIGHT - FLOOR_Y);
+      ctx.strokeStyle = c.ink2;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, FLOOR_Y);
+      ctx.lineTo(w, FLOOR_Y);
+      ctx.stroke();
+
+      var ys = [];
+      for (var i = 0; i < boxes.length; i++) {
+        var b = boxes[i];
+        var y = DemoKit.lerp(b.prevY, b.y, DemoKit.clamp(alpha, 0, 1));
+        ys.push(y);
+        var x = laneX(i) - BOX_W / 2;
+        ctx.fillStyle = i === 1 ? c.warn : c.ink3;
+        ctx.fillRect(x, y, BOX_W, BOX_H);
+        ctx.strokeStyle = c.ink;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, BOX_W - 1, BOX_H - 1);
+
+        ctx.fillStyle = c.ink2;
+        ctx.textAlign = 'center';
+        ctx.fillText('density ' + densityOf(i).toFixed(2), laneX(i), 16);
+      }
+
+      // Water in front, so submerged parts look tinted, then the surface.
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = c.topic;
+      ctx.fillRect(0, SURFACE_Y, w, FLOOR_Y - SURFACE_Y);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = c.topic;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, SURFACE_Y);
+      ctx.lineTo(w, SURFACE_Y);
+      ctx.stroke();
+      ctx.fillStyle = c.topic;
+      ctx.textAlign = 'left';
+      ctx.fillText('surface', 6, SURFACE_Y - 6);
+
+      if (!debug.value) return;
+
+      for (var j = 0; j < boxes.length; j++) {
+        var by = ys[j];
+        var cx = laneX(j);
+        var dens = densityOf(j);
+        var f = pushFraction(by);
+
+        // Where the surface should cross the box when it floats.
+        if (dens < 1) {
+          var ty = by + BOX_H - dens * BOX_H;
+          ctx.strokeStyle = c.good;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx - BOX_W / 2 - 9, ty);
+          ctx.lineTo(cx - BOX_W / 2 - 1, ty);
+          ctx.moveTo(cx + BOX_W / 2 + 1, ty);
+          ctx.lineTo(cx + BOX_W / 2 + 9, ty);
+          ctx.stroke();
+        }
+
+        // The point the switch tests.
+        if (model.value === 'switch') {
+          ctx.fillStyle = f > 0 ? c.bad : c.surface;
+          ctx.strokeStyle = c.ink;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(cx, by + BOX_H / 2, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Weight from the centre, buoyancy from the centre of the wet part.
+        arrow(ctx, cx - 12, by + BOX_H / 2, ARROW, c.bad);
+        var wet = fractionOf(by) * BOX_H;
+        var startY = wet > 0 ? by + BOX_H - wet / 2 : by + BOX_H;
+        var up = Math.min(ARROW * f / dens, ARROW_MAX);
+        arrow(ctx, cx + 12, startY, -up, c.good);
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>

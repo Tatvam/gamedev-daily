@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ray marching: drawing 3D shapes without triangles · Game Dev Daily</title>
+<meta name="description" content="Turn each pixel into a ray and step it forward by the distance to the nearest surface until it hits. A sphere and a floor, drawn with no mesh at all.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-12">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="13">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Ray marching: drawing 3D shapes without triangles</h1>
+  <p class="lede">Turn each pixel into a ray and step it forward by the distance to the nearest surface until it hits. A sphere and a floor, drawn with no mesh at all.</p>
+</header>
+
+<section data-section="hook">
+  <p>You have seen shaders that show melting 3D blobs, endless tunnels and perfect spheres, all on a single rectangle with no model loaded. Games use the same trick for soft shadows and sculptable clay. The technique behind most of them is a loop of about ten lines.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Shoot a ray, ask how far, step that far</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. That does not change today. What goes in is still the pixel position; what comes out is still one colour. Ray marching only changes the middle: the pixel becomes a ray into a 3D scene, and the colour is whatever that ray runs into.</p>
+
+  <h3>Step 1: one ray per pixel</h3>
+  <p>A <dfn>ray</dfn> is a start point and a direction. Every pixel's ray starts at the camera, <code>ro</code> (ray origin), and points through that pixel, <code>rd</code> (ray direction). A point at distance <code>t</code> along the ray is <code>ro + rd * t</code>.</p>
+  <p>We take the centred UV from earlier lessons, where <code>uv.y</code> runs from -0.5 at the bottom of the screen to 0.5 at the top, and use it as the x and y of the direction: <code>rd = normalize(vec3(uv, 1.5))</code>. The 1.5 acts like a lens: a bigger number narrows the view and zooms in. In this shader +x is right, +y is up and +z is forward. That is a choice made inside the shader, not something the engine imposes.</p>
+
+  <h3>Step 2: the scene is a distance function</h3>
+  <p>Instead of triangles, the scene is one function, usually called <code>map</code>, that takes a point and returns the distance from it to the nearest surface. This is the 3D version of the signed distance functions from the 2D lessons: positive outside, zero on the surface, negative inside.</p>
+  <ul>
+    <li>A sphere: <code>length(p - centre) - radius</code>.</li>
+    <li>A flat ground at height 0: <code>p.y</code>.</li>
+    <li>Both together: the <code>min</code> of the two, because the nearest surface is whichever is nearer.</li>
+  </ul>
+
+  <h3>Step 3: march</h3>
+  <p>Here is the key fact. If <code>map(p)</code> says 2.0, then nothing in the scene is closer to <code>p</code> than 2.0 in <em>any</em> direction. So the ray can jump 2.0 forward without passing through anything. Then ask again from the new point. This safe-step version of ray marching is called <dfn>sphere tracing</dfn>, after the empty sphere the distance describes around each point. John C. Hart described it in a 1996 paper.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 260" role="img" aria-label="A ray leaves the camera and moves in jumps. Around each stop a thin circle shows the distance to the nearest surface. The jumps are large in open space, shrink to small steps where the ray passes close to a small circle, grow again, then shrink to nothing as the ray reaches the big sphere.">
+      <path class="d-fill" d="M0 212 H640 V260 H0 Z"/>
+      <path class="d-stroke" d="M0 212 H640"/>
+      <circle class="d-fill" cx="480" cy="120" r="72"/>
+      <circle class="d-fill" cx="250" cy="52" r="30"/>
+      <circle class="d-thin" cx="40" cy="130" r="82"/>
+      <circle class="d-thin" cx="120.7" cy="115.5" r="96.5"/>
+      <circle class="d-thin" cx="215.7" cy="98.5" r="27.8"/>
+      <circle class="d-thin" cx="243" cy="93.6" r="12.1"/>
+      <circle class="d-thin" cx="255" cy="91.4" r="9.7"/>
+      <circle class="d-thin" cx="264.5" cy="89.7" r="10.4"/>
+      <circle class="d-thin" cx="274.8" cy="87.9" r="13.6"/>
+      <circle class="d-thin" cx="288.2" cy="85.5" r="20.7"/>
+      <circle class="d-thin" cx="308.6" cy="81.8" r="35.7"/>
+      <circle class="d-thin" cx="343.7" cy="75.5" r="66.6"/>
+      <circle class="d-thin" cx="409.3" cy="63.7" r="18.3"/>
+      <circle class="d-thin" cx="427.4" cy="60.5" r="7.4"/>
+      <circle class="d-thin" cx="434.7" cy="59.2" r="3.8"/>
+      <circle class="d-thin" cx="438.5" cy="58.5" r="2.2"/>
+      <path class="d-accent" d="M40 130 L442 57.8"/>
+      <circle class="d-accent-fill" cx="120.7" cy="115.5" r="3"/>
+      <circle class="d-accent-fill" cx="215.7" cy="98.5" r="3"/>
+      <circle class="d-accent-fill" cx="243" cy="93.6" r="3"/>
+      <circle class="d-accent-fill" cx="255" cy="91.4" r="3"/>
+      <circle class="d-accent-fill" cx="264.5" cy="89.7" r="3"/>
+      <circle class="d-accent-fill" cx="274.8" cy="87.9" r="3"/>
+      <circle class="d-accent-fill" cx="288.2" cy="85.5" r="3"/>
+      <circle class="d-accent-fill" cx="308.6" cy="81.8" r="3"/>
+      <circle class="d-accent-fill" cx="343.7" cy="75.5" r="3"/>
+      <circle class="d-accent-fill" cx="409.3" cy="63.7" r="3"/>
+      <circle class="d-accent-fill" cx="427.4" cy="60.5" r="3"/>
+      <circle class="d-accent-fill" cx="434.7" cy="59.2" r="3"/>
+      <circle class="d-accent-fill" cx="438.5" cy="58.5" r="3"/>
+      <circle class="d-stroke" cx="40" cy="130" r="5"/>
+      <circle class="d-good-fill" cx="442" cy="57.8" r="4"/>
+      <text class="d-text" x="6" y="36">camera</text>
+      <path class="d-dash" d="M28 42 L38 122"/>
+      <text class="d-label" x="452" y="40">hit</text>
+      <text class="d-text" x="480" y="125" text-anchor="middle">sphere</text>
+      <text class="d-text" x="222" y="150">small steps near an edge</text>
+      <path class="d-dash" d="M262 138 L264 98"/>
+      <text class="d-muted" x="20" y="240">Each thin circle has radius map(p): nothing is closer, so the ray can jump that far.</text>
+    </svg>
+    <figcaption>Sphere tracing in a side view, 16 stops. In open space the jumps are long. Passing close to the small circle, the safe distance shrinks and the ray crawls, then speeds up again. Near the big sphere the steps shrink towards zero, and the march stops once the distance is below a small hit distance.</figcaption>
+  </figure>
+
+  <p>The loop ends in one of three ways:</p>
+  <ul>
+    <li><strong>Hit:</strong> the distance is below a small <dfn>hit distance</dfn>, often written <code>epsilon</code>. We are on a surface.</li>
+    <li><strong>Miss:</strong> the ray has travelled further than a maximum distance. We see the sky.</li>
+    <li><strong>Out of steps:</strong> the loop reached its step limit first. The shader must still return something, and this is where artefacts come from.</li>
+  </ul>
+  <p>Rays that pass close to a surface without touching it, and rays almost parallel to the ground, take the most steps.</p>
+
+  <h3>Step 4: colour the hit</h3>
+  <p>Once the ray stops at a point <code>p</code>, we light it with Lambert diffuse from the lighting track: the dot product of the surface normal and the light direction. For a sphere the normal is easy, <code>normalize(p - centre)</code>. The ground faces straight up. The lesson after next shows how to get a normal for any distance function.</p>
+
+  <div class="callout">
+    <p class="callout-title">What it costs</p>
+    <p>Each pixel calls <code>map</code> once per step. A 1920 by 1080 screen at an average of 40 steps is about 83 million calls per frame. One call here is a few adds and a square root, which is cheap; the multiplier is what hurts. On a phone, keep the step limit around 32 to 64, keep <code>map</code> small, and consider half resolution. And as yesterday's lesson showed, a group of pixels waits for its slowest ray, so silhouette edges cost more than their area suggests.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>First, the side view. Drag on the picture or use the <em>Ray angle</em> slider to aim the ray. Aim it just over the top of the small circle and watch the steps bunch up. Lower <em>Step limit</em> until the ray stops in mid-air: that is "out of steps".</p>
+
+  <figure class="demo wide" data-demo="march-2d">
+    <canvas id="march-2d"></canvas>
+    <figcaption>The camera is the dot on the left. Each faint circle is the distance returned by <code>map</code> at that stop, and the ray jumps exactly that far. A green dot is a hit, a red dot means the ray ran out of steps.</figcaption>
+  </figure>
+
+  <p>Now the same loop for every pixel of a 3D scene. Start on stage <em>2. Step count</em>: dark pixels were cheap, bright pixels were expensive. Notice the rim of the sphere and the band near the horizon. Switch to <em>3. Result</em> and drag <em>Step limit</em> down to about 10: the red "out of steps" region spreads from exactly those places. Then look at <em>5. Final colour</em> with the same low limit to see what that does to the picture.</p>
+
+  <figure class="demo wide" data-demo="ray-march">
+    <canvas id="ray-march"></canvas>
+    <figcaption>Stage 1: ray direction as colour (x red, y green, z blue). Stage 2: steps taken compared with the limit. Stage 3: white hit, dark blue miss, red out of steps. Stage 4: distance travelled, brighter is nearer. Stage 5 treats rays that ran out of steps as sky. The readouts march a coarse grid of rays on the CPU with the same maths.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program runs the demo's shader with the same numbers. Up and Down change the step limit, S moves to the next stage. LÖVE puts 0,0 at the top-left of the screen, so the shader flips y to match WebGL, where 0,0 is the bottom-left. Colours are written straight to the screen with no gamma conversion, as in the demo, to keep the code short.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- Up / Down: step limit.  S: next stage.</span>
+local STEPS = 64   <span class="c">-- step limit</span>
+local EPS = 0.001  <span class="c">-- hit distance</span>
+local FAR = 20     <span class="c">-- give up beyond this distance</span>
+local stage = 4    <span class="c">-- 0 ray, 1 steps, 2 result, 3 distance, 4 final</span>
+local shader
+
+local code = [[
+uniform vec2 u_resolution;
+uniform float u_steps;
+uniform float u_eps;
+uniform float u_far;
+uniform float u_stage;
+
+const vec3 CENTRE = vec3(0.0, 1.0, 0.0);
+const float RADIUS = 1.0;
+
+float map(vec3 p) {
+  float sphere = length(p - CENTRE) - RADIUS;
+  float ground = p.y;
+  return min(sphere, ground);
+}
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  // LÖVE has 0,0 at the top-left; flip y so up is up, as in WebGL.
+  vec2 px = vec2(screen_coords.x, u_resolution.y - screen_coords.y);
+  vec2 uv = (px - 0.5 * u_resolution) / u_resolution.y;
+  vec3 ro = vec3(0.0, 1.0, -4.0);
+  vec3 rd = normalize(vec3(uv, 1.5));
+
+  float t = 0.0;
+  float steps = 0.0;
+  float result = 0.0;   // 0 out of steps, 1 hit, 2 miss
+  for (int i = 0; i &lt; 128; i++) {
+    if (float(i) &gt;= u_steps) break;
+    float d = map(ro + rd * t);
+    steps += 1.0;
+    if (d &lt; u_eps) { result = 1.0; break; }
+    t += d;
+    if (t &gt; u_far) { result = 2.0; break; }
+  }
+  vec3 p = ro + rd * t;
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (u_stage &lt; 0.5) {
+    col = rd * 0.5 + 0.5;
+  } else if (u_stage &lt; 1.5) {
+    float v = steps / u_steps;
+    col = mix(vec3(0.05, 0.05, 0.20), vec3(0.90, 0.30, 0.10), smoothstep(0.0, 0.5, v));
+    col = mix(col, vec3(1.0, 0.95, 0.60), smoothstep(0.5, 1.0, v));
+  } else if (u_stage &lt; 2.5) {
+    col = vec3(0.85, 0.15, 0.20);
+    if (result &gt; 0.5) col = vec3(0.95);
+    if (result &gt; 1.5) col = vec3(0.10, 0.15, 0.35);
+  } else if (u_stage &lt; 3.5) {
+    col = vec3(1.0 - clamp(t / u_far, 0.0, 1.0));
+  } else if (result &gt; 0.5 &amp;&amp; result &lt; 1.5) {
+    vec3 n = vec3(0.0, 1.0, 0.0);
+    vec3 base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    if (length(p - CENTRE) - RADIUS &lt; p.y) {
+      n = normalize(p - CENTRE);
+      base = vec3(0.90, 0.45, 0.15);
+    }
+    float diff = max(dot(n, normalize(vec3(-0.6, 0.8, -0.5))), 0.0);
+    col = base * (0.25 + 0.75 * diff);
+    col = mix(col, sky, smoothstep(0.5 * u_far, u_far, t));
+  }
+  return vec4(col, 1.0) * color;
+}
+]]
+
+function love.load()
+  shader = love.graphics.newShader(code)
+end
+
+function love.keypressed(key)
+  if key == "up" then STEPS = math.min(STEPS + 8, 128) end
+  if key == "down" then STEPS = math.max(STEPS - 8, 1) end
+  if key == "s" then stage = (stage + 1) % 5 end
+end
+
+function love.draw()
+  local w, h = love.graphics.getPixelDimensions()  <span class="c">-- screen_coords are in pixels</span>
+  shader:send("u_resolution", { w, h })
+<span class="k">  shader:send("u_steps", STEPS)</span>
+  shader:send("u_eps", EPS)
+  shader:send("u_far", FAR)
+  shader:send("u_stage", stage)
+  love.graphics.setShader(shader)
+  love.graphics.rectangle("fill", 0, 0, love.graphics.getDimensions())
+  love.graphics.setShader()
+  love.graphics.print("step limit " .. STEPS .. "  stage " .. (stage + 1), 10, 10)
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_steps;   // step limit, 1.0 to 128.0
+uniform float u_eps;     // hit distance
+uniform float u_far;     // give up beyond this distance
+uniform float u_stage;   // 0 ray, 1 steps, 2 result, 3 distance, 4 final
+
+const int MAX_STEPS = 128;
+const vec3 CENTRE = vec3(0.0, 1.0, 0.0);
+const float RADIUS = 1.0;
+
+// Distance from p to the nearest surface: a sphere resting on the ground y = 0.
+float map(vec3 p) {
+  float sphere = length(p - CENTRE) - RADIUS;
+  float ground = p.y;
+  return min(sphere, ground);
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL, so uv.y grows upwards.
+  vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
+  vec3 ro = vec3(0.0, 1.0, -4.0);       // camera position
+  vec3 rd = normalize(vec3(uv, 1.5));   // ray direction; +z is forward
+
+  float t = 0.0;        // distance travelled along the ray
+  float steps = 0.0;    // how many times map() ran
+  float result = 0.0;   // 0 = out of steps, 1 = hit, 2 = miss
+  for (int i = 0; i &lt; MAX_STEPS; i++) {
+    if (float(i) &gt;= u_steps) break;
+    float d = map(ro + rd * t);
+    steps += 1.0;
+    if (d &lt; u_eps) { result = 1.0; break; }   // close enough: a hit
+<span class="k">    t += d;                                    // the safe jump</span>
+    if (t &gt; u_far) { result = 2.0; break; }    // gone too far: a miss
+  }
+  vec3 p = ro + rd * t;
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (u_stage &lt; 0.5) {
+    col = rd * 0.5 + 0.5;                          // 1. ray direction
+  } else if (u_stage &lt; 1.5) {
+    float v = steps / u_steps;                     // 2. step count
+    col = mix(vec3(0.05, 0.05, 0.20), vec3(0.90, 0.30, 0.10), smoothstep(0.0, 0.5, v));
+    col = mix(col, vec3(1.0, 0.95, 0.60), smoothstep(0.5, 1.0, v));
+  } else if (u_stage &lt; 2.5) {
+    col = vec3(0.85, 0.15, 0.20);                  // 3. out of steps: red
+    if (result &gt; 0.5) col = vec3(0.95);            //    hit: white
+    if (result &gt; 1.5) col = vec3(0.10, 0.15, 0.35); //   miss: dark blue
+  } else if (u_stage &lt; 3.5) {
+    col = vec3(1.0 - clamp(t / u_far, 0.0, 1.0));  // 4. distance travelled
+  } else if (result &gt; 0.5 &amp;&amp; result &lt; 1.5) {
+    // 5. final colour, only for hits; everything else keeps the sky.
+    vec3 n = vec3(0.0, 1.0, 0.0);                  // the ground faces up
+    vec3 base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    if (length(p - CENTRE) - RADIUS &lt; p.y) {       // nearer the sphere than the ground
+      n = normalize(p - CENTRE);
+      base = vec3(0.90, 0.45, 0.15);
+    }
+    float diff = max(dot(n, normalize(vec3(-0.6, 0.8, -0.5))), 0.0);
+    col = base * (0.25 + 0.75 * diff);
+    col = mix(col, sky, smoothstep(0.5 * u_far, u_far, t));   // fade out far away
+  }
+  gl_FragColor = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code><span class="c">// Godot 4, canvas_item, on a ColorRect. UV has 0,0 at the top-left.</span>
+shader_type canvas_item;
+
+uniform int max_steps : hint_range(1, 128) = 64;
+uniform float hit_distance = 0.001;
+uniform float max_distance = 20.0;
+uniform float aspect = 1.0;   <span class="c">// ColorRect width / height</span>
+
+const vec3 CENTRE = vec3(0.0, 1.0, 0.0);
+
+float map(vec3 p) {
+    return min(length(p - CENTRE) - 1.0, p.y);
+}
+
+void fragment() {
+    vec2 uv = vec2((UV.x - 0.5) * aspect, 0.5 - UV.y);   <span class="c">// flip y so up is up</span>
+    vec3 ro = vec3(0.0, 1.0, -4.0);
+    vec3 rd = normalize(vec3(uv, 1.5));
+    float t = 0.0;
+    bool hit = false;
+    for (int i = 0; i &lt; max_steps; i++) {
+        float d = map(ro + rd * t);
+        if (d &lt; hit_distance) {
+            hit = true;
+            break;
+        }
+<span class="k">        t += d;</span>
+        if (t &gt; max_distance) {
+            break;
+        }
+    }
+    vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+    vec3 col = sky;
+    if (hit) {
+        vec3 p = ro + rd * t;
+        vec3 n = vec3(0.0, 1.0, 0.0);
+        vec3 base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+        if (length(p - CENTRE) - 1.0 &lt; p.y) {
+            n = normalize(p - CENTRE);
+            base = vec3(0.90, 0.45, 0.15);
+        }
+        float diff = max(dot(n, normalize(vec3(-0.6, 0.8, -0.5))), 0.0);
+        col = base * (0.25 + 0.75 * diff);
+        col = mix(col, sky, smoothstep(0.5 * max_distance, max_distance, t));
+    }
+    COLOR = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code><span class="c">// Built-in pipeline: the fragment function of an unlit shader whose v2f has uv.</span>
+<span class="c">// Unity UVs have 0,0 at the bottom-left, like WebGL.</span>
+float _MaxSteps;     <span class="c">// 1 to 128</span>
+float _HitDistance;  <span class="c">// 0.001</span>
+float _MaxDistance;  <span class="c">// 20</span>
+float _Aspect;       <span class="c">// quad width / height</span>
+
+static const float3 CENTRE = float3(0.0, 1.0, 0.0);
+
+float Map(float3 p)
+{
+    return min(length(p - CENTRE) - 1.0, p.y);
+}
+
+float4 frag (v2f i) : SV_Target
+{
+    float2 uv = float2((i.uv.x - 0.5) * _Aspect, i.uv.y - 0.5);
+    float3 ro = float3(0.0, 1.0, -4.0);
+    float3 rd = normalize(float3(uv, 1.5));
+    float t = 0.0;
+    float hit = 0.0;
+    [loop] for (int s = 0; s &lt; 128; s++)
+    {
+        if ((float)s &gt;= _MaxSteps) break;
+        float d = Map(ro + rd * t);
+        if (d &lt; _HitDistance) { hit = 1.0; break; }
+<span class="k">        t += d;</span>
+        if (t &gt; _MaxDistance) break;
+    }
+    float3 sky = lerp(float3(0.80, 0.86, 0.95), float3(0.35, 0.55, 0.85), saturate(rd.y * 2.0));
+    float3 col = sky;
+    if (hit &gt; 0.5)
+    {
+        float3 p = ro + rd * t;
+        float3 n = float3(0.0, 1.0, 0.0);
+        <span class="c">// frac instead of fmod: fmod keeps the sign of negative numbers.</span>
+        float checker = frac((floor(p.x) + floor(p.z)) * 0.5) * 2.0;
+        float3 base = lerp(float3(0.55, 0.55, 0.55), float3(0.75, 0.75, 0.75), checker);
+        if (length(p - CENTRE) - 1.0 &lt; p.y)
+        {
+            n = normalize(p - CENTRE);
+            base = float3(0.90, 0.45, 0.15);
+        }
+        float diff = max(dot(n, normalize(float3(-0.6, 0.8, -0.5))), 0.0);
+        col = base * (0.25 + 0.75 * diff);
+        col = lerp(col, sky, smoothstep(0.5 * _MaxDistance, _MaxDistance, t));
+    }
+    return float4(col, 1.0);
+}</code></pre>
+  </div>
+  <p>Godot 4 allows a loop bound that comes from a uniform, so it needs no constant limit. WebGL 1 and LÖVE on mobile need a constant bound, so those versions loop to 128 and <code>break</code> at the limit. In a Unity project set to the Linear colour space, Unity treats this output as linear and converts it for display, so the picture comes out lighter than the demo.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>A distance that is too big.</strong> Sphere tracing is only safe if <code>map</code> never returns more than the true distance. Stretching, twisting or adding noise to a shape usually breaks this, and rays jump through thin parts. Multiplying each step by 0.5 to 0.8 fixes it at the price of more steps.</li>
+    <li><strong>The wrong hit distance.</strong> Too large and every surface swells by that amount, and contacts look blurred. Too small and, at medium precision, the distance may never get that low, so rays run out of steps. Some shaders scale it with <code>t</code>, because a distant pixel covers more of the world anyway.</li>
+    <li><strong>Treating "out of steps" as a miss.</strong> That punches sky-coloured holes at silhouettes and cuts the floor short, as stage 5 shows with a low limit. Raise the limit or treat a ray that stopped close to a surface as a hit.</li>
+    <li><strong>Starting inside a shape.</strong> If the camera is inside the sphere, the first distance is negative and every ray "hits" at once. Keep the camera outside, or handle negative distances on purpose.</li>
+    <li><strong>Full screen on a phone.</strong> Steps multiply by every pixel of a high-resolution screen. Render to a smaller target and scale up, or draw only the part of the screen that needs it.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Ray marching distance functions is the usual way to draw whole scenes on Shadertoy and in size-limited demoscene productions. In games it more often supports triangles than replaces them. Unreal Engine builds a distance field for each mesh and traces through those fields for soft shadows and distance field ambient occlusion. Claybook, by Second Order, rendered its sculptable clay world by tracing rays through signed distance fields, as Sebastian Aaltonen described at GDC 2018. Volumetric clouds, such as those in Horizon Zero Dawn, also march along rays, but with steps through a cloud density rather than safe jumps to a surface.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>In the LÖVE program, add a second sphere of radius 0.5 floating at <code>vec3(1.8, 1.5, 0.5)</code>. Add its distance to <code>map</code> with another <code>min</code>, and extend the "nearer the sphere" test so it gets its own colour and normal. Then press S until you reach stage 2 and look at where the bright, expensive pixels moved. You are done when both spheres render lit and you can point to the pixels that cost the most and say why.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Ray marching turns each pixel into a ray from the camera; the pixel's colour is whatever the ray reaches.</li>
+    <li>The scene is one distance function, <code>map</code>. Shapes are joined with <code>min</code>.</li>
+    <li>Sphere tracing steps forward by <code>map(p)</code>, because nothing is closer than that.</li>
+    <li>A ray ends as a hit, a miss or out of steps. Grazing rays near edges and the horizon need the most steps.</li>
+    <li>Cost is steps times pixels times the price of <code>map</code>. Keep all three small on a phone.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we build a library of 3D distance functions, boxes and tori as well as spheres, and combine and repeat them to make richer scenes.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>John C. Hart, <cite>Sphere tracing: a geometric method for the antialiased ray tracing of implicit surfaces</cite>, The Visual Computer, 1996.</li>
+    <li>Inigo Quilez, <cite>Distance functions</cite> and <cite>Raymarching distance fields</cite>, articles on his website.</li>
+    <li>Sebastian Aaltonen, <cite>GPU-based clay simulation and ray tracing tech in Claybook</cite>, GDC 2018.</li>
+    <li>Andrew Schneider, <cite>The real-time volumetric cloudscapes of Horizon Zero Dawn</cite>, SIGGRAPH 2015, Advances in Real-Time Rendering course.</li>
+    <li>Epic Games, <cite>Mesh Distance Fields</cite>, Unreal Engine documentation.</li>
+    <li>LÖVE wiki, <cite>love.graphics.newShader</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- Demo 1: side view of sphere tracing (2D, CPU) ---------- */
+
+  // The same scene as the diagram, in world units: ground at y = 0, y is up.
+  var CAM = [1.0, 2.05];
+  var CIRCLES = [[12.0, 2.3, 1.8], [6.25, 4.0, 0.75]];   // x, y, radius
+  var EPS2 = 0.02;
+  var FAR2 = 20;
+  var VIEW = { x0: -0.5, x1: 16.5, y0: -0.7, y1: 5.3 };
+
+  function map2(x, y) {
+    var d = y;                                     // the ground
+    for (var k = 0; k < CIRCLES.length; k++) {
+      var c = CIRCLES[k];
+      d = Math.min(d, Math.hypot(x - c[0], y - c[1]) - c[2]);
+    }
+    return d;
+  }
+
+  function march2(angleDeg, limit) {
+    var a = angleDeg * Math.PI / 180;
+    var dx = Math.cos(a), dy = Math.sin(a);
+    var t = 0;
+    var pts = [];
+    var result = 'out';
+    for (var i = 0; i < limit; i++) {
+      var x = CAM[0] + dx * t, y = CAM[1] + dy * t;
+      var d = map2(x, y);
+      pts.push({ x: x, y: y, d: d });
+      if (d < EPS2) { result = 'hit'; break; }
+      t += d;
+      if (t > FAR2) { result = 'miss'; break; }
+    }
+    return { pts: pts, result: result, t: t, dx: dx, dy: dy };
+  }
+
+  function layout(s) {
+    var w = VIEW.x1 - VIEW.x0, h = VIEW.y1 - VIEW.y0;
+    var sc = Math.min(s.width / w, s.height / h);
+    var padX = (s.width - w * sc) / 2;
+    var padY = (s.height - h * sc) / 2;
+    return {
+      sc: sc,
+      sx: function (x) { return padX + (x - VIEW.x0) * sc; },
+      sy: function (y) { return s.height - padY - (y - VIEW.y0) * sc; },
+      wx: function (px) { return VIEW.x0 + (px - padX) / sc; },
+      wy: function (py) { return VIEW.y0 + (s.height - padY - py) / sc; }
+    };
+  }
+
+  var ui2 = DemoKit.controls('[data-demo="march-2d"]');
+  var angle = ui2.slider({ label: 'Ray angle', min: -40, max: 40, step: 0.5, value: 10, unit: '°', onInput: redraw2 });
+  var limit2 = ui2.slider({ label: 'Step limit', min: 1, max: 64, step: 1, value: 64, onInput: redraw2 });
+  var stepsOut = ui2.readout({ label: 'Steps taken' });
+  var resultOut = ui2.readout({ label: 'Result' });
+
+  var h2 = null;
+  function redraw2() { if (h2) h2.redraw(); }
+
+  function aim(p, s) {
+    var L = layout(s);
+    var wx = L.wx(p.x) - CAM[0];
+    var wy = L.wy(p.y) - CAM[1];
+    if (wx < 0.05) wx = 0.05;
+    var deg = Math.atan2(wy, wx) * 180 / Math.PI;
+    deg = Math.round(DemoKit.clamp(deg, -40, 40) * 2) / 2;
+    angle.set(deg);
+  }
+
+  h2 = DemoKit.canvas('#march-2d', {
+    animate: false,
+    aspect: 2.2,
+    minHeight: 200,
+    maxHeight: 380,
+    drag: true,
+    label: 'Side view of a ray leaving a camera and jumping forward by the distance to the nearest shape, with a circle drawn at each stop.',
+    onDown: function (p, s) { aim(p, s); },
+    onMove: function (p, s) { if (p.down) aim(p, s); },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var L = layout(s);
+      var sc = L.sc;
+      var m = march2(angle.value, limit2.value);
+
+      // Ground and shapes.
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(0, L.sy(0), s.width, s.height - L.sy(0));
+      ctx.strokeStyle = c.ink3;
+      ctx.beginPath(); ctx.moveTo(0, L.sy(0)); ctx.lineTo(s.width, L.sy(0)); ctx.stroke();
+      CIRCLES.forEach(function (cc) {
+        ctx.beginPath();
+        ctx.arc(L.sx(cc[0]), L.sy(cc[1]), cc[2] * sc, 0, Math.PI * 2);
+        ctx.fillStyle = c.surface2; ctx.fill();
+        ctx.strokeStyle = c.ink3; ctx.stroke();
+      });
+
+      // The rest of the ray, where it would go.
+      var last = m.pts[m.pts.length - 1];
+      if (m.result !== 'hit') {
+        ctx.setLineDash([4, 5]);
+        ctx.strokeStyle = c.ink3;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(L.sx(last.x), L.sy(last.y));
+        ctx.lineTo(L.sx(CAM[0] + m.dx * FAR2), L.sy(CAM[1] + m.dy * FAR2));
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Safe-distance circles.
+      ctx.strokeStyle = c.topic;
+      ctx.lineWidth = 1;
+      ctx.globalAlpha = 0.35;
+      m.pts.forEach(function (q) {
+        if (q.d * sc < 0.5) return;
+        ctx.beginPath();
+        ctx.arc(L.sx(q.x), L.sy(q.y), q.d * sc, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+      ctx.globalAlpha = 1;
+
+      // The path actually travelled.
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(L.sx(CAM[0]), L.sy(CAM[1]));
+      m.pts.forEach(function (q) { ctx.lineTo(L.sx(q.x), L.sy(q.y)); });
+      ctx.stroke();
+
+      ctx.fillStyle = c.topic;
+      m.pts.forEach(function (q, i) {
+        if (i === 0) return;
+        ctx.beginPath(); ctx.arc(L.sx(q.x), L.sy(q.y), 2.5, 0, Math.PI * 2); ctx.fill();
+      });
+
+      // Camera and end point.
+      ctx.fillStyle = c.ink;
+      ctx.beginPath(); ctx.arc(L.sx(CAM[0]), L.sy(CAM[1]), 5, 0, Math.PI * 2); ctx.fill();
+      if (m.result !== 'miss') {
+        ctx.fillStyle = m.result === 'hit' ? c.good : c.bad;
+        ctx.beginPath(); ctx.arc(L.sx(last.x), L.sy(last.y), 5, 0, Math.PI * 2); ctx.fill();
+      }
+
+      stepsOut.set(String(m.pts.length));
+      if (m.result === 'hit') resultOut.set('hit, ' + m.t.toFixed(2) + ' units away');
+      else if (m.result === 'miss') resultOut.set('miss: went past ' + FAR2 + ' units');
+      else resultOut.set('out of steps, last distance ' + last.d.toFixed(3));
+    }
+  });
+
+  /* ---------- Demo 2: the ray-marched scene (fragment shader) ---------- */
+
+  var FRAG = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_steps;   // step limit, 1.0 to 128.0
+uniform float u_eps;     // hit distance
+uniform float u_far;     // give up beyond this distance
+uniform float u_stage;   // 0 ray, 1 steps, 2 result, 3 distance, 4 final
+
+const int MAX_STEPS = 128;
+const vec3 CENTRE = vec3(0.0, 1.0, 0.0);
+const float RADIUS = 1.0;
+
+// Distance from p to the nearest surface: a sphere resting on the ground y = 0.
+float map(vec3 p) {
+  float sphere = length(p - CENTRE) - RADIUS;
+  float ground = p.y;
+  return min(sphere, ground);
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL, so uv.y grows upwards.
+  vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
+  vec3 ro = vec3(0.0, 1.0, -4.0);       // camera position
+  vec3 rd = normalize(vec3(uv, 1.5));   // ray direction; +z is forward
+
+  float t = 0.0;        // distance travelled along the ray
+  float steps = 0.0;    // how many times map() ran
+  float result = 0.0;   // 0 = out of steps, 1 = hit, 2 = miss
+  for (int i = 0; i < MAX_STEPS; i++) {
+    if (float(i) >= u_steps) break;
+    float d = map(ro + rd * t);
+    steps += 1.0;
+    if (d < u_eps) { result = 1.0; break; }   // close enough: a hit
+    t += d;                                    // the safe jump
+    if (t > u_far) { result = 2.0; break; }    // gone too far: a miss
+  }
+  vec3 p = ro + rd * t;
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (u_stage < 0.5) {
+    col = rd * 0.5 + 0.5;                          // 1. ray direction
+  } else if (u_stage < 1.5) {
+    float v = steps / u_steps;                     // 2. step count
+    col = mix(vec3(0.05, 0.05, 0.20), vec3(0.90, 0.30, 0.10), smoothstep(0.0, 0.5, v));
+    col = mix(col, vec3(1.0, 0.95, 0.60), smoothstep(0.5, 1.0, v));
+  } else if (u_stage < 2.5) {
+    col = vec3(0.85, 0.15, 0.20);                  // 3. out of steps: red
+    if (result > 0.5) col = vec3(0.95);            //    hit: white
+    if (result > 1.5) col = vec3(0.10, 0.15, 0.35); //   miss: dark blue
+  } else if (u_stage < 3.5) {
+    col = vec3(1.0 - clamp(t / u_far, 0.0, 1.0));  // 4. distance travelled
+  } else if (result > 0.5 && result < 1.5) {
+    // 5. final colour, only for hits; everything else keeps the sky.
+    vec3 n = vec3(0.0, 1.0, 0.0);                  // the ground faces up
+    vec3 base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    if (length(p - CENTRE) - RADIUS < p.y) {       // nearer the sphere than the ground
+      n = normalize(p - CENTRE);
+      base = vec3(0.90, 0.45, 0.15);
+    }
+    float diff = max(dot(n, normalize(vec3(-0.6, 0.8, -0.5))), 0.0);
+    col = base * (0.25 + 0.75 * diff);
+    col = mix(col, sky, smoothstep(0.5 * u_far, u_far, t));   // fade out far away
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+  var ui = DemoKit.controls('[data-demo="ray-march"]');
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Ray direction' },
+      { value: '1', label: '2. Step count' },
+      { value: '2', label: '3. Result' },
+      { value: '3', label: '4. Distance travelled' },
+      { value: '4', label: '5. Final colour' }
+    ],
+    value: '1',
+    onChange: refresh
+  });
+  var steps = ui.slider({ label: 'Step limit', min: 1, max: 128, step: 1, value: 64, onInput: refresh });
+  var eps = ui.slider({ label: 'Hit distance', min: 0.001, max: 0.1, step: 0.001, value: 0.001, onInput: refresh });
+  var far = ui.slider({ label: 'Max distance', min: 4, max: 40, step: 1, value: 20, onInput: refresh });
+  var avgOut = ui.readout({ label: 'map() calls per pixel, average' });
+  var frameOut = ui.readout({ label: 'map() calls per frame at this size' });
+  var outOut = ui.readout({ label: 'Pixels out of steps' });
+
+  var handle = null;
+  handle = DemoKit.shader('#ray-march', {
+    fragment: FRAG,
+    animate: false,
+    aspect: 16 / 9,
+    minHeight: 220,
+    maxHeight: 440,
+    label: 'An orange sphere resting on a grey checkered floor under a blue sky, drawn by ray marching, with views of the ray directions, step counts and results.',
+    uniforms: {
+      u_steps: function () { return steps.value; },
+      u_eps: function () { return eps.value; },
+      u_far: function () { return far.value; },
+      u_stage: function () { return Number(stage.value); }
+    },
+    onResize: function () { stats(); }
+  });
+
+  // The same march as the shader, on a coarse grid of rays, to estimate the cost.
+  function map3(x, y, z) {
+    var sphere = Math.sqrt(x * x + (y - 1) * (y - 1) + z * z) - 1;
+    return Math.min(sphere, y);
+  }
+
+  function stats() {
+    if (!handle || !handle.canvas) return;
+    var W = handle.canvas.width, H = handle.canvas.height;
+    if (!W || !H) return;
+    var NX = 80;
+    var NY = Math.max(1, Math.round(NX * H / W));
+    var limit = steps.value, e = eps.value, f = far.value;
+    var total = 0, out = 0, n = 0;
+    for (var j = 0; j < NY; j++) {
+      for (var i = 0; i < NX; i++) {
+        var ux = ((i + 0.5) / NX * W - 0.5 * W) / H;
+        var uy = ((j + 0.5) / NY * H - 0.5 * H) / H;
+        var len = Math.sqrt(ux * ux + uy * uy + 2.25);
+        var dx = ux / len, dy = uy / len, dz = 1.5 / len;
+        var t = 0, count = 0, done = false;
+        for (var k = 0; k < limit; k++) {
+          var d = map3(dx * t, 1 + dy * t, -4 + dz * t);
+          count += 1;
+          if (d < e) { done = true; break; }
+          t += d;
+          if (t > f) { done = true; break; }
+        }
+        total += count;
+        if (!done) out += 1;
+        n += 1;
+      }
+    }
+    var avg = total / n;
+    avgOut.set(avg.toFixed(1));
+    frameOut.set((avg * W * H / 1e6).toFixed(1) + ' million (' + W + ' × ' + H + ' px)');
+    outOut.set((100 * out / n).toFixed(1) + '%');
+  }
+
+  function refresh() {
+    stats();
+    if (handle) handle.redraw();
+  }
+
+  stats();
+})();
+</script>
+</body>
+</html>
