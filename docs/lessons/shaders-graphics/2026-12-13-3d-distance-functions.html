@@ -1,0 +1,993 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D distance functions: boxes, tori, blends and endless copies · Game Dev Daily</title>
+<meta name="description" content="Write distance functions for a sphere, a box and a torus, join them with min, max and smooth minimum, and repeat one shape forever for the cost of one.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-13">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="14">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>3D distance functions: boxes, tori, blends and endless copies</h1>
+  <p class="lede">Write distance functions for a sphere, a box and a torus, join them with min, max and smooth minimum, and repeat one shape forever for the cost of one.</p>
+</header>
+
+<section data-section="hook">
+  <p>Yesterday's ray marcher drew one sphere on a floor. A game scene needs crates, rings, pillars with holes cut through them, and rows of lamp posts going off into the distance. Here you build them from three short formulas, four ways of combining them, and one line that copies a shape forever.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A scene is a function that answers one question</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. In a ray marcher, that function calls <code>map(p)</code> many times. What goes into <code>map</code> is a 3D point; what comes out is one number, the distance from that point to the nearest surface. A <dfn>signed distance function</dfn> (SDF) does that for one shape: positive outside, zero on the surface, negative inside. The marcher only needs the number never to be larger than the true distance.</p>
+  <p>Every shape below is written as if it sat at the origin. To move a shape, move the point the other way before asking: <code>sdSphere(p - centre, r)</code>. Coordinates here follow yesterday's lesson: +x is right, +y is up, +z is forward, away from the camera.</p>
+
+  <h3>The sphere: one line</h3>
+  <p><code>length(p) - r</code>: the distance to the centre, minus the radius.</p>
+
+  <h3>The box: fold, then measure</h3>
+  <p>A box with half-size <code>b</code> is symmetric, so the shader first folds all space into one corner with <code>abs(p)</code>. Then <code>q = abs(p) - b</code> says how far past each face the point is. A component of <code>q</code> that is positive means "outside this pair of faces".</p>
+  <ul>
+    <li>Outside the box, only the positive parts of <code>q</code> matter: <code>length(max(q, 0.0))</code>. Past one face that is the distance to the face; past an edge or corner it is the straight-line distance to it.</li>
+    <li>Inside the box every component is negative, and the nearest face is the one with the largest (least negative) component: <code>max(q.x, max(q.y, q.z))</code>.</li>
+  </ul>
+  <p>The full formula adds the two, and each part is zero where the other one applies: <code>length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0)</code>.</p>
+
+  <h3>The torus: a circle around a circle</h3>
+  <p>A <dfn>torus</dfn> is a ring, like a doughnut: a small circle of radius <code>r</code> swept around the y axis at radius <code>R</code>. Measure how far the point is from the y axis, <code>length(p.xz)</code>, and the problem becomes 2D: a point at <code>q = vec2(length(p.xz) - R, p.y)</code> next to a circle of radius <code>r</code>, so the answer is <code>length(q) - r</code>.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 252" role="img" aria-label="Left: one quarter of a box seen from the side, with space around it split into regions. Above the box the distance is q.y, to the right it is q.x, beyond the corner it is the length of q, and inside it is the largest component of q. Right: a side cut through a flat torus shows two small circles at radius R from the vertical axis. A point p is measured to the nearer circle centre, minus the small radius r.">
+      <path class="d-dash" d="M40 210 V18"/>
+      <path class="d-dash" d="M40 210 H318"/>
+      <rect class="d-fill" x="40" y="110" width="140" height="100"/>
+      <path class="d-stroke" d="M40 110 H180 V210"/>
+      <path class="d-dash" d="M180 110 V18"/>
+      <path class="d-dash" d="M180 110 H318"/>
+      <circle class="d-accent-fill" cx="180" cy="110" r="3.5"/>
+      <text class="d-label" x="168" y="128" text-anchor="end">b</text>
+      <text class="d-text" x="110" y="152" text-anchor="middle">inside</text>
+      <text class="d-mono" x="110" y="172" text-anchor="middle">max(q.x, q.y)</text>
+      <text class="d-text" x="50" y="38">distance = q.y</text>
+      <circle class="d-stroke" cx="140" cy="66" r="3.5"/>
+      <path class="d-accent" d="M140 70 V110"/>
+      <text class="d-text" x="192" y="34">corner</text>
+      <text class="d-mono" x="192" y="52">length(q)</text>
+      <circle class="d-stroke" cx="282" cy="68" r="3.5"/>
+      <path class="d-accent" d="M279 71 L180 110"/>
+      <circle class="d-stroke" cx="268" cy="162" r="3.5"/>
+      <path class="d-accent" d="M264 162 H180"/>
+      <text class="d-text" x="192" y="196">distance = q.x</text>
+      <text class="d-muted" x="40" y="240">Box, one quarter: q = abs(p) - b</text>
+
+      <path class="d-thin" d="M330 14 V246"/>
+
+      <path class="d-dash" d="M480 24 V200"/>
+      <text class="d-muted" x="488" y="30">y axis</text>
+      <path class="d-dash" d="M346 130 H628"/>
+      <circle class="d-fill" cx="390" cy="130" r="28"/>
+      <circle class="d-stroke" cx="390" cy="130" r="28"/>
+      <circle class="d-fill" cx="570" cy="130" r="28"/>
+      <circle class="d-stroke" cx="570" cy="130" r="28"/>
+      <path class="d-stroke" d="M480 130 H570"/>
+      <text class="d-label" x="520" y="122" text-anchor="middle">R</text>
+      <path class="d-thin" d="M570 130 V158"/>
+      <text class="d-label" x="577" y="152">r</text>
+      <path class="d-thin" d="M570 130 L583.7 105.6"/>
+      <path class="d-accent" d="M583.7 105.6 L612 55"/>
+      <circle class="d-stroke" cx="614" cy="51" r="3.5"/>
+      <text class="d-label" x="604" y="40">p</text>
+      <text class="d-mono" x="346" y="222">q = (length(p.xz) - R, p.y)</text>
+      <text class="d-mono" x="346" y="242">distance = length(q) - r</text>
+    </svg>
+    <figcaption>Left: after <code>abs</code> folds space into one corner, the box has four kinds of region, and the formula picks the right distance for each. Right: a side cut through a flat torus. Measured from the y axis, the torus is just a circle, so its distance is a 2D circle distance. The orange lines are the distances returned.</figcaption>
+  </figure>
+
+  <h3>Combining: min, max and a smooth minimum</h3>
+  <p>With two distances <code>a</code> and <code>b</code>, one number per shape, simple maths builds new shapes:</p>
+  <ul>
+    <li><strong>Union</strong>, both shapes: <code>min(a, b)</code>. The nearest surface is whichever is nearer.</li>
+    <li><strong>Intersection</strong>, only where they overlap: <code>max(a, b)</code>. A point is inside only when it is inside both.</li>
+    <li><strong>Subtraction</strong>, A with B cut out: <code>max(a, -b)</code>. Negating <code>b</code> turns B inside out, then we intersect.</li>
+    <li><strong>Smooth union</strong>: a <dfn>smooth minimum</dfn> behaves like <code>min</code> when the shapes are far apart, but where both distances are within <code>k</code> of each other it pulls the result lower, so a fillet of material grows between them and they melt together.</li>
+  </ul>
+  <p>Intersection, subtraction and smooth union no longer return the exact distance, but never return more than it, so the marcher still works, perhaps with a few extra steps.</p>
+
+  <h3>Repetition: one shape, endless copies</h3>
+  <p>To repeat a shape every <code>s</code> units along x and z, wrap the point into one cell before measuring: <code>p.xz = p.xz - s * floor(p.xz / s + 0.5)</code>. Every point in space now lands somewhere inside the cell around the origin, so every cell sees the same shape. This is called <dfn>domain repetition</dfn>: you change the space, not the shape.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 170" role="img" aria-label="Four cells in a row. Only the shape in the cell around zero really exists, in orange; the others are copies. A point p in the fourth cell is wrapped back to the same local position in the cell around zero.">
+      <rect class="d-box" x="40" y="34" width="140" height="80"/>
+      <rect class="d-box" x="180" y="34" width="140" height="80"/>
+      <rect class="d-box" x="320" y="34" width="140" height="80"/>
+      <rect class="d-box" x="460" y="34" width="140" height="80"/>
+      <circle class="d-fill" cx="110" cy="80" r="22"/>
+      <circle class="d-accent-fill" cx="250" cy="80" r="22"/>
+      <circle class="d-fill" cx="390" cy="80" r="22"/>
+      <circle class="d-fill" cx="530" cy="80" r="22"/>
+      <path class="d-dash" d="M566 54 Q430 2 296 54"/>
+      <circle class="d-stroke" cx="570" cy="56" r="4"/>
+      <circle class="d-stroke" cx="290" cy="56" r="4"/>
+      <text class="d-label" x="580" y="61">p</text>
+      <text class="d-text" x="430" y="18" text-anchor="middle">wrapped into the cell around 0</text>
+      <g text-anchor="middle">
+        <text class="d-mono" x="110" y="134">-s</text>
+        <text class="d-mono" x="250" y="134">0</text>
+        <text class="d-mono" x="390" y="134">s</text>
+        <text class="d-mono" x="530" y="134">2s</text>
+      </g>
+      <text class="d-mono" x="40" y="160">local = p - s * floor(p / s + 0.5)</text>
+    </svg>
+    <figcaption>Only the orange shape exists in the code. A point anywhere is moved back into the cell around zero before <code>map</code> measures it, so the grey copies appear for free.</figcaption>
+  </figure>
+
+  <div class="callout">
+    <p class="callout-title">What it costs</p>
+    <p>Cost is one <code>map</code> call times steps times pixels. Each shape is cheap: a sphere needs one square root, a box a few <code>abs</code> and <code>max</code> calls, a torus two square roots. The trap is the union: twenty shapes joined with <code>min</code> means twenty functions in every step of every pixel, which hurts on a phone. Repetition costs a <code>floor</code> and a multiply, so a hundred copies cost the same per call as one, although more edges on screen can raise the step count.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Stage <em>4. Final colour</em> starts with a box and a sphere melted together. Drag <em>Smoothness</em> and watch the fillet grow. Try every operation; a torus as shape B with <em>A minus B</em> cuts a groove. Then switch on <em>Repeat</em> and compare the steps average.</p>
+  <p>Stage <em>1. Distance slice</em> skips the marching and shows <code>map</code> itself on the plane z = 0: orange inside, blue outside, white on the surface. Point at it to read the value, and change the operation to see the bands bend.</p>
+
+  <figure class="demo wide" data-demo="sdf-3d">
+    <canvas id="sdf-3d"></canvas>
+    <figcaption>Stage 1: the field on the plane z = 0, ignoring the camera, with bands 0.1 units wide. Stage 2: steps per pixel, brightest at 64 or more. Stage 3: which surface each ray hit, A orange, B blue, floor grey. Stage 4: lit, using a normal the next lesson explains. The step average is estimated on the CPU with the same maths.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program runs the demo's shader with the same numbers; the keys are listed at the top. LÖVE puts 0,0 at the top-left of the screen, so the shader flips y to match WebGL, where 0,0 is the bottom-left.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- A / B: shapes.  O: operation.  R: repeat.  S: stage.</span>
+<span class="c">-- Up / Down: smoothness.  Left / Right (hold): camera.</span>
+local shapeA, shapeB = 1, 0  <span class="c">-- 0 sphere, 1 box, 2 torus</span>
+local op = 4                 <span class="c">-- 0 A only, 1 union, 2 A minus B, 3 intersection, 4 smooth union</span>
+local K = 0.3                <span class="c">-- smoothness</span>
+local SEP = 0.9              <span class="c">-- distance between the centres of A and B</span>
+local repeatOn = 0           <span class="c">-- 0 off, 1 on</span>
+local SPACING = 4.0          <span class="c">-- size of one repetition cell</span>
+local angle = 25             <span class="c">-- camera angle in degrees</span>
+local stage = 3              <span class="c">-- 0 slice, 1 steps, 2 which surface, 3 final</span>
+local shader
+
+local code = [[
+uniform vec2 u_resolution;
+uniform float u_shapeA;
+uniform float u_shapeB;
+uniform float u_op;
+uniform float u_k;
+uniform float u_sep;
+uniform float u_repeat;
+uniform float u_spacing;
+uniform float u_angle;
+uniform float u_stage;
+
+const int MAX_STEPS = 128;
+const float EPS = 0.001;
+const float FAR = 30.0;
+
+float sdSphere(vec3 p, float r) { return length(p) - r; }
+
+float sdBox(vec3 p, vec3 b) {
+  vec3 q = abs(p) - b;
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float sdTorus(vec3 p, float R, float r) {
+  vec2 q = vec2(length(p.xz) - R, p.y);
+  return length(q) - r;
+}
+
+float shape(vec3 p, float id) {
+  if (id &lt; 0.5) return sdSphere(p, 0.75);
+  if (id &lt; 1.5) return sdBox(p, vec3(0.6));
+  return sdTorus(p, 0.65, 0.22);
+}
+
+float smoothUnion(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float combine(float a, float b) {
+  if (u_op &lt; 0.5) return a;
+  if (u_op &lt; 1.5) return min(a, b);
+  if (u_op &lt; 2.5) return max(a, -b);
+  if (u_op &lt; 3.5) return max(a, b);
+  return smoothUnion(a, b, max(u_k, 0.001));
+}
+
+vec2 shapesAB(vec3 p) {
+  if (u_repeat &gt; 0.5) {
+    p.xz = p.xz - u_spacing * floor(p.xz / u_spacing + 0.5);
+  }
+  float a = shape(p - vec3(-0.5 * u_sep, 0.0, 0.0), u_shapeA);
+  float b = shape(p - vec3(0.5 * u_sep, 0.0, 0.0), u_shapeB);
+  return vec2(a, b);
+}
+
+float map(vec3 p) {
+  vec2 d = shapesAB(p);
+  return min(combine(d.x, d.y), p.y + 1.0);
+}
+
+vec3 calcNormal(vec3 p) {
+  vec2 e = vec2(0.001, 0.0);
+  return normalize(vec3(map(p + e.xyy) - map(p - e.xyy),
+                        map(p + e.yxy) - map(p - e.yxy),
+                        map(p + e.yyx) - map(p - e.yyx)));
+}
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  // LÖVE has 0,0 at the top-left; flip y so up is up, as in WebGL.
+  vec2 px = vec2(screen_coords.x, u_resolution.y - screen_coords.y);
+  vec2 uv = (px - 0.5 * u_resolution) / u_resolution.y;
+
+  float ang = radians(u_angle);
+  vec3 ro = vec3(4.5 * sin(ang), 1.6, -4.5 * cos(ang));
+  vec3 fw = normalize(vec3(0.0, -0.2, 0.0) - ro);
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+  vec3 up = cross(fw, right);
+  vec3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+
+  float t = 0.0;
+  float steps = 0.0;
+  float hit = 0.0;
+  for (int i = 0; i &lt; MAX_STEPS; i++) {
+    float d = map(ro + rd * t);
+    steps += 1.0;
+    if (d &lt; EPS) { hit = 1.0; break; }
+    t += d;
+    if (t &gt; FAR) break;
+  }
+  vec3 p = ro + rd * t;
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (u_stage &lt; 0.5) {
+    float d = map(vec3(uv * 4.0, 0.0));
+    col = mix(vec3(0.95, 0.55, 0.20), vec3(0.25, 0.45, 0.85), step(0.0, d));
+    col *= 0.75 + 0.25 * step(0.5, fract(d * 5.0));
+    col = mix(vec3(1.0), col, smoothstep(0.0, 0.02, abs(d)));
+  } else if (u_stage &lt; 1.5) {
+    float v = clamp(steps / 64.0, 0.0, 1.0);
+    col = mix(vec3(0.05, 0.05, 0.20), vec3(0.90, 0.30, 0.10), smoothstep(0.0, 0.5, v));
+    col = mix(col, vec3(1.0, 0.95, 0.60), smoothstep(0.5, 1.0, v));
+  } else if (hit &gt; 0.5) {
+    vec2 ab = shapesAB(p);
+    float w = 0.01 + 0.5 * u_k * step(3.5, u_op);
+    vec3 base = mix(vec3(0.90, 0.45, 0.15), vec3(0.20, 0.50, 0.90),
+                    smoothstep(-w, w, abs(ab.x) - abs(ab.y)));
+    if (p.y + 1.0 &lt; combine(ab.x, ab.y)) {
+      base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    }
+    col = base;
+    if (u_stage &gt; 2.5) {
+      float diff = max(dot(calcNormal(p), normalize(vec3(-0.6, 0.8, -0.5))), 0.0);
+      col = base * (0.25 + 0.75 * diff);
+      col = mix(col, sky, smoothstep(0.5 * FAR, FAR, t));
+    }
+  }
+  return vec4(col, 1.0) * color;
+}
+]]
+
+function love.load()
+  shader = love.graphics.newShader(code)
+end
+
+function love.keypressed(key)
+  if key == "a" then shapeA = (shapeA + 1) % 3 end
+  if key == "b" then shapeB = (shapeB + 1) % 3 end
+<span class="k">  if key == "o" then op = (op + 1) % 5 end</span>
+  if key == "r" then repeatOn = 1 - repeatOn end
+  if key == "s" then stage = (stage + 1) % 4 end
+  if key == "up" then K = math.min(K + 0.05, 1.0) end
+  if key == "down" then K = math.max(K - 0.05, 0.0) end
+end
+
+function love.update(dt)
+  if love.keyboard.isDown("left") then angle = angle - 60 * dt end
+  if love.keyboard.isDown("right") then angle = angle + 60 * dt end
+end
+
+function love.draw()
+  local w, h = love.graphics.getPixelDimensions()  <span class="c">-- screen_coords are in pixels</span>
+  shader:send("u_resolution", { w, h })
+  shader:send("u_shapeA", shapeA)
+  shader:send("u_shapeB", shapeB)
+  shader:send("u_op", op)
+  shader:send("u_k", K)
+  shader:send("u_sep", SEP)
+  shader:send("u_repeat", repeatOn)
+  shader:send("u_spacing", SPACING)
+  shader:send("u_angle", angle)
+  shader:send("u_stage", stage)
+  love.graphics.setShader(shader)
+  love.graphics.rectangle("fill", 0, 0, love.graphics.getDimensions())
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_shapeA;   // 0 sphere, 1 box, 2 torus
+uniform float u_shapeB;   // 0 sphere, 1 box, 2 torus
+uniform float u_op;       // 0 A only, 1 union, 2 A minus B, 3 intersection, 4 smooth union
+uniform float u_k;        // smoothness of the smooth union
+uniform float u_sep;      // distance between the centres of A and B
+uniform float u_repeat;   // 0 off, 1 on
+uniform float u_spacing;  // size of one repetition cell
+uniform float u_angle;    // camera angle around the scene, degrees
+uniform float u_stage;    // 0 slice, 1 steps, 2 which surface, 3 final
+
+const int MAX_STEPS = 128;
+const float EPS = 0.001;
+const float FAR = 30.0;
+
+// The three shapes, each centred on the origin.
+float sdSphere(vec3 p, float r) {
+  return length(p) - r;
+}
+
+float sdBox(vec3 p, vec3 b) {
+<span class="k">  vec3 q = abs(p) - b;                          // fold into one corner</span>
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float sdTorus(vec3 p, float R, float r) {
+<span class="k">  vec2 q = vec2(length(p.xz) - R, p.y);         // a 2D point beside the ring</span>
+  return length(q) - r;
+}
+
+float shape(vec3 p, float id) {
+  if (id &lt; 0.5) return sdSphere(p, 0.75);
+  if (id &lt; 1.5) return sdBox(p, vec3(0.6));
+  return sdTorus(p, 0.65, 0.22);
+}
+
+float smoothUnion(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float combine(float a, float b) {
+  if (u_op &lt; 0.5) return a;                     // A only
+  if (u_op &lt; 1.5) return min(a, b);             // union
+  if (u_op &lt; 2.5) return max(a, -b);            // A minus B
+  if (u_op &lt; 3.5) return max(a, b);             // intersection
+  return smoothUnion(a, b, max(u_k, 0.001));    // smooth union
+}
+
+// Distances to A and to B, after optional repetition.
+vec2 shapesAB(vec3 p) {
+  if (u_repeat &gt; 0.5) {
+<span class="k">    p.xz = p.xz - u_spacing * floor(p.xz / u_spacing + 0.5);</span>
+  }
+  float a = shape(p - vec3(-0.5 * u_sep, 0.0, 0.0), u_shapeA);
+  float b = shape(p - vec3(0.5 * u_sep, 0.0, 0.0), u_shapeB);
+  return vec2(a, b);
+}
+
+float map(vec3 p) {
+  vec2 d = shapesAB(p);
+  return min(combine(d.x, d.y), p.y + 1.0);     // the floor is the plane y = -1
+}
+
+// Surface direction for lighting. The next lesson explains how this works.
+vec3 calcNormal(vec3 p) {
+  vec2 e = vec2(0.001, 0.0);
+  return normalize(vec3(map(p + e.xyy) - map(p - e.xyy),
+                        map(p + e.yxy) - map(p - e.yxy),
+                        map(p + e.yyx) - map(p - e.yyx)));
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL, so uv.y grows upwards.
+  vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
+
+  // Camera on a circle around the scene, looking just below the middle.
+  float ang = radians(u_angle);
+  vec3 ro = vec3(4.5 * sin(ang), 1.6, -4.5 * cos(ang));
+  vec3 fw = normalize(vec3(0.0, -0.2, 0.0) - ro);
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+  vec3 up = cross(fw, right);
+  vec3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+
+  float t = 0.0;
+  float steps = 0.0;
+  float hit = 0.0;
+  for (int i = 0; i &lt; MAX_STEPS; i++) {
+    float d = map(ro + rd * t);
+    steps += 1.0;
+    if (d &lt; EPS) { hit = 1.0; break; }
+    t += d;
+    if (t &gt; FAR) break;
+  }
+  vec3 p = ro + rd * t;
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (u_stage &lt; 0.5) {
+    // 1. slice: map() on the plane z = 0, seen face on, 4 units tall
+    float d = map(vec3(uv * 4.0, 0.0));
+    col = mix(vec3(0.95, 0.55, 0.20), vec3(0.25, 0.45, 0.85), step(0.0, d));
+    col *= 0.75 + 0.25 * step(0.5, fract(d * 5.0));
+    col = mix(vec3(1.0), col, smoothstep(0.0, 0.02, abs(d)));
+  } else if (u_stage &lt; 1.5) {
+    // 2. steps taken, brightest at 64 or more
+    float v = clamp(steps / 64.0, 0.0, 1.0);
+    col = mix(vec3(0.05, 0.05, 0.20), vec3(0.90, 0.30, 0.10), smoothstep(0.0, 0.5, v));
+    col = mix(col, vec3(1.0, 0.95, 0.60), smoothstep(0.5, 1.0, v));
+  } else if (hit &gt; 0.5) {
+    // 3. which surface: whichever distance is nearer zero at the hit point
+    vec2 ab = shapesAB(p);
+    float w = 0.01 + 0.5 * u_k * step(3.5, u_op);
+    vec3 base = mix(vec3(0.90, 0.45, 0.15), vec3(0.20, 0.50, 0.90),
+                    smoothstep(-w, w, abs(ab.x) - abs(ab.y)));
+    if (p.y + 1.0 &lt; combine(ab.x, ab.y)) {
+      base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    }
+    col = base;
+    if (u_stage &gt; 2.5) {
+      // 4. final colour: simple diffuse light, fading into the sky far away
+      float diff = max(dot(calcNormal(p), normalize(vec3(-0.6, 0.8, -0.5))), 0.0);
+      col = base * (0.25 + 0.75 * diff);
+      col = mix(col, sky, smoothstep(0.5 * FAR, FAR, t));
+    }
+  }
+  gl_FragColor = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code><span class="c">// Godot 4, canvas_item, on a ColorRect. UV has 0,0 at the top-left.</span>
+<span class="c">// A box smooth-joined to a sphere, lit, with optional repetition.</span>
+shader_type canvas_item;
+
+uniform int operation : hint_range(0, 4) = 4;  <span class="c">// 0 A only, 1 union, 2 A minus B, 3 intersection, 4 smooth</span>
+uniform float smoothness = 0.3;
+uniform bool repeat_on = false;
+uniform float spacing = 4.0;
+uniform float aspect = 1.0;   <span class="c">// ColorRect width / height</span>
+
+float sd_sphere(vec3 p, float r) {
+    return length(p) - r;
+}
+
+float sd_box(vec3 p, vec3 b) {
+    vec3 q = abs(p) - b;
+    return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float sd_torus(vec3 p, float R, float r) {
+    vec2 q = vec2(length(p.xz) - R, p.y);
+    return length(q) - r;
+}
+
+float smooth_union(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float map(vec3 p) {
+    vec3 c = p;
+    if (repeat_on) {
+<span class="k">        c.xz -= spacing * floor(c.xz / spacing + 0.5);</span>
+    }
+    float a = sd_box(c - vec3(-0.45, 0.0, 0.0), vec3(0.6));
+    float b = sd_sphere(c - vec3(0.45, 0.0, 0.0), 0.75);
+    float d = a;
+    if (operation == 1) {
+        d = min(a, b);
+    } else if (operation == 2) {
+        d = max(a, -b);
+    } else if (operation == 3) {
+        d = max(a, b);
+    } else if (operation == 4) {
+        d = smooth_union(a, b, max(smoothness, 0.001));
+    }
+    return min(d, p.y + 1.0);
+}
+
+vec3 calc_normal(vec3 p) {
+    vec2 e = vec2(0.001, 0.0);
+    return normalize(vec3(map(p + e.xyy) - map(p - e.xyy),
+                          map(p + e.yxy) - map(p - e.yxy),
+                          map(p + e.yyx) - map(p - e.yyx)));
+}
+
+void fragment() {
+    vec2 uv = vec2((UV.x - 0.5) * aspect, 0.5 - UV.y);   <span class="c">// flip y so up is up</span>
+    vec3 ro = vec3(0.0, 1.6, -4.5);                     <span class="c">// camera angle 0</span>
+    vec3 fw = normalize(vec3(0.0, -0.2, 0.0) - ro);
+    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+    vec3 up = cross(fw, right);
+    vec3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+    float t = 0.0;
+    bool hit = false;
+    for (int i = 0; i &lt; 128; i++) {
+        float d = map(ro + rd * t);
+        if (d &lt; 0.001) {
+            hit = true;
+            break;
+        }
+        t += d;
+        if (t &gt; 30.0) {
+            break;
+        }
+    }
+    vec3 col = vec3(0.6, 0.7, 0.9);
+    if (hit) {
+        vec3 p = ro + rd * t;
+        float diff = max(dot(calc_normal(p), normalize(vec3(-0.6, 0.8, -0.5))), 0.0);
+        col = vec3(0.8) * (0.25 + 0.75 * diff);
+    }
+    COLOR = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code><span class="c">// Built-in pipeline: the fragment function of an unlit shader whose v2f has uv,</span>
+<span class="c">// as in the ray marching lesson. Unity UVs have 0,0 at the bottom-left, like WebGL.</span>
+<span class="c">// The distance functions are plain HLSL and work unchanged in a URP shader too.</span>
+float _Operation;   <span class="c">// 0 A only, 1 union, 2 A minus B, 3 intersection, 4 smooth union</span>
+float _Smoothness;  <span class="c">// 0.3</span>
+float _Repeat;      <span class="c">// 0 off, 1 on</span>
+float _Spacing;     <span class="c">// 4</span>
+float _Aspect;      <span class="c">// quad width / height</span>
+
+float SdSphere(float3 p, float r) { return length(p) - r; }
+
+float SdBox(float3 p, float3 b)
+{
+    float3 q = abs(p) - b;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float SdTorus(float3 p, float R, float r)
+{
+    float2 q = float2(length(p.xz) - R, p.y);
+    return length(q) - r;
+}
+
+float SmoothUnion(float a, float b, float k)
+{
+    float h = saturate(0.5 + 0.5 * (b - a) / k);
+    return lerp(b, a, h) - k * h * (1.0 - h);
+}
+
+float Map(float3 p)
+{
+    float3 c = p;
+<span class="k">    if (_Repeat &gt; 0.5) c.xz -= _Spacing * floor(c.xz / _Spacing + 0.5);</span>
+    float a = SdBox(c - float3(-0.45, 0.0, 0.0), float3(0.6, 0.6, 0.6));
+    float b = SdSphere(c - float3(0.45, 0.0, 0.0), 0.75);
+    float d = a;
+    if (_Operation &gt; 3.5)      d = SmoothUnion(a, b, max(_Smoothness, 0.001));
+    else if (_Operation &gt; 2.5) d = max(a, b);
+    else if (_Operation &gt; 1.5) d = max(a, -b);
+    else if (_Operation &gt; 0.5) d = min(a, b);
+    return min(d, p.y + 1.0);
+}
+
+float3 CalcNormal(float3 p)
+{
+    float2 e = float2(0.001, 0.0);
+    return normalize(float3(Map(p + e.xyy) - Map(p - e.xyy),
+                            Map(p + e.yxy) - Map(p - e.yxy),
+                            Map(p + e.yyx) - Map(p - e.yyx)));
+}
+
+float4 frag (v2f i) : SV_Target
+{
+    float2 uv = float2((i.uv.x - 0.5) * _Aspect, i.uv.y - 0.5);
+    float3 ro = float3(0.0, 1.6, -4.5);
+    float3 fw = normalize(float3(0.0, -0.2, 0.0) - ro);
+    float3 right = normalize(cross(float3(0.0, 1.0, 0.0), fw));
+    float3 up = cross(fw, right);
+    float3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+    float t = 0.0;
+    float hit = 0.0;
+    [loop] for (int s = 0; s &lt; 128; s++)
+    {
+        float d = Map(ro + rd * t);
+        if (d &lt; 0.001) { hit = 1.0; break; }
+        t += d;
+        if (t &gt; 30.0) break;
+    }
+    float3 col = float3(0.6, 0.7, 0.9);
+    if (hit &gt; 0.5)
+    {
+        float diff = max(dot(CalcNormal(ro + rd * t), normalize(float3(-0.6, 0.8, -0.5))), 0.0);
+        col = float3(0.8, 0.8, 0.8) * (0.25 + 0.75 * diff);
+    }
+    return float4(col, 1.0);
+}</code></pre>
+  </div>
+  <p>The Godot and Unity versions fix A as the box and B as the sphere, 0.9 apart, and keep only the lit colour. In a Unity project set to the Linear colour space, Unity treats this output as linear and converts it for display, so the picture comes out lighter than the demo.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Copies that do not fit their cell.</strong> Repetition only sees the shape in the current cell. If a shape pokes past the cell edge, it is cut off at the wall and the neighbour's copy can be nearer than <code>map</code> reports, so rays overshoot. Set <em>Spacing</em> and <em>Separation</em> to 2.0 in the demo to see it. Keep each shape inside half the spacing, or also measure the neighbouring cells.</li>
+    <li><strong>Moving the wrong way.</strong> To put a shape at <code>c</code>, measure at <code>p - c</code>. To rotate it, rotate the point by the inverse rotation.</li>
+    <li><strong>Scaling a distance function.</strong> <code>sdSphere(p / 2.0, r)</code> draws a sphere twice as big but returns half the true distance. Multiply back: <code>sdSphere(p / s, r) * s</code>. Uneven stretching has no simple fix and needs smaller steps.</li>
+    <li><strong>A smoothness of zero.</strong> The smooth minimum divides by <code>k</code>. Clamp it to a small positive value, as the code does with <code>max(u_k, 0.001)</code>.</li>
+    <li><strong>A long union on a phone.</strong> Every shape in <code>map</code> runs in every step. With many shapes, group them inside a cheap bounding sphere and only evaluate the group when the point is near it.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Inigo Quilez's articles on distance functions and the smooth minimum are where many shader writers learn these formulas, and Shadertoy scenes and size-limited demoscene productions use domain repetition heavily. Media Molecule's Dreams builds its sculptures by combining distance-field shapes with hard and soft blends; Alex Evans described the system, and the renderers they tried for it, at SIGGRAPH 2015. Claybook, from yesterday's lesson, also builds its world from signed distance fields.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>In the LÖVE program, build a fence. Replace the body of <code>shapesAB</code> with: a thin post <code>sdBox(p, vec3(0.08, 0.6, 0.08))</code> repeated along x only, every 1.0 units (wrap <code>p.x</code>, not <code>p.xz</code>), as shape A, and a long rail <code>sdBox(p - vec3(0.0, 0.3, 0.0), vec3(20.0, 0.05, 0.05))</code>, not repeated, as shape B. Use union to join them. Then press S to see the steps view. You are done when a long fence runs across the screen and you can say why the map cost did not grow with the number of posts.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A distance function takes a point and returns the distance to a surface: <code>length(p) - r</code> for a sphere, a fold with <code>abs</code> for a box, a 2D circle distance for a torus.</li>
+    <li>Move shapes by moving the point the opposite way before measuring.</li>
+    <li><code>min</code> joins, <code>max</code> intersects, <code>max(a, -b)</code> cuts, and a smooth minimum melts shapes together.</li>
+    <li>Domain repetition wraps the point into one cell, giving endless copies for the cost of one shape.</li>
+    <li>Cost grows with every shape in the union, not with the number of repeated copies.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we open up <code>calcNormal</code>: how the slope of the distance field gives a surface normal for lighting any shape you can write.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Inigo Quilez, <cite>Distance functions</cite> and <cite>Smooth minimum</cite>, articles on his website.</li>
+    <li>John C. Hart, <cite>Sphere tracing: a geometric method for the antialiased ray tracing of implicit surfaces</cite>, The Visual Computer, 1996.</li>
+    <li>Alex Evans, <cite>Learning from failure: a survey of promising, unconventional and mostly abandoned renderers for Dreams PS4</cite>, SIGGRAPH 2015, Advances in Real-Time Rendering course.</li>
+    <li>LÖVE wiki, <cite>love.graphics.newShader</cite> and <cite>Shader:send</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FRAG = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_shapeA;   // 0 sphere, 1 box, 2 torus
+uniform float u_shapeB;   // 0 sphere, 1 box, 2 torus
+uniform float u_op;       // 0 A only, 1 union, 2 A minus B, 3 intersection, 4 smooth union
+uniform float u_k;        // smoothness of the smooth union
+uniform float u_sep;      // distance between the centres of A and B
+uniform float u_repeat;   // 0 off, 1 on
+uniform float u_spacing;  // size of one repetition cell
+uniform float u_angle;    // camera angle around the scene, degrees
+uniform float u_stage;    // 0 slice, 1 steps, 2 which surface, 3 final
+
+const int MAX_STEPS = 128;
+const float EPS = 0.001;
+const float FAR = 30.0;
+
+// The three shapes, each centred on the origin.
+float sdSphere(vec3 p, float r) {
+  return length(p) - r;
+}
+
+float sdBox(vec3 p, vec3 b) {
+  vec3 q = abs(p) - b;                          // fold into one corner
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float sdTorus(vec3 p, float R, float r) {
+  vec2 q = vec2(length(p.xz) - R, p.y);         // a 2D point beside the ring
+  return length(q) - r;
+}
+
+float shape(vec3 p, float id) {
+  if (id < 0.5) return sdSphere(p, 0.75);
+  if (id < 1.5) return sdBox(p, vec3(0.6));
+  return sdTorus(p, 0.65, 0.22);
+}
+
+float smoothUnion(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float combine(float a, float b) {
+  if (u_op < 0.5) return a;                     // A only
+  if (u_op < 1.5) return min(a, b);             // union
+  if (u_op < 2.5) return max(a, -b);            // A minus B
+  if (u_op < 3.5) return max(a, b);             // intersection
+  return smoothUnion(a, b, max(u_k, 0.001));    // smooth union
+}
+
+// Distances to A and to B, after optional repetition.
+vec2 shapesAB(vec3 p) {
+  if (u_repeat > 0.5) {
+    p.xz = p.xz - u_spacing * floor(p.xz / u_spacing + 0.5);
+  }
+  float a = shape(p - vec3(-0.5 * u_sep, 0.0, 0.0), u_shapeA);
+  float b = shape(p - vec3(0.5 * u_sep, 0.0, 0.0), u_shapeB);
+  return vec2(a, b);
+}
+
+float map(vec3 p) {
+  vec2 d = shapesAB(p);
+  return min(combine(d.x, d.y), p.y + 1.0);     // the floor is the plane y = -1
+}
+
+// Surface direction for lighting. The next lesson explains how this works.
+vec3 calcNormal(vec3 p) {
+  vec2 e = vec2(0.001, 0.0);
+  return normalize(vec3(map(p + e.xyy) - map(p - e.xyy),
+                        map(p + e.yxy) - map(p - e.yxy),
+                        map(p + e.yyx) - map(p - e.yyx)));
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL, so uv.y grows upwards.
+  vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
+
+  // Camera on a circle around the scene, looking just below the middle.
+  float ang = radians(u_angle);
+  vec3 ro = vec3(4.5 * sin(ang), 1.6, -4.5 * cos(ang));
+  vec3 fw = normalize(vec3(0.0, -0.2, 0.0) - ro);
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+  vec3 up = cross(fw, right);
+  vec3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+
+  float t = 0.0;
+  float steps = 0.0;
+  float hit = 0.0;
+  for (int i = 0; i < MAX_STEPS; i++) {
+    float d = map(ro + rd * t);
+    steps += 1.0;
+    if (d < EPS) { hit = 1.0; break; }
+    t += d;
+    if (t > FAR) break;
+  }
+  vec3 p = ro + rd * t;
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (u_stage < 0.5) {
+    // 1. slice: map() on the plane z = 0, seen face on, 4 units tall
+    float d = map(vec3(uv * 4.0, 0.0));
+    col = mix(vec3(0.95, 0.55, 0.20), vec3(0.25, 0.45, 0.85), step(0.0, d));
+    col *= 0.75 + 0.25 * step(0.5, fract(d * 5.0));
+    col = mix(vec3(1.0), col, smoothstep(0.0, 0.02, abs(d)));
+  } else if (u_stage < 1.5) {
+    // 2. steps taken, brightest at 64 or more
+    float v = clamp(steps / 64.0, 0.0, 1.0);
+    col = mix(vec3(0.05, 0.05, 0.20), vec3(0.90, 0.30, 0.10), smoothstep(0.0, 0.5, v));
+    col = mix(col, vec3(1.0, 0.95, 0.60), smoothstep(0.5, 1.0, v));
+  } else if (hit > 0.5) {
+    // 3. which surface: whichever distance is nearer zero at the hit point
+    vec2 ab = shapesAB(p);
+    float w = 0.01 + 0.5 * u_k * step(3.5, u_op);
+    vec3 base = mix(vec3(0.90, 0.45, 0.15), vec3(0.20, 0.50, 0.90),
+                    smoothstep(-w, w, abs(ab.x) - abs(ab.y)));
+    if (p.y + 1.0 < combine(ab.x, ab.y)) {
+      base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    }
+    col = base;
+    if (u_stage > 2.5) {
+      // 4. final colour: simple diffuse light, fading into the sky far away
+      float diff = max(dot(calcNormal(p), normalize(vec3(-0.6, 0.8, -0.5))), 0.0);
+      col = base * (0.25 + 0.75 * diff);
+      col = mix(col, sky, smoothstep(0.5 * FAR, FAR, t));
+    }
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+  var SHAPES = [
+    { value: '0', label: 'Sphere' },
+    { value: '1', label: 'Box' },
+    { value: '2', label: 'Torus' }
+  ];
+
+  var ui = DemoKit.controls('[data-demo="sdf-3d"]');
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Distance slice' },
+      { value: '1', label: '2. Step count' },
+      { value: '2', label: '3. Which surface' },
+      { value: '3', label: '4. Final colour' }
+    ],
+    value: '3',
+    onChange: refresh
+  });
+  var shapeA = ui.select({ label: 'Shape A (orange)', options: SHAPES, value: '1', onChange: refresh });
+  var shapeB = ui.select({ label: 'Shape B (blue)', options: SHAPES, value: '0', onChange: refresh });
+  var op = ui.select({
+    label: 'Operation',
+    options: [
+      { value: '0', label: 'A only' },
+      { value: '1', label: 'Union: min(a, b)' },
+      { value: '2', label: 'A minus B: max(a, -b)' },
+      { value: '3', label: 'Intersection: max(a, b)' },
+      { value: '4', label: 'Smooth union' }
+    ],
+    value: '4',
+    onChange: refresh
+  });
+  var k = ui.slider({ label: 'Smoothness k', min: 0, max: 1, step: 0.01, value: 0.3, onInput: refresh });
+  var sep = ui.slider({ label: 'Separation', min: 0, max: 2, step: 0.05, value: 0.9, onInput: refresh });
+  var rep = ui.toggle({ label: 'Repeat in x and z', value: false, onChange: refresh });
+  var spacing = ui.slider({ label: 'Spacing', min: 2, max: 6, step: 0.1, value: 4, onInput: refresh });
+  var angle = ui.slider({ label: 'Camera angle', min: -90, max: 90, step: 1, value: 25, unit: '°', onInput: refresh });
+  var pointerOut = ui.readout({ label: 'map() at pointer (stage 1)' });
+  var stepsOut = ui.readout({ label: 'Steps per pixel, average' });
+  var callsOut = ui.readout({ label: 'Shape functions per map() call' });
+
+  function params() {
+    return {
+      A: Number(shapeA.value), B: Number(shapeB.value), op: Number(op.value),
+      k: k.value, sep: sep.value, repeat: rep.value, spacing: spacing.value, angle: angle.value
+    };
+  }
+
+  // The same distance functions as the shader, on the CPU, for the readouts.
+  function sdSphere(x, y, z, r) { return Math.sqrt(x * x + y * y + z * z) - r; }
+  function sdBox(x, y, z, b) {
+    var qx = Math.abs(x) - b, qy = Math.abs(y) - b, qz = Math.abs(z) - b;
+    var ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0);
+    return Math.sqrt(ox * ox + oy * oy + oz * oz) + Math.min(Math.max(qx, Math.max(qy, qz)), 0);
+  }
+  function sdTorus(x, y, z, R, r) {
+    var qx = Math.sqrt(x * x + z * z) - R;
+    return Math.sqrt(qx * qx + y * y) - r;
+  }
+  function shape(x, y, z, id) {
+    if (id === 0) return sdSphere(x, y, z, 0.75);
+    if (id === 1) return sdBox(x, y, z, 0.6);
+    return sdTorus(x, y, z, 0.65, 0.22);
+  }
+  function combine(a, b, P) {
+    if (P.op === 0) return a;
+    if (P.op === 1) return Math.min(a, b);
+    if (P.op === 2) return Math.max(a, -b);
+    if (P.op === 3) return Math.max(a, b);
+    var kk = Math.max(P.k, 0.001);
+    var h = DemoKit.clamp(0.5 + 0.5 * (b - a) / kk, 0, 1);
+    return b + (a - b) * h - kk * h * (1 - h);
+  }
+  function wrap(v, s) { return v - s * Math.floor(v / s + 0.5); }
+  function map(x, y, z, P) {
+    var lx = x, lz = z;
+    if (P.repeat) { lx = wrap(x, P.spacing); lz = wrap(z, P.spacing); }
+    var a = shape(lx + 0.5 * P.sep, y, lz, P.A);
+    var b = shape(lx - 0.5 * P.sep, y, lz, P.B);
+    return Math.min(combine(a, b, P), y + 1);
+  }
+
+  function norm(v) {
+    var l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    return [v[0] / l, v[1] / l, v[2] / l];
+  }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+
+  function stats() {
+    if (!handle || !handle.canvas) return;
+    var W = handle.canvas.width, H = handle.canvas.height;
+    if (!W || !H) return;
+    var P = params();
+    var ang = P.angle * Math.PI / 180;
+    var ro = [4.5 * Math.sin(ang), 1.6, -4.5 * Math.cos(ang)];
+    var fw = norm([-ro[0], -0.2 - ro[1], -ro[2]]);
+    var right = norm(cross([0, 1, 0], fw));
+    var up = cross(fw, right);
+    var NX = 64;
+    var NY = Math.max(1, Math.round(NX * H / W));
+    var total = 0, n = 0;
+    for (var j = 0; j < NY; j++) {
+      for (var i = 0; i < NX; i++) {
+        var ux = ((i + 0.5) / NX * W - 0.5 * W) / H;
+        var uy = ((j + 0.5) / NY * H - 0.5 * H) / H;
+        var rd = norm([
+          ux * right[0] + uy * up[0] + 1.5 * fw[0],
+          ux * right[1] + uy * up[1] + 1.5 * fw[1],
+          ux * right[2] + uy * up[2] + 1.5 * fw[2]
+        ]);
+        var t = 0, count = 0;
+        for (var s = 0; s < 128; s++) {
+          var d = map(ro[0] + rd[0] * t, ro[1] + rd[1] * t, ro[2] + rd[2] * t, P);
+          count += 1;
+          if (d < 0.001) break;
+          t += d;
+          if (t > 30) break;
+        }
+        total += count;
+        n += 1;
+      }
+    }
+    stepsOut.set((total / n).toFixed(1));
+    callsOut.set(P.repeat ? '3 (A, B, floor), for every copy on screen' : '3 (A, B, floor)');
+  }
+
+  function showPointer(p, s) {
+    if (stage.value !== '0') {
+      pointerOut.set('switch to stage 1 and point at the picture');
+      return;
+    }
+    if (!p.inside) return;
+    var ux = (p.x - 0.5 * s.width) / s.height;
+    var uy = (0.5 * s.height - p.y) / s.height;
+    var x = ux * 4, y = uy * 4;
+    var d = map(x, y, 0, params());
+    var where = Math.abs(d) < 0.01 ? 'on the surface' : (d > 0 ? 'outside' : 'inside');
+    pointerOut.set('x ' + x.toFixed(2) + ', y ' + y.toFixed(2) + ': ' + d.toFixed(3) + ' (' + where + ')');
+  }
+
+  var handle = null;
+  handle = DemoKit.shader('#sdf-3d', {
+    fragment: FRAG,
+    animate: false,
+    aspect: 16 / 9,
+    minHeight: 220,
+    maxHeight: 440,
+    label: 'A ray-marched scene of two shapes, chosen from sphere, box and torus, combined by union, subtraction, intersection or smooth union over a checkered floor, with optional endless repetition.',
+    uniforms: {
+      u_shapeA: function () { return Number(shapeA.value); },
+      u_shapeB: function () { return Number(shapeB.value); },
+      u_op: function () { return Number(op.value); },
+      u_k: function () { return k.value; },
+      u_sep: function () { return sep.value; },
+      u_repeat: function () { return rep.value ? 1 : 0; },
+      u_spacing: function () { return spacing.value; },
+      u_angle: function () { return angle.value; },
+      u_stage: function () { return Number(stage.value); }
+    },
+    onDown: showPointer,
+    onMove: showPointer,
+    onResize: function () { stats(); }
+  });
+
+  function refresh() {
+    stats();
+    if (handle) {
+      if (handle.state) showPointer(handle.state.pointer, handle.state);
+      handle.redraw();
+    }
+  }
+
+  pointerOut.set('switch to stage 1 and point at the picture');
+  stats();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hot reload: swapping code while the game keeps running · Game Dev Daily</title>
+<meta name="description" content="How engines swap in new code while the game runs, why state survives only when it lives apart from the code, and what Godot and Unity keep or lose.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-13">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+<style>
+  .hr-file {
+    display: grid;
+    gap: 6px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--line);
+    font-size: 0.875rem;
+  }
+  .hr-file label { font-weight: 600; color: var(--ink); }
+  .hr-file textarea {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 7.5rem;
+    resize: vertical;
+  }
+  .hr-file textarea:focus-visible { outline: 2px solid var(--topic); outline-offset: 1px; }
+  .hr-file .hr-hint { color: var(--ink-2); margin: 0; }
+</style>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Hot reload: swapping code while the game keeps running</h1>
+  <p class="lede">How engines swap in new code while the game runs, why state survives only when it lives apart from the code, and what Godot and Unity keep or lose.</p>
+</header>
+
+<section data-section="hook">
+  <p>You are tuning a jump in the boss room, four minutes into the level. Each change to the gravity number means stop, edit, start, walk back to the boss, jump. Thirty seconds of testing costs four minutes of travel.</p>
+  <p>Hot reload removes the walk back. It also has rules, and when you do not know them you end up chasing bugs that a clean restart would never show.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Swap the code, keep the data</h2>
+  <p><dfn>Hot reload</dfn> means replacing code or data in a running program without restarting it. A running game has two parts:</p>
+  <ul>
+    <li><strong>Code</strong>: the functions, such as "add gravity to the velocity".</li>
+    <li><strong>State</strong>: the values in memory right now, such as each object's position, velocity, health and timers.</li>
+  </ul>
+  <p>A restart throws both away and rebuilds the state from scratch. A hot reload replaces the code and keeps the state, so the next frame runs your new function on the same objects at the same moment of the fight.</p>
+  <p>The order of events is the same everywhere:</p>
+  <ol>
+    <li>You save a file. The editor, or a file watcher (code that checks whether a file has changed), notices.</li>
+    <li>The engine waits for a <dfn>safe point</dfn>, normally between two frames. It never swaps a function while that function is running.</li>
+    <li>It compiles the new code. If that fails, the old code keeps running and nothing else happens.</li>
+    <li>It hands the existing state to the new code, usually by matching names: the old <code>velocity</code> becomes the new <code>velocity</code>.</li>
+    <li>The next frame runs new code on old data.</li>
+  </ol>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 250" role="img" aria-label="A timeline of six frames. The code lane switches from version 1 to version 2 at a reload point between frames three and four, while the state lane continues as one unbroken bar across all six frames.">
+      <text class="d-text" x="16" y="56">Frames</text>
+      <text class="d-text" x="16" y="116">Code</text>
+      <text class="d-text" x="16" y="176">State</text>
+
+      <rect class="d-box" x="100" y="36" width="70" height="30" rx="6"/>
+      <rect class="d-box" x="180" y="36" width="70" height="30" rx="6"/>
+      <rect class="d-box" x="260" y="36" width="70" height="30" rx="6"/>
+      <rect class="d-box" x="370" y="36" width="70" height="30" rx="6"/>
+      <rect class="d-box" x="450" y="36" width="70" height="30" rx="6"/>
+      <rect class="d-box" x="530" y="36" width="70" height="30" rx="6"/>
+      <text class="d-label" x="135" y="56" text-anchor="middle">1</text>
+      <text class="d-label" x="215" y="56" text-anchor="middle">2</text>
+      <text class="d-label" x="295" y="56" text-anchor="middle">3</text>
+      <text class="d-label" x="405" y="56" text-anchor="middle">4</text>
+      <text class="d-label" x="485" y="56" text-anchor="middle">5</text>
+      <text class="d-label" x="565" y="56" text-anchor="middle">6</text>
+
+      <rect class="d-fill" x="100" y="94" width="230" height="36" rx="6"/>
+      <text class="d-text d-mono" x="215" y="117" text-anchor="middle">v1: vy + 400 * dt</text>
+      <rect class="d-accent-soft" x="370" y="94" width="230" height="36" rx="6"/>
+      <text class="d-text d-mono" x="485" y="117" text-anchor="middle">v2: vy + 100 * dt</text>
+
+      <rect class="d-box" x="100" y="154" width="500" height="36" rx="6"/>
+      <text class="d-text" x="225" y="177" text-anchor="middle">x, y, vx, vy, bounces</text>
+      <text class="d-text" x="485" y="177" text-anchor="middle">one unbroken copy</text>
+
+      <path class="d-accent d-dash" d="M350 24 V204"/>
+      <text class="d-label" x="350" y="18" text-anchor="middle">file saved</text>
+      <text class="d-muted" x="350" y="224" text-anchor="middle">swap at the safe point between frames 3 and 4</text>
+      <text class="d-muted" x="350" y="242" text-anchor="middle">compile, hand over state by name, carry on</text>
+    </svg>
+    <figcaption>The code lane changes at the reload; the state lane does not. A restart would cut both lanes and rebuild the state from the start values.</figcaption>
+  </figure>
+
+  <h2>What cannot survive</h2>
+  <p>Hot reload keeps values. It cannot keep things that the old code already did, or values the new code no longer recognises:</p>
+  <ul>
+    <li><strong>Setup that already ran.</strong> <code>love.load</code>, <code>_ready</code> and <code>Start</code> ran once, when the objects were created. Change a starting speed and the running objects ignore it, because their speed is now state.</li>
+    <li><strong>Renamed variables.</strong> State is matched by name. Rename <code>vel</code> to <code>velocity</code> and the engine sees a new, empty variable.</li>
+    <li><strong>Stored references to old functions.</strong> If something saved a pointer to the old function, such as a callback, it keeps calling the old one.</li>
+    <li><strong>Code that is half-way through</strong>, such as a suspended coroutine. Engines handle this case differently; restart after changing one.</li>
+  </ul>
+
+  <h2>What each engine does</h2>
+  <p><strong>Godot 4</strong> reloads GDScript one script at a time. Run the game from the editor with <em>Debug &gt; Synchronize Script Changes</em> turned on, save a script, and the running game recompiles it. Existing instances keep their member variables, matched by name, and <code>_ready</code> does not run again. One surprise, checked in the Godot 4.3 source: a variable you <em>add</em> during the session starts as <code>null</code>, because initialisers do not run for existing objects.</p>
+  <p><strong>Unity</strong> compiles C# into assemblies that live in a <dfn>scripting domain</dfn>. Changing code means a <dfn>domain reload</dfn>: Unity saves every object's state with its serializer, unloads all code and static data, loads the new assemblies and restores the state. Whatever the serializer can store survives, and during a reload that includes private fields, even without <code>[SerializeField]</code>. The table below lists what is lost. <code>Awake</code> and <code>Start</code> do not run again. The <em>Script Changes While Playing</em> setting in Preferences decides whether this happens during Play mode, waits until you stop, or stops Play mode for you.</p>
+
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>On reload</th><th>Kept</th><th>Lost or reset</th><th>Runs again</th></tr></thead>
+    <tbody>
+      <tr><td>Lua (this lesson's code)</td><td>Everything in <code>main.lua</code></td><td>Nothing, but saved references to old functions stay old</td><td>The top level of <code>rules.lua</code></td></tr>
+      <tr><td>Godot 4, GDScript</td><td>Member variables, matched by name</td><td>Newly added variables start as <code>null</code></td><td>Nothing</td></tr>
+      <tr><td>Unity, domain reload</td><td>Serializable fields, private ones included</td><td>Statics, <code>Dictionary</code>, <code>[NonSerialized]</code></td><td><code>OnDisable</code>, then <code>OnEnable</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="callout">
+    <p class="callout-title">The trade-off</p>
+    <p>Godot's reload is quick, per script, and keeps almost everything, with quirks at the edges. Unity's reload is all or nothing and slows as a project grows, but follows one clear rule: if the serializer can store it, it survives. Rebuild caches in <code>OnEnable</code>.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Four orbs bounce in a box. The text box is the body of <code>rules.step(o, dt, t)</code>, the one function that hot reloads. Change <code>400</code> to <code>100</code> and stop typing: the code reloads and the orbs carry on from where they were. Trails drawn in the accent colour ran on the current version; grey trails ran on older ones.</p>
+  <p>Now load the <strong>Orbit</strong> example while <strong>Keep all state</strong> is selected. The orbs keep the high speeds that gravity gave them, so the orbits are wild. Switch to <strong>Restart the scene</strong> and load Orbit again: same code, neat ellipses. Then load <strong>Typo</strong>, which is missing a bracket, and watch the reload get rejected while the old code keeps running.</p>
+
+  <figure class="demo wide" data-demo="hot-reload">
+    <canvas id="hot-reload"></canvas>
+    <div class="hr-file">
+      <label for="hr-text">rules.lua, the body of rules.step(o, dt, t)</label>
+      <textarea id="hr-text" spellcheck="false" autocomplete="off" autocapitalize="off" rows="5"></textarea>
+      <p class="hr-hint">You can use o.x, o.y, o.vx, o.vy, dt, t, numbers, + - * / ^, brackets and math.sin, math.cos, math.abs, math.sqrt, math.min, math.max. Lines starting with -- are comments. Ctrl+Enter reloads at once.</p>
+    </div>
+    <div class="demo-controls"></div>
+    <figcaption>"Keep saved fields" models Unity: positions, velocities and bounce counts survive, but the trails (a cache) and the clock <code>t</code> (a static) are reset. The model leaves out compile time, scripts that depend on each other, and changes to which variables exist.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>LÖVE has no built-in hot reload, so the Lua version builds one. State lives in <code>main.lua</code>; the rule lives in <code>rules.lua</code>, which is reloaded when its modification time changes. A file that fails to load is rejected. <code>rules.step</code> is looked up every frame, never stored, so the newest version always runs.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- main.lua: all the state lives here and survives every reload</span>
+local W, H, R = 360, 240, 10
+local KEEP_STATE = true                <span class="c">-- false: restart the scene on every reload</span>
+local orbs, t = {}, 0
+local rules = { step = function() end }
+local stamp, sinceCheck = nil, 0
+
+local function reset()
+  t = 0
+  local speeds = { 80, -60, 120, -100 }
+  for i = 1, 4 do
+    orbs[i] = { x = 60 + 80 * (i - 1), y = 60, vx = speeds[i], vy = 0, bounces = 0 }
+  end
+end
+
+local function reload()
+  local ok, chunk = pcall(love.filesystem.load, "rules.lua")
+  local ran, newRules = false, nil
+  if ok and chunk then ran, newRules = pcall(chunk) end
+  if not ran or type(newRules) ~= "table" then
+    print("reload rejected, the old rules keep running")
+    return
+  end
+<span class="k">  rules = newRules                     -- swap the code, keep the orbs</span>
+  if not KEEP_STATE then reset() end
+end
+
+local function bounce(o)
+  if (o.x &lt; R and o.vx &lt; 0) or (o.x &gt; W - R and o.vx &gt; 0) then
+    o.vx = -o.vx
+    o.bounces = o.bounces + 1
+  end
+  if (o.y &lt; R and o.vy &lt; 0) or (o.y &gt; H - R and o.vy &gt; 0) then
+    o.vy = -o.vy
+    o.bounces = o.bounces + 1
+  end
+  o.x = math.max(R, math.min(W - R, o.x))
+  o.y = math.max(R, math.min(H - R, o.y))
+end
+
+function love.load()
+  reset()
+  reload()
+  local info = love.filesystem.getInfo("rules.lua")
+  stamp = info and info.modtime
+end
+
+function love.update(dt)
+  sinceCheck = sinceCheck + dt
+  if sinceCheck &gt;= 0.5 then           <span class="c">-- the safe point: before this frame's update</span>
+    sinceCheck = 0
+    local info = love.filesystem.getInfo("rules.lua")
+    if info and info.modtime ~= stamp then
+      stamp = info.modtime
+      reload()
+    end
+  end
+  t = t + dt
+  for _, o in ipairs(orbs) do
+<span class="k">    rules.step(o, dt, t)               -- looked up every frame, never stored</span>
+    o.x = o.x + o.vx * dt
+    o.y = o.y + o.vy * dt
+    bounce(o)
+  end
+end
+
+function love.draw()
+  for _, o in ipairs(orbs) do
+    love.graphics.circle("fill", o.x, o.y, R)
+  end
+end
+
+<span class="c">-- rules.lua: edit this and save while the game runs</span>
+local rules = {}
+
+function rules.step(o, dt, t)
+  o.vy = o.vy + 400 * dt
+end
+
+return rules</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. Attach to a Node2D and run the scene from the editor.
+# With Debug &gt; Synchronize Script Changes on, edit the line in step() and save.</span>
+extends Node2D
+
+const W := 360.0
+const H := 240.0
+const R := 10.0
+
+<span class="k">var pos: Array[Vector2] = []    # member variables: kept by name across a reload
+var vel: Array[Vector2] = []</span>
+var bounces := 0
+var t := 0.0
+
+func _ready() -&gt; void:          <span class="c"># runs once; a reload does not run it again</span>
+    var speeds := [80.0, -60.0, 120.0, -100.0]
+    for i in 4:
+        pos.append(Vector2(60.0 + 80.0 * i, 60.0))
+        vel.append(Vector2(speeds[i], 0.0))
+
+func step(i: int, delta: float) -&gt; void:
+    vel[i].y += 400.0 * delta   <span class="c"># edit me, then save</span>
+
+func _process(delta: float) -&gt; void:
+    t += delta
+    for i in pos.size():
+        step(i, delta)
+        pos[i] += vel[i] * delta
+        bounce(i)
+    queue_redraw()
+
+func bounce(i: int) -&gt; void:
+    var p := pos[i]
+    var v := vel[i]
+    if (p.x &lt; R and v.x &lt; 0.0) or (p.x &gt; W - R and v.x &gt; 0.0):
+        v.x = -v.x
+        bounces += 1
+    if (p.y &lt; R and v.y &lt; 0.0) or (p.y &gt; H - R and v.y &gt; 0.0):
+        v.y = -v.y
+        bounces += 1
+    pos[i] = p.clamp(Vector2(R, R), Vector2(W - R, H - R))
+    vel[i] = v
+
+func _draw() -&gt; void:
+    for p in pos:
+        draw_circle(p, R, Color.ORANGE)</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 or 2022 LTS. Add to an empty GameObject and press Play.
+// Set Preferences &gt; General &gt; Script Changes While Playing to
+// "Recompile And Continue Playing", then edit Step() and save.
+// Unity's y axis points up and works in metres, so the numbers are
+// divided by 100, gravity is negative and the orbs start at y = 1.8.</span>
+using System.Collections.Generic;
+using UnityEngine;
+
+public class HotReloadOrbs : MonoBehaviour
+{
+    const float W = 3.6f, H = 2.4f, R = 0.1f;
+
+<span class="k">    [SerializeField] Vector2[] pos;                      // kept: serialized
+    Vector2[] vel;                                       // kept: private, but serializable
+    int bounces;                                         // kept
+    static float t;                                      // lost: statics are never restored
+    [System.NonSerialized] List&lt;Vector2&gt; trail = new();  // lost: comes back empty</span>
+
+    void Start()                                         <span class="c">// not called again after a reload</span>
+    {
+        float[] speeds = { 0.8f, -0.6f, 1.2f, -1.0f };
+        pos = new Vector2[4];
+        vel = new Vector2[4];
+        for (int i = 0; i &lt; 4; i++)
+        {
+            pos[i] = new Vector2(0.6f + 0.8f * i, 1.8f);
+            vel[i] = new Vector2(speeds[i], 0f);
+        }
+    }
+
+    void OnEnable()                                      <span class="c">// runs again after a reload</span>
+    {
+        Debug.Log($"Enabled: t = {t}, bounces = {bounces}, trail = {trail.Count}");
+    }
+
+    void Step(ref Vector2 v, float dt)
+    {
+        v.y -= 4f * dt;                                  <span class="c">// edit me, then save</span>
+    }
+
+    void Update()
+    {
+        if (pos == null) return;
+        float dt = Time.deltaTime;
+        t += dt;
+        for (int i = 0; i &lt; pos.Length; i++)
+        {
+            Step(ref vel[i], dt);
+            pos[i] += vel[i] * dt;
+            Bounce(i);
+        }
+        trail.Add(pos[0]);
+        if (trail.Count &gt; 60) trail.RemoveAt(0);
+    }
+
+    void Bounce(int i)
+    {
+        Vector2 p = pos[i], v = vel[i];
+        if ((p.x &lt; R &amp;&amp; v.x &lt; 0) || (p.x &gt; W - R &amp;&amp; v.x &gt; 0)) { v.x = -v.x; bounces++; }
+        if ((p.y &lt; R &amp;&amp; v.y &lt; 0) || (p.y &gt; H - R &amp;&amp; v.y &gt; 0)) { v.y = -v.y; bounces++; }
+        pos[i] = new Vector2(Mathf.Clamp(p.x, R, W - R), Mathf.Clamp(p.y, R, H - R));
+        vel[i] = v;
+    }
+
+    void OnDrawGizmos()                                  <span class="c">// watch it in the Scene view</span>
+    {
+        if (pos == null) return;
+        foreach (Vector2 p in pos) Gizmos.DrawSphere(p, R);
+        for (int i = 1; i &lt; trail.Count; i++) Gizmos.DrawLine(trail[i - 1], trail[i]);
+    }
+}</code></pre>
+  </div>
+  <p>Modification times are often stored in whole seconds, so two saves within one second can look like one; save again if a change does not appear. In Unity, watch the Console: after a reload <code>OnEnable</code> reports the kept bounce count, while <code>t</code> is 0 and the trail is empty.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Changing a start value and seeing nothing.</strong> Values set in <code>love.load</code>, <code>_ready</code> or <code>Start</code> are already state. Hot reload changes behaviour, not history. Restart, or change the rule that uses the value.</li>
+    <li><strong>Holding on to old functions.</strong> In Lua, <code>local step = rules.step</code> at the top of a file keeps the old function forever. The same happens with any callback registered once at start-up. Look functions up when you call them, or register them again after a reload.</li>
+    <li><strong>Trusting a state no restart can produce.</strong> After ten reloads your objects may hold values a fresh start never gives them, like the wild orbits in the demo. Confirm fixes from a clean start.</li>
+    <li><strong>Static state in Unity.</strong> Statics are wiped by a domain reload. Projects that turn domain reload off in the Enter Play Mode options, to start Play faster, get the opposite: statics keep their values from the previous session. Reset them in a static method marked <code>[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]</code>.</li>
+    <li><strong>Letting a typo crash the game.</strong> A reload system must reject broken code and keep the old version, as the Lua code does with <code>pcall</code>. Unity keeps the old assemblies loaded while there are compile errors.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Unreal Engine's Live Coding patches compiled C++ into a running editor session, so even compiled languages get hot reload. In the LÖVE community, libraries such as rxi's <em>lurker</em> watch your Lua files and swap changed modules into the running game with the same "replace the functions, keep the tables" idea as this lesson.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Pick one tuning rule you keep restarting to test, such as jump gravity. Move it into its own small function. In LÖVE, put it in a module and reload it as in the code above; in Godot, turn on Synchronize Script Changes; in Unity, choose Recompile And Continue Playing. Play to the spot where the rule matters and change the number five times without restarting. Then change a value that is set at start-up and explain in one sentence why nothing happened. You are done when you can predict, before saving, whether a change will show up.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Hot reload swaps code and keeps state, at a safe point between frames.</li>
+    <li>State is handed over by name. Renamed or newly added variables do not carry their values.</li>
+    <li>Start-up code does not run again, so start values do not change for objects that already exist.</li>
+    <li>Godot keeps member variables of existing instances; Unity keeps what its serializer can store and wipes statics.</li>
+    <li>Reloaded state can be impossible state. Confirm fixes from a clean start.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we make invisible state visible with debugging tools: debug drawing, log levels and an in-game console.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Godot Engine source code at the 4.3-stable tag: <a href="https://raw.githubusercontent.com/godotengine/godot/4.3-stable/modules/gdscript/gdscript.cpp">modules/gdscript/gdscript.cpp</a> (functions <code>reload_scripts</code> and <code>reload_members</code>) and <a href="https://raw.githubusercontent.com/godotengine/godot/4.3-stable/core/debugger/remote_debugger.cpp">core/debugger/remote_debugger.cpp</a> (how a running game receives a reload).</li>
+    <li>Godot Engine documentation, <cite>Overview of debugging tools</cite>, which describes the Debug menu options.</li>
+    <li>Unity Technologies, <cite>How Unity uses serialization</cite> in the Unity Manual, section on hot reloading, and the Scripting API page <cite>MonoBehaviour.OnDisable</cite>.</li>
+    <li>Unity Technologies, the Unity Manual pages on Enter Play Mode options and domain reloading.</li>
+    <li>LÖVE wiki, <cite>love.filesystem.load</cite> and <cite>love.filesystem.getInfo</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var MONO = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+  // Same numbers as the Lua code.
+  var W = 360, H = 240, R = 10;
+  var START_VX = [80, -60, 120, -100];
+  var TRAIL_EVERY = 0.05, TRAIL_MAX = 60;
+  var HEAD = '-- body of rules.step(o, dt, t)\n';
+
+  var EXAMPLES = {
+    gravity: HEAD + 'o.vy = o.vy + 400 * dt',
+    moon: HEAD + 'o.vy = o.vy + 100 * dt',
+    wind: HEAD + 'o.vy = o.vy + 400 * dt\no.vx = o.vx + 150 * dt',
+    drag: HEAD + 'o.vy = o.vy + 400 * dt\no.vx = o.vx * (1 - 0.8 * dt)\no.vy = o.vy * (1 - 0.8 * dt)',
+    orbit: HEAD + 'o.vx = o.vx - (o.x - 180) * 2 * dt\no.vy = o.vy - (o.y - 120) * 2 * dt',
+    sway: HEAD + 'o.vy = o.vy + 400 * dt\no.vx = o.vx + math.sin(t * 2) * 300 * dt',
+    typo: HEAD + 'o.vy = o.vy + 400 * dt\no.vx = o.vx * (1 - 0.8 * dt'
+  };
+
+  // ------------------------------------------------------------------ a tiny rule compiler
+  // Accepts lines of the form  o.vy = <expression>  in Lua syntax. Never uses eval.
+  var READ = { 'o.x': 1, 'o.y': 1, 'o.vx': 1, 'o.vy': 1, 'o.bounces': 1, 'dt': 1, 't': 1 };
+  var WRITE = { 'o.x': 1, 'o.y': 1, 'o.vx': 1, 'o.vy': 1 };
+  var FUNCS = {
+    'math.sin': Math.sin, 'math.cos': Math.cos, 'math.abs': Math.abs,
+    'math.sqrt': Math.sqrt, 'math.min': Math.min, 'math.max': Math.max
+  };
+
+  function fail(n, msg) { return new Error('line ' + n + ': ' + msg); }
+  function describe(tk) {
+    if (tk.t === 'num') return 'number ' + tk.v;
+    if (tk.t === 'name') return '"' + tk.v + '"';
+    return '"' + tk.t + '"';
+  }
+
+  function tokenize(line, n) {
+    var tokens = [], i = 0, m, rest, ch;
+    while (i < line.length) {
+      ch = line.charAt(i);
+      if (ch === ' ' || ch === '\t' || ch === '\r') { i += 1; continue; }
+      if (ch === '-' && line.charAt(i + 1) === '-') break;      // Lua comment
+      rest = line.slice(i);
+      m = /^(\d+\.?\d*|\.\d+)/.exec(rest);
+      if (m) { tokens.push({ t: 'num', v: parseFloat(m[1]) }); i += m[1].length; continue; }
+      m = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*/.exec(rest);
+      if (m) { tokens.push({ t: 'name', v: m[0] }); i += m[0].length; continue; }
+      if ('+-*/^(),='.indexOf(ch) >= 0) { tokens.push({ t: ch }); i += 1; continue; }
+      throw fail(n, 'unexpected "' + ch + '"');
+    }
+    return tokens;
+  }
+
+  function bin(op, a, b) {
+    if (op === '+') return function (e) { return a(e) + b(e); };
+    if (op === '-') return function (e) { return a(e) - b(e); };
+    if (op === '*') return function (e) { return a(e) * b(e); };
+    if (op === '/') return function (e) { return a(e) / b(e); };
+    return function (e) { return Math.pow(a(e), b(e)); };
+  }
+
+  function reader(name) {
+    if (name.indexOf('o.') === 0) {
+      var field = name.slice(2);
+      return function (e) { return e.o[field]; };
+    }
+    return function (e) { return e[name]; };
+  }
+
+  function parseLine(tokens, n) {
+    var p = 0;
+    function peek() { return tokens[p]; }
+    function next() { var tk = tokens[p]; p += 1; return tk; }
+    function is(type) { return p < tokens.length && tokens[p].t === type; }
+    function expect(type) {
+      var tk = next();
+      if (!tk) throw fail(n, 'expected "' + type + '" at the end of the line');
+      if (tk.t !== type) throw fail(n, 'expected "' + type + '" but found ' + describe(tk));
+      return tk;
+    }
+    function expr() {
+      var left = term();
+      while (is('+') || is('-')) {
+        var op = next().t;
+        left = bin(op, left, term());
+      }
+      return left;
+    }
+    function term() {
+      var left = unary();
+      while (is('*') || is('/')) {
+        var op = next().t;
+        left = bin(op, left, unary());
+      }
+      return left;
+    }
+    function unary() {
+      if (is('-')) {
+        next();
+        var a = unary();
+        return function (e) { return -a(e); };
+      }
+      return power();
+    }
+    function power() {
+      var base = atom();
+      if (is('^')) { next(); return bin('^', base, unary()); }
+      return base;
+    }
+    function atom() {
+      var tk = next();
+      if (!tk) throw fail(n, 'the expression ends too early');
+      if (tk.t === 'num') { var v = tk.v; return function () { return v; }; }
+      if (tk.t === '(') { var inner = expr(); expect(')'); return inner; }
+      if (tk.t === 'name') {
+        if (tk.v === 'math.pi') return function () { return Math.PI; };
+        if (FUNCS.hasOwnProperty(tk.v)) {
+          var fn = FUNCS[tk.v];
+          expect('(');
+          var args = [expr()];
+          while (is(',')) { next(); args.push(expr()); }
+          expect(')');
+          return function (e) {
+            var vals = [];
+            for (var k = 0; k < args.length; k++) vals.push(args[k](e));
+            return fn.apply(null, vals);
+          };
+        }
+        if (READ.hasOwnProperty(tk.v)) return reader(tk.v);
+        throw fail(n, 'unknown name "' + tk.v + '"');
+      }
+      throw fail(n, 'unexpected ' + describe(tk));
+    }
+
+    var target = next();
+    if (!target || target.t !== 'name') throw fail(n, 'a line must look like o.vy = ...');
+    if (!WRITE.hasOwnProperty(target.v)) throw fail(n, 'cannot assign to "' + target.v + '", use o.x, o.y, o.vx or o.vy');
+    expect('=');
+    var value = expr();
+    if (p < tokens.length) throw fail(n, 'unexpected ' + describe(peek()) + ' after the expression');
+    var field = target.v.slice(2);
+    return function (e) { e.o[field] = value(e); };
+  }
+
+  function compile(text) {
+    var lines = text.split('\n'), steps = [];
+    for (var i = 0; i < lines.length; i++) {
+      var tokens = tokenize(lines[i], i + 1);
+      if (tokens.length) steps.push(parseLine(tokens, i + 1));
+    }
+    return function (e) {
+      for (var k = 0; k < steps.length; k++) steps[k](e);
+    };
+  }
+
+  // ------------------------------------------------------------------ the running game
+  var rule = compile(EXAMPLES.gravity);
+  var version = 1;
+  var orbs = [], clock = 0, trailTimer = 0;
+  var status = { ok: true, text: 'v1 running' };
+  var flash = 0, flashOk = true;
+  var warning = '';
+  var demo = null;
+
+  function reset() {
+    clock = 0;
+    trailTimer = 0;
+    orbs = [];
+    for (var i = 0; i < 4; i++) {
+      orbs.push({ x: 60 + 80 * i, y: 60, vx: START_VX[i], vy: 0, bounces: 0, trail: [] });
+    }
+    warning = '';
+  }
+  reset();
+
+  function bounce(o) {
+    if ((o.x < R && o.vx < 0) || (o.x > W - R && o.vx > 0)) { o.vx = -o.vx; o.bounces += 1; }
+    if ((o.y < R && o.vy < 0) || (o.y > H - R && o.vy > 0)) { o.vy = -o.vy; o.bounces += 1; }
+    o.x = Math.max(R, Math.min(W - R, o.x));
+    o.y = Math.max(R, Math.min(H - R, o.y));
+  }
+
+  function totalBounces() {
+    var b = 0;
+    for (var i = 0; i < orbs.length; i++) b += orbs[i].bounces;
+    return b;
+  }
+
+  // ------------------------------------------------------------------ controls
+  var textEl = document.getElementById('hr-text');
+  textEl.value = EXAMPLES.gravity;
+
+  var ui = DemoKit.controls('[data-demo="hot-reload"]');
+  var modeIn = ui.select({
+    label: 'On reload',
+    value: 'keep',
+    options: [
+      { value: 'keep', label: 'Keep all state (Godot-like)' },
+      { value: 'saved', label: 'Keep saved fields (Unity-like)' },
+      { value: 'restart', label: 'Restart the scene' }
+    ]
+  });
+  ui.select({
+    label: 'Load an example (saves the file)',
+    value: 'gravity',
+    options: [
+      { value: 'gravity', label: 'Gravity 400' },
+      { value: 'moon', label: 'Moon gravity 100' },
+      { value: 'wind', label: 'Gravity and wind' },
+      { value: 'drag', label: 'Gravity and air drag' },
+      { value: 'orbit', label: 'Orbit the centre' },
+      { value: 'sway', label: 'Sway with the clock t' },
+      { value: 'typo', label: 'Typo (missing bracket)' }
+    ],
+    onChange: function (v) {
+      textEl.value = EXAMPLES[v];
+      reload();
+    }
+  });
+  var autoIn = ui.toggle({ label: 'Reload when I stop typing', value: true });
+  ui.button({ label: 'Save file (reload now)', onClick: function () { reload(); } });
+  ui.button({ label: 'Stop and play again', onClick: function () {
+    reset();
+    status = { ok: true, text: 'restarted, v' + version + ' running' };
+    lastOut.set('Scene restarted from the start values with v' + version + '.');
+    if (demo) demo.redraw();
+  } });
+  var lastOut = ui.readout({ label: 'Last reload' });
+  lastOut.set('none yet, v1 running');
+
+  var timer = null;
+  textEl.addEventListener('input', function () {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (autoIn.value) timer = setTimeout(function () { timer = null; reload(); }, 700);
+  });
+  textEl.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+      ev.preventDefault();
+      reload();
+    }
+  });
+
+  function reload() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    var nextRule;
+    try {
+      nextRule = compile(textEl.value);
+    } catch (e) {
+      status = { ok: false, text: 'reload rejected, v' + version + ' still running' };
+      lastOut.set('Rejected: ' + e.message + '. The old code v' + version + ' keeps running.');
+      flash = 1.2; flashOk = false;
+      if (demo) demo.redraw();
+      return;
+    }
+    // The swap happens here, between two frames: update() is never running at this moment.
+    rule = nextRule;
+    version += 1;
+    warning = '';
+    var mode = modeIn.value;
+    if (mode === 'restart') {
+      reset();
+      status = { ok: true, text: 'v' + version + ' applied, scene restarted' };
+      lastOut.set('v' + version + ' applied. Scene restarted: all state back to the start values.');
+    } else if (mode === 'saved') {
+      for (var i = 0; i < orbs.length; i++) orbs[i].trail = [];
+      clock = 0;
+      status = { ok: true, text: 'v' + version + ' applied, saved fields kept' };
+      lastOut.set('v' + version + ' applied. Kept positions, velocities and bounces; lost the trails (a cache) and the clock t (a static).');
+    } else {
+      status = { ok: true, text: 'v' + version + ' applied, all state kept' };
+      lastOut.set('v' + version + ' applied. Kept everything: positions, velocities, bounces, trails and the clock t.');
+    }
+    flash = 1.2; flashOk = true;
+    if (demo) demo.redraw();
+  }
+
+  // ------------------------------------------------------------------ drawing helpers
+  function fit(ctx, text, maxW) {
+    if (maxW <= 0) return '';
+    if (ctx.measureText(text).width <= maxW) return text;
+    var s = text;
+    while (s.length > 1 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+    return s + '…';
+  }
+
+  function layout(s) {
+    var top = 28, bottom = 46;
+    var scale = Math.min((s.width - 16) / W, (s.height - top - bottom) / H);
+    if (scale <= 0) scale = 0.1;
+    var ox = (s.width - W * scale) / 2;
+    var oy = top + (s.height - top - bottom - H * scale) / 2;
+    return { scale: scale, ox: ox, oy: oy, top: top, bottom: bottom };
+  }
+
+  demo = DemoKit.canvas('#hot-reload', {
+    height: 340,
+    label: 'Four orbs bounce in a box, leaving trails. The rule that moves them is the text in the box below the canvas. Trails from the current code version are drawn in the accent colour and older ones in grey. A status line shows whether the last reload was applied or rejected.',
+    update: function (dt) {
+      clock += dt;
+      var env = { o: null, dt: dt, t: clock };
+      var bad = false;
+      for (var i = 0; i < orbs.length; i++) {
+        var o = orbs[i];
+        env.o = o;
+        rule(env);
+        if (!isFinite(o.vx)) { o.vx = 0; bad = true; }
+        if (!isFinite(o.vy)) { o.vy = 0; bad = true; }
+        if (!isFinite(o.x)) { o.x = W / 2; bad = true; }
+        if (!isFinite(o.y)) { o.y = H / 2; bad = true; }
+        o.x += o.vx * dt;
+        o.y += o.vy * dt;
+        bounce(o);
+      }
+      if (bad) warning = 'the rule made a value that is not a number; the demo reset it';
+      trailTimer += dt;
+      if (trailTimer >= TRAIL_EVERY) {
+        trailTimer = 0;
+        for (var j = 0; j < orbs.length; j++) {
+          var tr = orbs[j].trail;
+          tr.push({ x: orbs[j].x, y: orbs[j].y, v: version });
+          if (tr.length > TRAIL_MAX) tr.shift();
+        }
+      }
+      flash = Math.max(0, flash - dt);
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var L = layout(s);
+      var i, j, o;
+
+      // Header.
+      ctx.textBaseline = 'alphabetic';
+      ctx.font = BOLD;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = c.ink;
+      ctx.fillText('rules.lua v' + version, 8, 19);
+      ctx.font = MONO;
+      ctx.textAlign = 'right';
+      ctx.fillStyle = c.ink2;
+      ctx.fillText('t = ' + clock.toFixed(1) + ' s  bounces ' + totalBounces(), s.width - 8, 19);
+
+      // World box.
+      var bw = W * L.scale, bh = H * L.scale;
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(L.ox, L.oy, bw, bh);
+      ctx.strokeStyle = c.ink3;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(L.ox + 0.5, L.oy + 0.5, bw - 1, bh - 1);
+
+      // Trails: accent for the current version, grey for older versions.
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      for (i = 0; i < orbs.length; i++) {
+        var tr = orbs[i].trail;
+        for (j = 1; j < tr.length; j++) {
+          ctx.strokeStyle = tr[j].v === version ? c.topic : c.ink3;
+          ctx.globalAlpha = 0.25 + 0.6 * (j / tr.length);
+          ctx.beginPath();
+          ctx.moveTo(L.ox + tr[j - 1].x * L.scale, L.oy + tr[j - 1].y * L.scale);
+          ctx.lineTo(L.ox + tr[j].x * L.scale, L.oy + tr[j].y * L.scale);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      // Orbs.
+      for (i = 0; i < orbs.length; i++) {
+        o = orbs[i];
+        ctx.beginPath();
+        ctx.arc(L.ox + o.x * L.scale, L.oy + o.y * L.scale, Math.max(4, R * L.scale), 0, Math.PI * 2);
+        ctx.fillStyle = c.topic;
+        ctx.fill();
+        ctx.strokeStyle = c.ink;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+
+      // Reload flash around the box.
+      if (flash > 0) {
+        ctx.globalAlpha = Math.min(1, flash);
+        ctx.strokeStyle = flashOk ? c.good : c.bad;
+        ctx.lineWidth = 3;
+        ctx.strokeRect(L.ox - 2, L.oy - 2, bw + 4, bh + 4);
+        ctx.globalAlpha = 1;
+      }
+
+      // Status lines, left of the Pause button corner.
+      var maxW = s.width - 100;
+      var y1 = s.height - L.bottom + 18;
+      ctx.textAlign = 'left';
+      ctx.font = FONT;
+      ctx.fillStyle = status.ok ? c.good : c.bad;
+      ctx.fillText(fit(ctx, status.text, maxW), 8, y1);
+      if (warning) {
+        ctx.fillStyle = c.warn;
+        ctx.fillText(fit(ctx, warning, maxW), 8, y1 + 18);
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>
