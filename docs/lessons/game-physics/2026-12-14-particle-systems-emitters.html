@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Particle systems: emit, move, recycle · Game Dev Daily</title>
+<meta name="description" content="How to build sparks and debris from thousands of tiny short-lived bodies: a steady emission rate, a cheap update step and a pool that recycles dead particles.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-12-14">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="11">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Particle systems: emit, move, recycle</h1>
+  <p class="lede">How to build sparks and debris from thousands of tiny short-lived bodies: a steady emission rate, a cheap update step and a pool that recycles dead particles.</p>
+</header>
+
+<section data-section="hook">
+  <p>You set your spark emitter to 50 particles per second and nothing comes out. You raise it to 100 and it looks thinner than it should. You leave the game running for ten minutes and the frame rate slowly sinks, because every spark ever made is still being created and thrown away.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A particle is a body with an expiry date</h2>
+  <p>A <dfn>particle</dfn> is a point with a position, a velocity, an age and a lifetime. It has no size or rotation and never collides with other particles, so thousands of them cost only a few additions each per step.</p>
+  <p>A <dfn>particle system</dfn> has three jobs, done once per fixed step:</p>
+  <ol>
+    <li><strong>Emit.</strong> Create the right number of new particles at the <dfn>emitter</dfn>, the point they come from.</li>
+    <li><strong>Update.</strong> Move every living particle and add one step to its age.</li>
+    <li><strong>Recycle.</strong> Remove particles whose age has passed their lifetime, without making garbage.</li>
+  </ol>
+  <p>Realism is not the goal. Game sparks only need to fly up, slow down, fall and fade in a way that reads as sparks at a glance.</p>
+
+  <h3>Job 1: emit at a steady rate</h3>
+  <p>The emission rate is in particles per second. The obvious code turns it into particles per step and rounds down:</p>
+<pre><code>local n = math.floor(RATE * dt)   <span class="c">-- the bug</span></code></pre>
+  <p>With a step of 1/60 s and a rate of 50, that is <code>floor(0.83)</code>, which is 0. The emitter never fires. At a rate of 100 it is <code>floor(1.67)</code>, which is 1, so you get 60 particles per second instead of 100. The fraction is thrown away every step.</p>
+  <p>The fix is the same idea as the accumulator in a fixed timestep. Keep a number called <code>owed</code>, the particles you owe but have not made yet. Each step, add <code>RATE * dt</code> to it, then spawn one particle for every whole one and keep the fraction:</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Step (rate 50, dt 1/60 s)</th><th class="num">1</th><th class="num">2</th><th class="num">3</th><th class="num">4</th><th class="num">5</th><th class="num">6</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>owed after adding 0.833</td><td class="num">0.83</td><td class="num">1.67</td><td class="num">1.50</td><td class="num">1.33</td><td class="num">1.17</td><td class="num">1.00</td></tr>
+      <tr><td>spawned</td><td class="num">0</td><td class="num">1</td><td class="num">1</td><td class="num">1</td><td class="num">1</td><td class="num">1</td></tr>
+      <tr><td>owed carried over</td><td class="num">0.83</td><td class="num">0.67</td><td class="num">0.50</td><td class="num">0.33</td><td class="num">0.17</td><td class="num">0.00</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Five particles in six steps is 50 per second, exactly what was asked for.</p>
+
+  <h3>Job 2: update with gravity, drag and bounce</h3>
+  <p>Each particle uses semi-implicit Euler, as in the earlier lessons: change the velocity first, then move with the new velocity. Screen coordinates are used, so <em>y</em> grows downwards and gravity is a positive number.</p>
+<pre><code>p.vy = p.vy + GRAVITY * dt</code></pre>
+  <p>Gravity adds the same amount of downward speed every step.</p>
+<pre><code>p.vx = p.vx * (1 - DRAG * dt)</code></pre>
+  <p>Drag removes a fixed fraction of the speed per second, so fast particles lose more speed than slow ones. The same line runs for <code>vy</code>.</p>
+  <p>If a particle goes below the floor, put it back on the floor and flip its downward speed, scaled by a <dfn>bounce</dfn> factor between 0 (it stops) and 1 (it keeps all its speed).</p>
+  <p>One step by hand, with gravity 600 px/s², drag 1 per second and dt = 1/60 s, for a particle at y = 100 moving up at 200 px/s (vy = -200): the new vy is -200 + 600 / 60 = -190. Drag multiplies it by 1 - 1/60 = 0.9833, giving -186.8. The new y is 100 + (-186.8) / 60 = 96.9. It moved up 3.1 pixels and is slowing down, as it should.</p>
+
+  <h3>Job 3: recycle with a swap</h3>
+  <p>Keep all particles in one array, with the living ones packed at the front and a <code>count</code> of how many are alive. When particle <em>i</em> dies, swap it with the last living particle and lower the count by one. The dead one is now just past the end, ready to be reused by the next spawn. This is a <dfn>pool</dfn>: a fixed set of objects that are reused instead of created and destroyed.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 256" role="img" aria-label="An array of eight slots. Before: slots 1 to 5 are alive, particle C in slot 3 has died, slots 6 to 8 are free. After: particle E from slot 5 has been swapped into slot 3, the dead C is now in slot 5 beyond the count, and the count has dropped from 5 to 4.">
+      <text class="d-muted" x="20" y="46">Before</text>
+      <g>
+        <rect class="d-accent-soft" x="100" y="24" width="60" height="40" rx="4"/>
+        <rect class="d-accent-soft" x="160" y="24" width="60" height="40" rx="4"/>
+        <rect class="d-box" x="220" y="24" width="60" height="40" rx="4"/>
+        <rect class="d-accent-soft" x="280" y="24" width="60" height="40" rx="4"/>
+        <rect class="d-accent-soft" x="340" y="24" width="60" height="40" rx="4"/>
+        <rect class="d-fill" x="400" y="24" width="60" height="40" rx="4"/>
+        <rect class="d-fill" x="460" y="24" width="60" height="40" rx="4"/>
+        <rect class="d-fill" x="520" y="24" width="60" height="40" rx="4"/>
+      </g>
+      <g text-anchor="middle">
+        <text class="d-text" x="130" y="49">A</text>
+        <text class="d-text" x="190" y="49">B</text>
+        <text class="d-text" x="250" y="49">C dead</text>
+        <text class="d-text" x="310" y="49">D</text>
+        <text class="d-text" x="370" y="49">E</text>
+        <text class="d-muted" x="430" y="49">free</text>
+        <text class="d-muted" x="490" y="49">free</text>
+        <text class="d-muted" x="550" y="49">free</text>
+      </g>
+      <path class="d-accent" d="M400 16 V72"/>
+      <text class="d-label" x="404" y="88">count = 5</text>
+      <path class="d-accent" d="M370 96 C370 122 250 122 250 140"/>
+      <path class="d-accent" d="M244 132 L250 142 L256 132"/>
+      <text class="d-label" x="310" y="128" text-anchor="middle">swap 3 and 5</text>
+
+      <text class="d-muted" x="20" y="182">After</text>
+      <g>
+        <rect class="d-accent-soft" x="100" y="160" width="60" height="40" rx="4"/>
+        <rect class="d-accent-soft" x="160" y="160" width="60" height="40" rx="4"/>
+        <rect class="d-accent-soft" x="220" y="160" width="60" height="40" rx="4"/>
+        <rect class="d-accent-soft" x="280" y="160" width="60" height="40" rx="4"/>
+        <rect class="d-fill" x="340" y="160" width="60" height="40" rx="4"/>
+        <rect class="d-fill" x="400" y="160" width="60" height="40" rx="4"/>
+        <rect class="d-fill" x="460" y="160" width="60" height="40" rx="4"/>
+        <rect class="d-fill" x="520" y="160" width="60" height="40" rx="4"/>
+      </g>
+      <g text-anchor="middle">
+        <text class="d-text" x="130" y="185">A</text>
+        <text class="d-text" x="190" y="185">B</text>
+        <text class="d-text" x="250" y="185">E</text>
+        <text class="d-text" x="310" y="185">D</text>
+        <text class="d-muted" x="370" y="185">C</text>
+        <text class="d-muted" x="430" y="185">free</text>
+        <text class="d-muted" x="490" y="185">free</text>
+        <text class="d-muted" x="550" y="185">free</text>
+      </g>
+      <path class="d-accent" d="M340 152 V208"/>
+      <text class="d-label" x="344" y="226">count = 4</text>
+      <text class="d-muted" x="344" y="246">C's table is reused by the next spawn</text>
+    </svg>
+    <figcaption>Removing a particle is one swap and one subtraction, however many particles there are. No memory is freed, and the next spawn reuses the dead particle's slot.</figcaption>
+  </figure>
+
+  <p>Walk the array from the back to the front. Then the particle that gets swapped into slot <em>i</em> has already been updated this step, so nothing is skipped and nothing is updated twice.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>Decide the maximum number of particles up front, allocate them once, and skip spawns when the pool is full. A few missing sparks are invisible. A stalled frame is not.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Move the emitter with the pointer, a finger, or the arrow keys after clicking the canvas. Start with <strong>Round down each step</strong> selected and the rate at 100: the readout shows about 60 per second. Drag the rate below 60 and the emitter goes silent. Switch to <strong>Carry the remainder</strong> and the readout matches the slider.</p>
+  <p>Then set drag to 0, or bounce to 0.9, and watch the sparks change character. Raise the rate to 2000 to fill the pool: new sparks are skipped instead of the frame slowing down. Debug drawing shows some velocities and the emitter's cone.</p>
+
+  <figure class="demo wide" data-demo="particles">
+    <canvas id="particles"></canvas>
+    <figcaption>The bar in the top left is the pool: how many of the 2000 slots are in use. The readouts compare the rate you asked for with the particles actually made in the last second. Reset restarts with the same random seed.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The demo's system in LÖVE, with the same numbers. Tables stay in the pool forever; only <code>count</code> says which are alive.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local STEP, MAX = 1 / 60, 2000
+local RATE, GRAVITY, DRAG, BOUNCE = 100, 600, 1.0, 0.4   <span class="c">-- per s, px/s², per s, 0..1</span>
+local FLOOR = 560
+local particles, count, owed, accumulator = {}, 0, 0, 0
+local emitterX, emitterY = 400, 300
+
+local function spawn()
+  if count &gt;= MAX then return end           <span class="c">-- pool full: skip, do not grow</span>
+  count = count + 1
+  local p = particles[count] or {}          <span class="c">-- reuse a dead table if there is one</span>
+  particles[count] = p
+  local angle = -math.pi / 2 + (love.math.random() - 0.5) * 1.2
+  local speed = 150 + love.math.random() * 200
+  p.x, p.y = emitterX, emitterY
+  p.vx, p.vy = math.cos(angle) * speed, math.sin(angle) * speed
+  p.age, p.life = 0, 1.2 + love.math.random() * 0.8
+end
+
+local function step(dt)
+<span class="k">  owed = owed + RATE * dt                   <span class="c">-- keep the fraction for next step</span>
+  while owed &gt;= 1 do spawn(); owed = owed - 1 end</span>
+  local keep = 1 - DRAG * dt
+  for i = count, 1, -1 do                   <span class="c">-- back to front</span>
+    local p = particles[i]
+    p.age = p.age + dt
+    if p.age &gt;= p.life then
+<span class="k">      particles[i], particles[count] = particles[count], particles[i]
+      count = count - 1</span>
+    else
+      p.vy = p.vy + GRAVITY * dt
+      p.vx, p.vy = p.vx * keep, p.vy * keep
+      p.x, p.y = p.x + p.vx * dt, p.y + p.vy * dt
+      if p.y &gt; FLOOR then
+        p.y = FLOOR
+        if p.vy &gt; 0 then p.vy = -p.vy * BOUNCE end
+      end
+    end
+  end
+end
+
+function love.update(dt)
+  emitterX, emitterY = love.mouse.getPosition()
+  accumulator = accumulator + math.min(dt, 0.25)
+  while accumulator &gt;= STEP do step(STEP); accumulator = accumulator - STEP end
+end
+
+function love.draw()
+  for i = 1, count do
+    local p = particles[i]
+    love.graphics.setColor(1, 0.6, 0.2, 1 - p.age / p.life)   <span class="c">-- fade out</span>
+    love.graphics.rectangle("fill", p.x - 1.5, p.y - 1.5, 3, 3)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot has CPUParticles2D (runs on the CPU) and GPUParticles2D (runs on the GPU).</span>
+<span class="c"># "amount" is the pool size. The emission rate is amount / lifetime,</span>
+<span class="c"># so 150 particles that live 1.5 s means 100 new particles per second.</span>
+@onready var sparks: CPUParticles2D = $Sparks
+
+func _ready() -&gt; void:
+    sparks.amount = 150
+    sparks.lifetime = 1.5
+    sparks.gravity = Vector2(0, 600)
+    sparks.emitting = true
+
+func _process(_delta: float) -&gt; void:
+    sparks.global_position = get_global_mouse_position()</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity's ParticleSystem is configured through modules.</span>
+<span class="c">// Copy a module into a local variable, then set its properties.</span>
+ParticleSystem sparks;
+
+void Start()
+{
+    sparks = GetComponent&lt;ParticleSystem&gt;();
+    var main = sparks.main;
+    main.maxParticles = 2000;       <span class="c">// the pool size</span>
+    main.startLifetime = 1.5f;
+    main.gravityModifier = 1f;      <span class="c">// a multiplier on the project's gravity</span>
+    var emission = sparks.emission;
+    emission.rateOverTime = 100f;   <span class="c">// particles per second</span>
+    var collision = sparks.collision;
+    collision.enabled = true;
+    collision.bounce = 0.4f;
+}</code></pre>
+  </div>
+  <p>Both engines manage the emission rate and the pool for you. LÖVE also has a built-in <code>love.graphics.newParticleSystem</code>; write your own when particles need rules it lacks.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Rounding the spawn count.</strong> <code>math.floor(RATE * dt)</code> silently drops the fraction. Low rates vanish, and the true rate depends on the step size. Carry the remainder.</li>
+    <li><strong>Removing while walking forwards.</strong> <code>table.remove(particles, i)</code> inside a forward loop shifts the next particle into slot <em>i</em>, and the loop then skips it. It also moves every later element, which is slow for big arrays. Swap with the last and walk backwards.</li>
+    <li><strong>A new table per particle.</strong> Thousands of new tables per second keep the garbage collector busy and cause hitches. Reuse dead ones.</li>
+    <li><strong>Drag that overshoots.</strong> <code>1 - DRAG * dt</code> goes negative when <code>DRAG * dt</code> is above 1, and particles reverse direction. Keep drag modest, or use <code>math.exp(-DRAG * dt)</code>, which never goes negative.</li>
+    <li><strong>Clumps from one point.</strong> Particles spawned in the same step start at the same spot, which looks like beads on a string when the emitter moves fast. Spread them along the line from the emitter's previous position to its current one.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>The term comes from William Reeves at Lucasfilm, whose 1983 paper described particle systems for "fuzzy" objects like fire and used them for the Genesis effect in <cite>Star Trek II: The Wrath of Khan</cite>. It already has an emission rate, lifetimes, and particles that die and are removed.</p>
+  <p>Every major engine ships one: <code>CPUParticles2D</code> and <code>GPUParticles2D</code> in Godot, the <code>ParticleSystem</code> component in Unity, and <code>ParticleSystem</code> objects in LÖVE. GPU versions run the same update step on the graphics card, which lets them handle far more particles.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Add a dust puff to your character's landing. On the frame the character lands, emit a burst of 12 particles at its feet, spread sideways with a small upward speed, a short lifetime of 0.3 to 0.5 seconds and high drag. Use a pool of 200. You are done when landing ten times in a row never makes the pool grow and the count returns to zero after each puff.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A particle is a point with position, velocity, age and lifetime. No collisions with each other means it is cheap.</li>
+    <li>Carry the fractional part of <code>RATE * dt</code> from step to step, or low and odd rates come out wrong.</li>
+    <li>Gravity, drag and a floor bounce are a few lines of semi-implicit Euler per particle.</li>
+    <li>Keep living particles packed at the front of a fixed pool and remove by swapping with the last one, walking backwards.</li>
+    <li>Set a budget. When the pool is full, skip spawns rather than slow the frame.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next, interpolating render state: how to draw smoothly between two physics steps when the display and the simulation run at different rates.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>William T. Reeves, <cite>Particle Systems: A Technique for Modeling a Class of Fuzzy Objects</cite>, ACM Transactions on Graphics, 1983.</li>
+    <li>Robert Nystrom, <cite>Game Programming Patterns</cite>, chapter "Object Pool". Why reusing a fixed set of objects avoids fragmentation and allocation hitches.</li>
+    <li>LÖVE wiki, <cite>ParticleSystem</cite>. The built-in emitter in LÖVE and its settings.</li>
+    <li>Godot documentation, <cite>Particle systems (2D)</cite>, and Unity Manual, <cite>Particle System</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var STEP = 1 / 60;       // fixed simulation step, seconds
+  var MAX = 2000;          // pool size
+  var SPREAD = 1.2;        // radians, total width of the emission cone
+  var MAX_FRAME = 0.25;
+  var KEY_SPEED = 300;     // px/s when moving the emitter with arrow keys
+
+  // The pool: MAX objects made once and reused forever.
+  var particles = [];
+  for (var k = 0; k < MAX; k++) {
+    particles.push({ x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, id: 0 });
+  }
+
+  var count, owed, accumulator, random, nextId, history, historyIndex, skipped;
+  var emitter = { x: 0, y: 0, placed: false };
+  var width = 600, height = 340;
+
+  function reset() {
+    count = 0;
+    owed = 0;
+    accumulator = 0;
+    random = DemoKit.rng(42);
+    nextId = 0;
+    history = [];
+    for (var i = 0; i < 60; i++) history.push(0);
+    historyIndex = 0;
+    skipped = 0;
+    emitter.x = width * 0.5;
+    emitter.y = height * 0.45;
+  }
+
+  var ui = DemoKit.controls('[data-demo="particles"]');
+  var rate = ui.slider({ label: 'Emission rate', min: 0, max: 2000, step: 10, value: 100, unit: ' per s' });
+  var mode = ui.select({ label: 'Emission', value: 'floor', options: [
+    { value: 'floor', label: 'Round down each step (bug)' },
+    { value: 'carry', label: 'Carry the remainder (fix)' }
+  ] });
+  var gravity = ui.slider({ label: 'Gravity', min: 0, max: 1500, step: 10, value: 600, unit: ' px/s²' });
+  var drag = ui.slider({ label: 'Drag', min: 0, max: 5, step: 0.1, value: 1, unit: ' per s' });
+  var bounce = ui.slider({ label: 'Bounce', min: 0, max: 1, step: 0.05, value: 0.4 });
+  var debug = ui.toggle({ label: 'Show debug drawing', value: false });
+  var asked = ui.readout({ label: 'Asked for' });
+  var made = ui.readout({ label: 'Made in the last second' });
+  var alive = ui.readout({ label: 'Alive' });
+  ui.button({ label: 'Reset', onClick: function () { reset(); } });
+
+  function floorY() { return height - 28; }
+
+  reset();
+
+  function spawn() {
+    if (count >= MAX) { skipped += 1; return false; }
+    var p = particles[count];
+    count += 1;
+    var angle = -Math.PI / 2 + (random() - 0.5) * SPREAD;
+    var speed = 150 + random() * 200;
+    p.x = emitter.x;
+    p.y = emitter.y;
+    p.vx = Math.cos(angle) * speed;
+    p.vy = Math.sin(angle) * speed;
+    p.age = 0;
+    p.life = 1.2 + random() * 0.8;
+    p.id = nextId++;
+    return true;
+  }
+
+  function step(dt) {
+    // Job 1: emit.
+    var n;
+    if (mode.value === 'floor') {
+      n = Math.floor(rate.value * dt);
+    } else {
+      owed += rate.value * dt;
+      n = Math.floor(owed);
+      owed -= n;
+    }
+    var spawned = 0;
+    for (var s = 0; s < n; s++) {
+      if (spawn()) spawned += 1;
+    }
+    history[historyIndex] = spawned;
+    historyIndex = (historyIndex + 1) % history.length;
+
+    // Jobs 2 and 3: update and recycle, back to front.
+    var keep = 1 - drag.value * dt;   // drag max 5, dt 1/60: never below 0.9
+    var g = gravity.value;
+    var b = bounce.value;
+    var ground = floorY();
+    for (var i = count - 1; i >= 0; i--) {
+      var p = particles[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        var last = count - 1;
+        particles[i] = particles[last];
+        particles[last] = p;
+        count = last;
+      } else {
+        p.vy += g * dt;
+        p.vx *= keep;
+        p.vy *= keep;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        if (p.y > ground) {
+          p.y = ground;
+          if (p.vy > 0) p.vy = -p.vy * b;
+        }
+      }
+    }
+  }
+
+  function clampEmitter() {
+    emitter.x = DemoKit.clamp(emitter.x, 10, width - 10);
+    emitter.y = DemoKit.clamp(emitter.y, 10, floorY() - 4);
+  }
+
+  function arrow(ctx, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    if (len > 6) {
+      var ux = dx / len, uy = dy / len;
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - ux * 5 - uy * 3, y2 - uy * 5 + ux * 3);
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - ux * 5 + uy * 3, y2 - uy * 5 - ux * 3);
+    }
+    ctx.stroke();
+  }
+
+  var handle = DemoKit.canvas('#particles', {
+    height: 340,
+    drag: true,
+    keys: true,
+    label: 'A spark emitter that follows the pointer. Sparks fly up in a cone, fall under gravity, slow down with drag, bounce on the floor and fade out.',
+    onResize: function (s) {
+      width = s.width;
+      height = s.height;
+      if (!emitter.placed) {
+        emitter.x = width * 0.5;
+        emitter.y = height * 0.45;
+        emitter.placed = true;
+      }
+      clampEmitter();
+    },
+    onMove: function (p) {
+      if (p.inside) {
+        emitter.x = p.x;
+        emitter.y = p.y;
+        clampEmitter();
+      }
+    },
+    onDown: function (p) {
+      emitter.x = p.x;
+      emitter.y = p.y;
+      clampEmitter();
+    },
+    update: function (dt, s) {
+      width = s.width;
+      height = s.height;
+      var mx = 0, my = 0;
+      if (s.keys.has('arrowleft')) mx -= 1;
+      if (s.keys.has('arrowright')) mx += 1;
+      if (s.keys.has('arrowup')) my -= 1;
+      if (s.keys.has('arrowdown')) my += 1;
+      if (mx || my) {
+        emitter.x += mx * KEY_SPEED * dt;
+        emitter.y += my * KEY_SPEED * dt;
+        clampEmitter();
+      }
+      accumulator += Math.min(dt, MAX_FRAME);
+      var guard = 0;
+      while (accumulator >= STEP && guard < 30) {
+        step(STEP);
+        accumulator -= STEP;
+        guard += 1;
+      }
+      if (guard === 30) accumulator = 0;
+
+      var total = 0;
+      for (var i = 0; i < history.length; i++) total += history[i];
+      asked.set(rate.value + ' per s');
+      made.set(total + ' per s');
+      alive.set(count + ' of ' + MAX + (count >= MAX ? ' (pool full)' : ''));
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var ground = floorY();
+
+      // Floor.
+      ctx.strokeStyle = c.ink2;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, ground + 1.5);
+      ctx.lineTo(s.width, ground + 1.5);
+      ctx.stroke();
+
+      // Particles, fading with age.
+      ctx.fillStyle = c.topic;
+      for (var i = 0; i < count; i++) {
+        var p = particles[i];
+        ctx.globalAlpha = Math.max(0, 1 - p.age / p.life);
+        ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+      }
+      ctx.globalAlpha = 1;
+
+      if (debug.value) {
+        // Velocity arrows on every 15th particle (by spawn id, so they do not flicker).
+        ctx.strokeStyle = c.warn;
+        ctx.lineWidth = 1.25;
+        for (var j = 0; j < count; j++) {
+          var q = particles[j];
+          if (q.id % 15 === 0) arrow(ctx, q.x, q.y, q.x + q.vx * 0.12, q.y + q.vy * 0.12);
+        }
+        // Emission cone.
+        ctx.strokeStyle = c.ink3;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        var r = 60;
+        var a1 = -Math.PI / 2 - SPREAD / 2, a2 = -Math.PI / 2 + SPREAD / 2;
+        ctx.beginPath();
+        ctx.moveTo(emitter.x + Math.cos(a1) * r, emitter.y + Math.sin(a1) * r);
+        ctx.lineTo(emitter.x, emitter.y);
+        ctx.lineTo(emitter.x + Math.cos(a2) * r, emitter.y + Math.sin(a2) * r);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+        ctx.fillStyle = c.ink3;
+        ctx.textAlign = 'left';
+        ctx.fillText('floor: bounce ' + bounce.value.toFixed(2), 10, ground + 18);
+      }
+
+      // Emitter.
+      ctx.strokeStyle = c.ink;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(emitter.x, emitter.y, 6, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Pool bar.
+      var barW = Math.min(160, s.width - 20);
+      ctx.fillStyle = c.surface2;
+      ctx.fillRect(10, 10, barW, 10);
+      ctx.fillStyle = count >= MAX ? c.bad : c.good;
+      ctx.fillRect(10, 10, barW * count / MAX, 10);
+      ctx.strokeStyle = c.line;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(10.5, 10.5, barW - 1, 9);
+      ctx.font = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.fillStyle = c.ink2;
+      ctx.textAlign = 'left';
+      ctx.fillText('pool ' + count + ' / ' + MAX, 10, 36);
+      if (mode.value === 'floor' && rate.value > 0 && Math.floor(rate.value * STEP) === 0) {
+        ctx.fillStyle = c.bad;
+        ctx.fillText('rate × step < 1, rounds down to 0', 10, 54);
+      }
+    }
+  });
+
+  if (handle && handle.state && handle.state.width) {
+    width = handle.state.width;
+    height = handle.state.height;
+    reset();
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,876 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Normals for ray marching: lighting any distance field · Game Dev Daily</title>
+<meta name="description" content="Get a surface normal from any distance function by sampling it a tiny step away in each direction, then light the ray-marched scene with it.">
+<meta name="gdd:topic" content="shaders-graphics">
+<meta name="gdd:date" content="2026-12-14">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="13">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="shaders-graphics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Normals for ray marching: lighting any distance field</h1>
+  <p class="lede">Get a surface normal from any distance function by sampling it a tiny step away in each direction, then light the ray-marched scene with it.</p>
+</header>
+
+<section data-section="hook">
+  <p>A ray marcher tells you where each ray hit, and nothing else. Without a normal, a sphere, a box and a melted blend of the two all come out as flat cut-out shapes. A distance field has no vertices to store normals in, so this lesson gets the normal from the distance function itself.</p>
+</section>
+
+<section data-section="concept">
+  <h2>The normal is the direction in which distance grows fastest</h2>
+  <p>A fragment shader is a small function that runs once per pixel and returns a colour. In a ray marcher, what goes in is a pixel; the march turns it into a hit point <code>p</code>; and what comes out should depend on which way the surface at <code>p</code> faces. That direction is the <dfn>surface normal</dfn>: a unit-length vector pointing straight out of the surface.</p>
+  <p>Think about <code>map(p)</code>, the distance to the nearest surface. Step away from the surface along the normal and the distance grows as fast as it can, one unit per unit moved. Step sideways along the surface and it hardly changes. The direction of fastest growth of a function is its <dfn>gradient</dfn>, so on the surface of a distance field, <strong>the gradient is the normal</strong>.</p>
+  <p>The gradient has three parts: how fast <code>map</code> changes when you move along x, along y and along z. A shader cannot take a derivative of your code, but it can measure one. Sample <code>map</code> a small offset <code>e</code> to each side and subtract:</p>
+<pre><code>nx = map(p + (e, 0, 0)) - map(p - (e, 0, 0))
+ny = map(p + (0, e, 0)) - map(p - (0, e, 0))
+nz = map(p + (0, 0, e)) - map(p - (0, 0, e))
+n  = normalize(nx, ny, nz)</code></pre>
+  <p>This is called <dfn>central differences</dfn>. Each difference should really be divided by <code>2e</code>, but <code>normalize</code> rescales the vector anyway.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 296" role="img" aria-label="Left: a round shape with dashed contour lines of equal distance around it. At a point p on its edge, four samples are taken a small step to the left, right, above and below, and the normal arrow points straight out across the contours. Right: a box corner. With a large offset, one sample lands past the corner and one lands inside the box, so the estimated normal leans towards the corner instead of pointing straight up like the true normal.">
+      <text class="d-text" x="14" y="20">Small e: the slope across the contours</text>
+      <circle class="d-dash" cx="140" cy="135" r="105"/>
+      <circle class="d-dash" cx="140" cy="135" r="85"/>
+      <circle class="d-fill" cx="140" cy="135" r="65"/>
+      <circle class="d-stroke" cx="140" cy="135" r="65"/>
+      <text class="d-text" x="140" y="140" text-anchor="middle">map &lt; 0</text>
+      <path class="d-thin" d="M170 89 H202 M186 73 V105"/>
+      <circle class="d-stroke" cx="202" cy="89" r="3.5"/>
+      <circle class="d-stroke" cx="170" cy="89" r="3.5"/>
+      <circle class="d-stroke" cx="186" cy="73" r="3.5"/>
+      <circle class="d-stroke" cx="186" cy="105" r="3.5"/>
+      <circle class="d-accent-fill" cx="186" cy="89" r="3.5"/>
+      <text class="d-label" x="156" y="114">p</text>
+      <path class="d-accent" d="M186 89 L231 44"/>
+      <path class="d-accent" d="M221.1 46.9 L231 44 L228.1 53.9"/>
+      <text class="d-label" x="238" y="40">n</text>
+      <text class="d-muted" x="14" y="266">Dashed lines: equal distance from the surface.</text>
+      <text class="d-mono" x="14" y="284">n = normalize(Δx, Δy, Δz)</text>
+
+      <path class="d-thin" d="M322 10 V286"/>
+
+      <text class="d-text" x="340" y="20">Large e near a corner</text>
+      <rect class="d-fill" x="350" y="120" width="170" height="120"/>
+      <path class="d-stroke" d="M350 120 H520 V240"/>
+      <path class="d-thin" d="M445 120 H535 M490 75 V165"/>
+      <circle class="d-stroke" cx="535" cy="120" r="3.5"/>
+      <circle class="d-stroke" cx="445" cy="120" r="3.5"/>
+      <circle class="d-stroke" cx="490" cy="75" r="3.5"/>
+      <circle class="d-stroke" cx="490" cy="165" r="3.5"/>
+      <circle class="d-accent-fill" cx="490" cy="120" r="3.5"/>
+      <text class="d-label" x="462" y="112">p</text>
+      <path class="d-dash" d="M490 120 V50"/>
+      <text class="d-muted" x="482" y="48" text-anchor="end">true normal</text>
+      <path class="d-accent" d="M490 120 L501.8 61.2"/>
+      <path class="d-accent" d="M504.9 71 L501.8 61.2 L495.1 69"/>
+      <text class="d-label" x="510" y="62">estimate</text>
+      <text class="d-muted" x="340" y="266">The right sample lands past the corner,</text>
+      <text class="d-muted" x="340" y="284">so the normal leans and the edge looks round.</text>
+    </svg>
+    <figcaption>Left: the four samples around <code>p</code> (six in 3D) measure how the distance changes along each axis; together they point across the contours, out of the surface. Right: when <code>e</code> is as large as the feature, the samples see shapes that are not at <code>p</code>, and the normal is wrong.</figcaption>
+  </figure>
+
+  <h3>Choosing the offset</h3>
+  <p>The offset <code>e</code> is a trade-off. Too large, and the samples reach past corners and across thin parts, so sharp edges look rounded and thin shapes get wrong normals. Too small, and the two distances are so close that floating point rounding is bigger than their difference; the normal turns into noise. About 0.001 works for a scene a few units across in 32-bit floats; medium precision needs more.</p>
+
+  <h3>Cheaper: four samples instead of six</h3>
+  <p>Central differences call <code>map</code> six times. Two cheaper versions use four:</p>
+  <ul>
+    <li><strong>Forward differences</strong> compare three samples at <code>p + e</code> with one at <code>p</code> itself. They are slightly less accurate, because the slope is measured beside <code>p</code> rather than around it.</li>
+    <li><strong>The tetrahedron method</strong> samples at four corners of a tetrahedron, <code>(1,-1,-1)</code>, <code>(-1,-1,1)</code>, <code>(-1,1,-1)</code> and <code>(1,1,1)</code>, each scaled by <code>e</code>. Multiply each corner by the distance found there and add them up. The four corners sum to zero, so the constant part cancels and only the slope is left, sampled evenly around <code>p</code>.</li>
+  </ul>
+
+  <h3>Then light it like any mesh</h3>
+  <p>With <code>n</code>, the lighting track works unchanged: <a href="2026-11-03-normals-lambert-diffuse.html">Lambert diffuse</a> is <code>max(dot(n, l), 0.0)</code>, the <a href="2026-11-05-blinn-phong-specular.html">Blinn-Phong highlight</a> uses the half vector between the light and the view direction, and a soft sky fill can use <code>n.y</code>, how much the surface faces up.</p>
+
+  <div class="callout">
+    <p class="callout-title">What it costs</p>
+    <p>The normal is computed once per pixel, after the march, so it adds four or six <code>map</code> calls to the fifty or more the march used. That is cheap. Never compute it inside the marching loop or for pixels that hit nothing.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Drag across the picture to move the light; dragging sideways turns it around the scene and dragging up raises it. Then walk through the stages: <em>1. Hit only</em> is all the march gives you, <em>2. Normal as colour</em> shows the normal itself, <em>3. Diffuse</em> is <code>dot(n, l)</code>, and <em>4. Final colour</em> adds a highlight and sky fill.</p>
+  <p>In stage 2, slide <em>Offset e</em> to the right, past about -1.5. Watch the box edges round off, the thin ring go wrong, and the floor darken near the shapes. Then slide it fully left and look for speckles, where rounding error swamps the measurement. Try each method at both ends.</p>
+
+  <figure class="demo wide" data-demo="sdf-normals">
+    <canvas id="sdf-normals"></canvas>
+    <figcaption>In stage 2 each normal is shown as colour: red is x (right), green is y (up), blue is z (away from the camera), mapped from -1..1 to 0..1. The floor is pale green because its normal is (0, 1, 0). The pointer readout uses double precision on the CPU, so it stays clean when the picture is noisy.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The LÖVE program runs the demo's shader with the same scene and numbers. The light direction is worked out in Lua from two angles and sent as a <code>vec3</code>. LÖVE puts 0,0 at the top-left of the screen, so the shader flips y to match WebGL, where 0,0 is the bottom-left and y grows upwards.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- S: stage.  M: normal method.  Up / Down: offset e.</span>
+<span class="c">-- Drag with the left mouse button to move the light.</span>
+local stage = 3       <span class="c">-- 0 hit only, 1 normal, 2 diffuse, 3 final</span>
+local method = 0      <span class="c">-- 0 central (6 calls), 1 forward (4), 2 tetrahedron (4)</span>
+local logE = -3       <span class="c">-- e = 10 ^ logE</span>
+local azimuth = -30   <span class="c">-- light angle around the scene, degrees</span>
+local elevation = 40  <span class="c">-- light height above the floor, degrees</span>
+local shader
+
+local code = [[
+uniform vec2 u_resolution;
+uniform float u_stage;
+uniform float u_method;
+uniform float u_e;
+uniform vec3 u_light;
+
+const int MAX_STEPS = 128;
+const float EPS = 0.001;
+const float FAR = 30.0;
+
+float sdBox(vec3 p, vec3 b) {
+  vec3 q = abs(p) - b;
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float smoothUnion(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float shapes(vec3 p) {
+  float box = sdBox(p - vec3(-1.1, -0.5, 0.0), vec3(0.5));
+  float ball = length(p - vec3(-0.2, -0.4, 0.1)) - 0.6;
+  vec3 r = p - vec3(1.25, -0.25, 0.0);
+  float ring = length(vec2(length(r.xy) - 0.55, r.z)) - 0.2;
+  return min(smoothUnion(box, ball, 0.3), ring);
+}
+
+float map(vec3 p) {
+  return min(shapes(p), p.y + 1.0);
+}
+
+vec3 safeNormalize(vec3 g) {
+  float len = length(g);
+  if (len &lt;= 0.0) return vec3(0.0, 1.0, 0.0);
+  return g / len;
+}
+
+vec3 normalCentral(vec3 p, float e) {
+  vec2 h = vec2(e, 0.0);
+  return safeNormalize(vec3(map(p + h.xyy) - map(p - h.xyy),
+                            map(p + h.yxy) - map(p - h.yxy),
+                            map(p + h.yyx) - map(p - h.yyx)));
+}
+
+vec3 normalForward(vec3 p, float e) {
+  vec2 h = vec2(e, 0.0);
+  float d = map(p);
+  return safeNormalize(vec3(map(p + h.xyy) - d,
+                            map(p + h.yxy) - d,
+                            map(p + h.yyx) - d));
+}
+
+vec3 normalTetra(vec3 p, float e) {
+  vec2 k = vec2(1.0, -1.0);
+  return safeNormalize(k.xyy * map(p + k.xyy * e) +
+                       k.yyx * map(p + k.yyx * e) +
+                       k.yxy * map(p + k.yxy * e) +
+                       k.xxx * map(p + k.xxx * e));
+}
+
+vec3 getNormal(vec3 p) {
+  if (u_method &lt; 0.5) return normalCentral(p, u_e);
+  if (u_method &lt; 1.5) return normalForward(p, u_e);
+  return normalTetra(p, u_e);
+}
+
+vec4 effect(vec4 color, Image tex, vec2 texture_coords, vec2 screen_coords)
+{
+  // LÖVE has 0,0 at the top-left; flip y so up is up, as in WebGL.
+  vec2 px = vec2(screen_coords.x, u_resolution.y - screen_coords.y);
+  vec2 uv = (px - 0.5 * u_resolution) / u_resolution.y;
+
+  float ang = radians(30.0);
+  vec3 ro = vec3(4.5 * sin(ang), 1.6, -4.5 * cos(ang));
+  vec3 fw = normalize(vec3(0.1, -0.35, 0.0) - ro);
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+  vec3 up = cross(fw, right);
+  vec3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+
+  float t = 0.0;
+  float hit = 0.0;
+  for (int i = 0; i &lt; MAX_STEPS; i++) {
+    float d = map(ro + rd * t);
+    if (d &lt; EPS) { hit = 1.0; break; }
+    t += d;
+    if (t &gt; FAR) break;
+  }
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (hit &gt; 0.5) {
+    vec3 p = ro + rd * t;
+    vec3 base = vec3(0.90, 0.50, 0.25);
+    if (p.y + 1.0 &lt; shapes(p)) {
+      base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    }
+    col = base;
+    if (u_stage &gt; 0.5) {
+      vec3 n = getNormal(p);
+      float diff = max(dot(n, u_light), 0.0);
+      vec3 hv = normalize(u_light - rd);
+      float spec = pow(max(dot(n, hv), 0.0), 32.0) * step(0.0, dot(n, u_light));
+      float amb = 0.2 * (0.5 + 0.5 * n.y);
+      if (u_stage &lt; 1.5) {
+        col = n * 0.5 + 0.5;
+      } else if (u_stage &lt; 2.5) {
+        col = vec3(diff);
+      } else {
+        col = base * (amb + 0.8 * diff) + vec3(0.4) * spec;
+      }
+    }
+    col = mix(col, sky, smoothstep(0.5 * FAR, FAR, t));
+  }
+  return vec4(col, 1.0) * color;
+}
+]]
+
+local function lightDir()
+  local az = math.rad(azimuth)
+  local el = math.rad(elevation)
+<span class="k">  return { math.cos(el) * math.sin(az), math.sin(el), -math.cos(el) * math.cos(az) }</span>
+end
+
+function love.load()
+  shader = love.graphics.newShader(code)
+end
+
+function love.keypressed(key)
+  if key == "s" then stage = (stage + 1) % 4 end
+  if key == "m" then method = (method + 1) % 3 end
+  if key == "up" then logE = math.min(logE + 0.5, -0.5) end
+  if key == "down" then logE = math.max(logE - 0.5, -6) end
+end
+
+function love.mousemoved(x, y)
+  if love.mouse.isDown(1) then
+    local w, h = love.graphics.getDimensions()
+    azimuth = x / w * 360 - 180
+    elevation = 5 + (1 - y / h) * 80
+  end
+end
+
+function love.draw()
+  local w, h = love.graphics.getPixelDimensions()  <span class="c">-- screen_coords are in pixels</span>
+  shader:send("u_resolution", { w, h })
+  shader:send("u_stage", stage)
+  shader:send("u_method", method)
+<span class="k">  shader:send("u_e", 10 ^ logE)</span>
+  shader:send("u_light", lightDir())
+  love.graphics.setShader(shader)
+  love.graphics.rectangle("fill", 0, 0, love.graphics.getDimensions())
+  love.graphics.setShader()
+end</code></pre>
+<pre data-lang="GLSL"><code>#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_stage;    // 0 hit only, 1 normal, 2 diffuse, 3 final
+uniform float u_method;   // 0 central, 1 forward, 2 tetrahedron
+uniform float u_e;        // sampling offset
+uniform vec3 u_light;     // unit vector towards the light
+
+const int MAX_STEPS = 128;
+const float EPS = 0.001;
+const float FAR = 30.0;
+
+float sdBox(vec3 p, vec3 b) {
+  vec3 q = abs(p) - b;
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float smoothUnion(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+// A box melted into a sphere, and an upright ring.
+float shapes(vec3 p) {
+  float box = sdBox(p - vec3(-1.1, -0.5, 0.0), vec3(0.5));
+  float ball = length(p - vec3(-0.2, -0.4, 0.1)) - 0.6;
+  vec3 r = p - vec3(1.25, -0.25, 0.0);
+  float ring = length(vec2(length(r.xy) - 0.55, r.z)) - 0.2;
+  return min(smoothUnion(box, ball, 0.3), ring);
+}
+
+float map(vec3 p) {
+  return min(shapes(p), p.y + 1.0);   // the floor is the plane y = -1
+}
+
+// normalize() of a zero vector is undefined, so give it a fallback.
+vec3 safeNormalize(vec3 g) {
+  float len = length(g);
+  if (len &lt;= 0.0) return vec3(0.0, 1.0, 0.0);
+  return g / len;
+}
+
+// Six samples, one each side of p on every axis.
+vec3 normalCentral(vec3 p, float e) {
+  vec2 h = vec2(e, 0.0);
+<span class="k">  return safeNormalize(vec3(map(p + h.xyy) - map(p - h.xyy),</span>
+<span class="k">                            map(p + h.yxy) - map(p - h.yxy),</span>
+<span class="k">                            map(p + h.yyx) - map(p - h.yyx)));</span>
+}
+
+// Four samples: p itself, then one step along each axis.
+vec3 normalForward(vec3 p, float e) {
+  vec2 h = vec2(e, 0.0);
+  float d = map(p);
+  return safeNormalize(vec3(map(p + h.xyy) - d,
+                            map(p + h.yxy) - d,
+                            map(p + h.yyx) - d));
+}
+
+// Four samples at the corners of a tetrahedron around p.
+vec3 normalTetra(vec3 p, float e) {
+  vec2 k = vec2(1.0, -1.0);
+  return safeNormalize(k.xyy * map(p + k.xyy * e) +
+                       k.yyx * map(p + k.yyx * e) +
+                       k.yxy * map(p + k.yxy * e) +
+                       k.xxx * map(p + k.xxx * e));
+}
+
+vec3 getNormal(vec3 p) {
+  if (u_method &lt; 0.5) return normalCentral(p, u_e);
+  if (u_method &lt; 1.5) return normalForward(p, u_e);
+  return normalTetra(p, u_e);
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL, so uv.y grows upwards.
+  vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
+
+  float ang = radians(30.0);
+  vec3 ro = vec3(4.5 * sin(ang), 1.6, -4.5 * cos(ang));
+  vec3 fw = normalize(vec3(0.1, -0.35, 0.0) - ro);
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+  vec3 up = cross(fw, right);
+  vec3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+
+  float t = 0.0;
+  float hit = 0.0;
+  for (int i = 0; i &lt; MAX_STEPS; i++) {
+    float d = map(ro + rd * t);
+    if (d &lt; EPS) { hit = 1.0; break; }
+    t += d;
+    if (t &gt; FAR) break;
+  }
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (hit &gt; 0.5) {
+    vec3 p = ro + rd * t;
+    vec3 base = vec3(0.90, 0.50, 0.25);
+    if (p.y + 1.0 &lt; shapes(p)) {
+      base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    }
+    col = base;                                // 1. hit only
+    if (u_stage &gt; 0.5) {
+<span class="k">      vec3 n = getNormal(p);</span>
+      float diff = max(dot(n, u_light), 0.0);
+      vec3 hv = normalize(u_light - rd);       // half vector
+      float spec = pow(max(dot(n, hv), 0.0), 32.0) * step(0.0, dot(n, u_light));
+      float amb = 0.2 * (0.5 + 0.5 * n.y);     // more sky light on faces that look up
+      if (u_stage &lt; 1.5) {
+        col = n * 0.5 + 0.5;                   // 2. normal as colour
+      } else if (u_stage &lt; 2.5) {
+        col = vec3(diff);                      // 3. diffuse
+      } else {
+        col = base * (amb + 0.8 * diff) + vec3(0.4) * spec;   // 4. final
+      }
+    }
+    col = mix(col, sky, smoothstep(0.5 * FAR, FAR, t));
+  }
+  gl_FragColor = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Godot shader"><code><span class="c">// Godot 4, canvas_item, on a ColorRect. UV has 0,0 at the top-left.</span>
+<span class="c">// The same scene, lit with a tetrahedron normal.</span>
+shader_type canvas_item;
+
+uniform vec3 light_dir = vec3(-0.383, 0.643, -0.663);
+uniform float e = 0.001;
+uniform float aspect = 1.0;   <span class="c">// ColorRect width / height</span>
+
+float sd_box(vec3 p, vec3 b) {
+    vec3 q = abs(p) - b;
+    return length(max(q, vec3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float smooth_union(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float map(vec3 p) {
+    float box = sd_box(p - vec3(-1.1, -0.5, 0.0), vec3(0.5));
+    float ball = length(p - vec3(-0.2, -0.4, 0.1)) - 0.6;
+    vec3 r = p - vec3(1.25, -0.25, 0.0);
+    float ring = length(vec2(length(r.xy) - 0.55, r.z)) - 0.2;
+    return min(min(smooth_union(box, ball, 0.3), ring), p.y + 1.0);
+}
+
+vec3 calc_normal(vec3 p) {
+    vec2 k = vec2(1.0, -1.0);
+<span class="k">    return normalize(k.xyy * map(p + k.xyy * e) + k.yyx * map(p + k.yyx * e) +</span>
+<span class="k">                     k.yxy * map(p + k.yxy * e) + k.xxx * map(p + k.xxx * e));</span>
+}
+
+void fragment() {
+    vec2 uv = vec2((UV.x - 0.5) * aspect, 0.5 - UV.y);   <span class="c">// flip y so up is up</span>
+    vec3 ro = vec3(2.25, 1.6, -3.897);                  <span class="c">// camera at 30 degrees</span>
+    vec3 fw = normalize(vec3(0.1, -0.35, 0.0) - ro);
+    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+    vec3 up = cross(fw, right);
+    vec3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+    float t = 0.0;
+    bool hit = false;
+    for (int i = 0; i &lt; 128; i++) {
+        float d = map(ro + rd * t);
+        if (d &lt; 0.001) {
+            hit = true;
+            break;
+        }
+        t += d;
+        if (t &gt; 30.0) {
+            break;
+        }
+    }
+    vec3 col = vec3(0.6, 0.7, 0.9);
+    if (hit) {
+        vec3 n = calc_normal(ro + rd * t);
+        vec3 l = normalize(light_dir);
+        float diff = max(dot(n, l), 0.0);
+        float amb = 0.2 * (0.5 + 0.5 * n.y);
+        col = vec3(0.9, 0.5, 0.25) * (amb + 0.8 * diff);
+    }
+    COLOR = vec4(col, 1.0);
+}</code></pre>
+<pre data-lang="Unity (HLSL)"><code><span class="c">// Built-in pipeline: the fragment function of an unlit shader whose v2f has uv,</span>
+<span class="c">// as in the ray marching lesson. Unity UVs have 0,0 at the bottom-left, like WebGL.</span>
+<span class="c">// The functions are plain HLSL and work unchanged in a URP shader too.</span>
+float3 _SunDir;   <span class="c">// (-0.383, 0.643, -0.663), towards the light</span>
+float _E;         <span class="c">// 0.001</span>
+float _Aspect;    <span class="c">// quad width / height</span>
+
+float SdBox(float3 p, float3 b)
+{
+    float3 q = abs(p) - b;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float SmoothUnion(float a, float b, float k)
+{
+    float h = saturate(0.5 + 0.5 * (b - a) / k);
+    return lerp(b, a, h) - k * h * (1.0 - h);
+}
+
+float Map(float3 p)
+{
+    float box = SdBox(p - float3(-1.1, -0.5, 0.0), float3(0.5, 0.5, 0.5));
+    float ball = length(p - float3(-0.2, -0.4, 0.1)) - 0.6;
+    float3 r = p - float3(1.25, -0.25, 0.0);
+    float ring = length(float2(length(r.xy) - 0.55, r.z)) - 0.2;
+    return min(min(SmoothUnion(box, ball, 0.3), ring), p.y + 1.0);
+}
+
+float3 CalcNormal(float3 p)
+{
+    float2 k = float2(1.0, -1.0);
+<span class="k">    return normalize(k.xyy * Map(p + k.xyy * _E) + k.yyx * Map(p + k.yyx * _E) +</span>
+<span class="k">                     k.yxy * Map(p + k.yxy * _E) + k.xxx * Map(p + k.xxx * _E));</span>
+}
+
+float4 frag (v2f i) : SV_Target
+{
+    float2 uv = float2((i.uv.x - 0.5) * _Aspect, i.uv.y - 0.5);
+    float3 ro = float3(2.25, 1.6, -3.897);
+    float3 fw = normalize(float3(0.1, -0.35, 0.0) - ro);
+    float3 right = normalize(cross(float3(0.0, 1.0, 0.0), fw));
+    float3 up = cross(fw, right);
+    float3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+    float t = 0.0;
+    float hit = 0.0;
+    [loop] for (int s = 0; s &lt; 128; s++)
+    {
+        float d = Map(ro + rd * t);
+        if (d &lt; 0.001) { hit = 1.0; break; }
+        t += d;
+        if (t &gt; 30.0) break;
+    }
+    float3 col = float3(0.6, 0.7, 0.9);
+    if (hit &gt; 0.5)
+    {
+        float3 n = CalcNormal(ro + rd * t);
+        float diff = max(dot(n, normalize(_SunDir)), 0.0);
+        float amb = 0.2 * (0.5 + 0.5 * n.y);
+        col = float3(0.9, 0.5, 0.25) * (amb + 0.8 * diff);
+    }
+    return float4(col, 1.0);
+}</code></pre>
+  </div>
+  <p>The Godot and Unity versions keep only the tetrahedron normal, diffuse light and sky fill. Both engines' 3D worlds are y-up, as here. The normals here are in the same space as <code>map</code>, which is world space; they are not the tangent-space normals of a normal map, where blue means "out of the surface". In a Unity project set to the Linear colour space, Unity treats this output as linear and converts it for display, so the picture comes out lighter than the demo.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>One offset for the whole screen.</strong> A fixed <code>e</code> that suits nearby objects is far smaller than a pixel on distant ones, which then shimmer with noise. A common fix is to grow the offset with distance, for example <code>e = 0.001 * t</code>, where <code>t</code> is how far the ray travelled.</li>
+    <li><strong>Medium precision.</strong> With <code>mediump</code> floats on a phone, 0.001 may already be below the rounding step at a coordinate of 4 or 5, and the normals turn to speckles. Ask for <code>highp</code> where the device supports it, as the demo does, or raise <code>e</code>.</li>
+    <li><strong>Normalising a zero vector.</strong> If all differences round to zero, <code>normalize</code> divides by zero and the pixel can turn black or flicker. The demo's <code>safeNormalize</code> returns "up" instead.</li>
+    <li><strong>Thin parts and sharp edges.</strong> Keep <code>e</code> well below the thinnest part you care about; the demo's ring is 0.4 units thick.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Almost every ray-marched Shadertoy scene computes its normals with central differences or the tetrahedron trick, usually written in the form Inigo Quilez describes in his article on SDF normals. Games that render distance fields, such as Dreams and Claybook, need normals too; their exact methods are not covered here. The same idea, the gradient of a field as a normal, is also how marching cubes meshes of voxel terrain often get smooth normals: by differencing the density field at the vertices.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>In the LÖVE program, make the offset follow the distance. First change the camera distance from 4.5 to 12.0 in both places, so the scene is far away, press S until you see the normals, and press Down four times to reach <code>logE = -5</code>. Look for speckles. Then change <code>getNormal(p)</code> to <code>getNormal(p, t)</code>, and inside it use <code>u_e * t</code> as the offset instead of <code>u_e</code>. You are done when the far shapes have clean normals at the same setting and you can say in one sentence why a point further away needs a larger offset.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>On the surface of a distance field, the gradient of <code>map</code> points straight out: it is the normal.</li>
+    <li>Measure it by sampling <code>map</code> a small offset away along each axis and subtracting; <code>normalize</code> removes the need to divide.</li>
+    <li>Central differences use six samples; forward differences and the tetrahedron method use four.</li>
+    <li>Too large an offset rounds edges and breaks thin parts; too small turns normals to noise, sooner in medium precision.</li>
+    <li>With a normal, Lambert, Blinn-Phong and every other lighting model work on ray-marched shapes.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we march a second time, from the surface towards the light and along the normal, to get soft shadows and ambient occlusion almost for free.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Inigo Quilez, <cite>Normals for an SDF</cite>, article on his website.</li>
+    <li>John C. Hart, <cite>Sphere tracing: a geometric method for the antialiased ray tracing of implicit surfaces</cite>, The Visual Computer, 1996.</li>
+    <li>LÖVE wiki, <cite>love.graphics.newShader</cite> and <cite>Shader:send</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var FRAG = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+
+uniform vec2 u_resolution;
+uniform float u_stage;    // 0 hit only, 1 normal, 2 diffuse, 3 final
+uniform float u_method;   // 0 central, 1 forward, 2 tetrahedron
+uniform float u_e;        // sampling offset
+uniform vec3 u_light;     // unit vector towards the light
+
+const int MAX_STEPS = 128;
+const float EPS = 0.001;
+const float FAR = 30.0;
+
+float sdBox(vec3 p, vec3 b) {
+  vec3 q = abs(p) - b;
+  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+float smoothUnion(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+// A box melted into a sphere, and an upright ring.
+float shapes(vec3 p) {
+  float box = sdBox(p - vec3(-1.1, -0.5, 0.0), vec3(0.5));
+  float ball = length(p - vec3(-0.2, -0.4, 0.1)) - 0.6;
+  vec3 r = p - vec3(1.25, -0.25, 0.0);
+  float ring = length(vec2(length(r.xy) - 0.55, r.z)) - 0.2;
+  return min(smoothUnion(box, ball, 0.3), ring);
+}
+
+float map(vec3 p) {
+  return min(shapes(p), p.y + 1.0);   // the floor is the plane y = -1
+}
+
+// normalize() of a zero vector is undefined, so give it a fallback.
+vec3 safeNormalize(vec3 g) {
+  float len = length(g);
+  if (len <= 0.0) return vec3(0.0, 1.0, 0.0);
+  return g / len;
+}
+
+// Six samples, one each side of p on every axis.
+vec3 normalCentral(vec3 p, float e) {
+  vec2 h = vec2(e, 0.0);
+  return safeNormalize(vec3(map(p + h.xyy) - map(p - h.xyy),
+                            map(p + h.yxy) - map(p - h.yxy),
+                            map(p + h.yyx) - map(p - h.yyx)));
+}
+
+// Four samples: p itself, then one step along each axis.
+vec3 normalForward(vec3 p, float e) {
+  vec2 h = vec2(e, 0.0);
+  float d = map(p);
+  return safeNormalize(vec3(map(p + h.xyy) - d,
+                            map(p + h.yxy) - d,
+                            map(p + h.yyx) - d));
+}
+
+// Four samples at the corners of a tetrahedron around p.
+vec3 normalTetra(vec3 p, float e) {
+  vec2 k = vec2(1.0, -1.0);
+  return safeNormalize(k.xyy * map(p + k.xyy * e) +
+                       k.yyx * map(p + k.yyx * e) +
+                       k.yxy * map(p + k.yxy * e) +
+                       k.xxx * map(p + k.xxx * e));
+}
+
+vec3 getNormal(vec3 p) {
+  if (u_method < 0.5) return normalCentral(p, u_e);
+  if (u_method < 1.5) return normalForward(p, u_e);
+  return normalTetra(p, u_e);
+}
+
+void main() {
+  // 0,0 is the bottom-left corner in WebGL, so uv.y grows upwards.
+  vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution) / u_resolution.y;
+
+  float ang = radians(30.0);
+  vec3 ro = vec3(4.5 * sin(ang), 1.6, -4.5 * cos(ang));
+  vec3 fw = normalize(vec3(0.1, -0.35, 0.0) - ro);
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+  vec3 up = cross(fw, right);
+  vec3 rd = normalize(uv.x * right + uv.y * up + 1.5 * fw);
+
+  float t = 0.0;
+  float hit = 0.0;
+  for (int i = 0; i < MAX_STEPS; i++) {
+    float d = map(ro + rd * t);
+    if (d < EPS) { hit = 1.0; break; }
+    t += d;
+    if (t > FAR) break;
+  }
+
+  vec3 sky = mix(vec3(0.80, 0.86, 0.95), vec3(0.35, 0.55, 0.85), clamp(rd.y * 2.0, 0.0, 1.0));
+  vec3 col = sky;
+  if (hit > 0.5) {
+    vec3 p = ro + rd * t;
+    vec3 base = vec3(0.90, 0.50, 0.25);
+    if (p.y + 1.0 < shapes(p)) {
+      base = mix(vec3(0.55), vec3(0.75), mod(floor(p.x) + floor(p.z), 2.0));
+    }
+    col = base;                                // 1. hit only
+    if (u_stage > 0.5) {
+      vec3 n = getNormal(p);
+      float diff = max(dot(n, u_light), 0.0);
+      vec3 hv = normalize(u_light - rd);       // half vector
+      float spec = pow(max(dot(n, hv), 0.0), 32.0) * step(0.0, dot(n, u_light));
+      float amb = 0.2 * (0.5 + 0.5 * n.y);     // more sky light on faces that look up
+      if (u_stage < 1.5) {
+        col = n * 0.5 + 0.5;                   // 2. normal as colour
+      } else if (u_stage < 2.5) {
+        col = vec3(diff);                      // 3. diffuse
+      } else {
+        col = base * (amb + 0.8 * diff) + vec3(0.4) * spec;   // 4. final
+      }
+    }
+    col = mix(col, sky, smoothstep(0.5 * FAR, FAR, t));
+  }
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+  var ui = DemoKit.controls('[data-demo="sdf-normals"]');
+  var stage = ui.select({
+    label: 'Stage',
+    options: [
+      { value: '0', label: '1. Hit only' },
+      { value: '1', label: '2. Normal as colour' },
+      { value: '2', label: '3. Diffuse dot(n, l)' },
+      { value: '3', label: '4. Final colour' }
+    ],
+    value: '1',
+    onChange: refresh
+  });
+  var method = ui.select({
+    label: 'Normal method',
+    options: [
+      { value: '0', label: 'Central differences (6 calls)' },
+      { value: '1', label: 'Forward differences (4 calls)' },
+      { value: '2', label: 'Tetrahedron (4 calls)' }
+    ],
+    value: '0',
+    onChange: refresh
+  });
+  var logE = ui.slider({ label: 'Offset e, as a power of ten', min: -6, max: -0.5, step: 0.1, value: -3, onInput: refresh });
+  var azimuth = ui.slider({ label: 'Light angle', min: -180, max: 180, step: 1, value: -30, unit: '°', onInput: refresh });
+  var elevation = ui.slider({ label: 'Light height', min: 5, max: 85, step: 1, value: 40, unit: '°', onInput: refresh });
+  var eOut = ui.readout({ label: 'Offset e' });
+  var callsOut = ui.readout({ label: 'map() calls for one normal' });
+  var normalOut = ui.readout({ label: 'Normal under the pointer' });
+
+  function eValue() { return Math.pow(10, logE.value); }
+
+  function lightDir() {
+    var az = azimuth.value * Math.PI / 180;
+    var el = elevation.value * Math.PI / 180;
+    return [Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az)];
+  }
+
+  // The same scene on the CPU, for the pointer readout.
+  function sdBox(x, y, z, b) {
+    var qx = Math.abs(x) - b, qy = Math.abs(y) - b, qz = Math.abs(z) - b;
+    var ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0);
+    return Math.sqrt(ox * ox + oy * oy + oz * oz) + Math.min(Math.max(qx, Math.max(qy, qz)), 0);
+  }
+  function smoothUnion(a, b, k) {
+    var h = DemoKit.clamp(0.5 + 0.5 * (b - a) / k, 0, 1);
+    return b + (a - b) * h - k * h * (1 - h);
+  }
+  function shapes(x, y, z) {
+    var box = sdBox(x + 1.1, y + 0.5, z, 0.5);
+    var bx = x + 0.2, by = y + 0.4, bz = z - 0.1;
+    var ball = Math.sqrt(bx * bx + by * by + bz * bz) - 0.6;
+    var rx = x - 1.25, ry = y + 0.25;
+    var qx = Math.sqrt(rx * rx + ry * ry) - 0.55;
+    var ring = Math.sqrt(qx * qx + z * z) - 0.2;
+    return Math.min(smoothUnion(box, ball, 0.3), ring);
+  }
+  function map(x, y, z) { return Math.min(shapes(x, y, z), y + 1); }
+
+  function norm(v) {
+    var l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (l <= 0) return [0, 1, 0];
+    return [v[0] / l, v[1] / l, v[2] / l];
+  }
+  function cross(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+
+  function normalAt(x, y, z, m, e) {
+    if (m === 0) {
+      return norm([
+        map(x + e, y, z) - map(x - e, y, z),
+        map(x, y + e, z) - map(x, y - e, z),
+        map(x, y, z + e) - map(x, y, z - e)
+      ]);
+    }
+    if (m === 1) {
+      var d = map(x, y, z);
+      return norm([map(x + e, y, z) - d, map(x, y + e, z) - d, map(x, y, z + e) - d]);
+    }
+    var a = map(x + e, y - e, z - e);
+    var b = map(x - e, y - e, z + e);
+    var c = map(x - e, y + e, z - e);
+    var f = map(x + e, y + e, z + e);
+    return norm([a - b - c + f, -a - b + c + f, -a + b - c + f]);
+  }
+
+  var ANG = 30 * Math.PI / 180;
+  var RO = [4.5 * Math.sin(ANG), 1.6, -4.5 * Math.cos(ANG)];
+  var FW = norm([0.1 - RO[0], -0.35 - RO[1], -RO[2]]);
+  var RIGHT = norm(cross([0, 1, 0], FW));
+  var UP = cross(FW, RIGHT);
+
+  function showPointer(p, s) {
+    if (!p || !p.inside || !s || !s.width || !s.height) return;
+    var ux = (p.x - 0.5 * s.width) / s.height;
+    var uy = (0.5 * s.height - p.y) / s.height;
+    var rd = norm([
+      ux * RIGHT[0] + uy * UP[0] + 1.5 * FW[0],
+      ux * RIGHT[1] + uy * UP[1] + 1.5 * FW[1],
+      ux * RIGHT[2] + uy * UP[2] + 1.5 * FW[2]
+    ]);
+    var t = 0, hit = false;
+    for (var i = 0; i < 128; i++) {
+      var d = map(RO[0] + rd[0] * t, RO[1] + rd[1] * t, RO[2] + rd[2] * t);
+      if (d < 0.001) { hit = true; break; }
+      t += d;
+      if (t > 30) break;
+    }
+    if (!hit) { normalOut.set('the pointer is on the sky'); return; }
+    var n = normalAt(RO[0] + rd[0] * t, RO[1] + rd[1] * t, RO[2] + rd[2] * t, Number(method.value), eValue());
+    var l = lightDir();
+    var nl = Math.max(n[0] * l[0] + n[1] * l[1] + n[2] * l[2], 0);
+    normalOut.set('(' + n[0].toFixed(2) + ', ' + n[1].toFixed(2) + ', ' + n[2].toFixed(2) + '), dot(n, l) = ' + nl.toFixed(2));
+  }
+
+  function moveLight(p, s) {
+    if (!p.down || !s.width || !s.height) return;
+    var az = DemoKit.clamp(p.x / s.width, 0, 1) * 360 - 180;
+    var el = 5 + (1 - DemoKit.clamp(p.y / s.height, 0, 1)) * 80;
+    azimuth.set(Math.round(az));
+    elevation.set(Math.round(el));
+  }
+
+  function stats() {
+    var e = eValue();
+    eOut.set(e < 0.001 ? e.toExponential(1) : e.toFixed(4));
+    callsOut.set(method.value === '0' ? '6' : '4');
+  }
+
+  var handle = null;
+  handle = DemoKit.shader('#sdf-normals', {
+    fragment: FRAG,
+    animate: false,
+    aspect: 16 / 9,
+    minHeight: 220,
+    maxHeight: 440,
+    drag: true,
+    label: 'A ray-marched scene of a box melted into a sphere and an upright ring on a checkered floor. Dragging moves the light. Stages show the flat hit colour, the normal as colour, the diffuse term and the final lit colour.',
+    uniforms: {
+      u_stage: function () { return Number(stage.value); },
+      u_method: function () { return Number(method.value); },
+      u_e: function () { return eValue(); },
+      u_light: function () { return lightDir(); }
+    },
+    onDown: function (p, s) { moveLight(p, s); showPointer(p, s); if (handle) handle.redraw(); },
+    onMove: function (p, s) { moveLight(p, s); showPointer(p, s); if (p.down && handle) handle.redraw(); }
+  });
+
+  function refresh() {
+    stats();
+    if (handle) {
+      if (handle.state) showPointer(handle.state.pointer, handle.state);
+      handle.redraw();
+    }
+  }
+
+  normalOut.set('point at the picture');
+  stats();
+})();
+</script>
+</body>
+</html>

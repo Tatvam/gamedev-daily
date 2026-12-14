@@ -1,0 +1,1122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debugging tools: overlays, log levels and an in-game console · Game Dev Daily</title>
+<meta name="description" content="How debug drawing, filtered logs and an in-game console make hidden game state visible, and what Godot and Unity give you for each.">
+<meta name="gdd:topic" content="game-engine">
+<meta name="gdd:date" content="2026-12-14">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="godot+unity">
+<meta name="gdd:minutes" content="12">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+<style>
+  .dbg-console {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px 8px;
+    border-top: 1px solid var(--line);
+    font-size: 0.875rem;
+  }
+  .dbg-console label { font-weight: 600; color: var(--ink); }
+  .dbg-console input {
+    flex: 1 1 10rem;
+    min-width: 0;
+    min-height: 36px;
+    box-sizing: border-box;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 6px 10px;
+  }
+  .dbg-console input:focus-visible { outline: 2px solid var(--topic); outline-offset: 1px; }
+  .dbg-log {
+    margin: 0 16px 12px;
+    height: 11rem;
+    overflow-y: auto;
+    padding: 8px 10px;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.5;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .dbg-log:focus-visible { outline: 2px solid var(--topic); outline-offset: 1px; }
+  .dbg-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .dbg-debug { color: var(--ink-3); }
+  .dbg-info { color: var(--ink); }
+  .dbg-warn { color: var(--warn); }
+  .dbg-error { color: var(--bad); font-weight: 600; }
+  .dbg-empty { color: var(--ink-3); font-style: italic; }
+</style>
+</head>
+<body class="lesson" data-topic="game-engine">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Debugging tools: overlays, log levels and an in-game console</h1>
+  <p class="lede">How debug drawing, filtered logs and an in-game console make hidden game state visible, and what Godot and Unity give you for each.</p>
+</header>
+
+<section data-section="hook">
+  <p>A tester writes: "the guard hurts me from across the room". In the replay the guard never touches the player. The sprite is in one place, the box the game checks is somewhere else, and nothing on screen shows the box. Debug tools show it.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Three windows into a running game</h2>
+  <p>A running game's real state is numbers in memory: positions, hitbox offsets, AI states, timers. The screen shows only the art. A <dfn>debug layer</dfn> is the set of tools that read that state and show it to you:</p>
+  <ul>
+    <li><strong>Debug drawing</strong>: where is it? Shapes drawn on top of the game.</li>
+    <li><strong>Logging</strong>: what happened, and in what order? Timestamped messages.</li>
+    <li><strong>A console</strong>: what happens if I change this now? Typed commands.</li>
+  </ul>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 300" role="img" aria-label="Game systems for AI, combat and physics send shapes to a debug draw list and messages to a log ring buffer. The draw list is drawn on screen after the world, and the log passes through a level and category filter. A console sits below and is the only part that writes back into the game systems.">
+      <text class="d-muted" x="80" y="26" text-anchor="middle">Game code</text>
+      <text class="d-muted" x="310" y="26" text-anchor="middle">Debug layer (reads only)</text>
+      <text class="d-muted" x="545" y="26" text-anchor="middle">What you see</text>
+
+      <rect class="d-fill" x="20" y="50" width="120" height="40" rx="6"/>
+      <text class="d-text" x="80" y="75" text-anchor="middle">AI</text>
+      <rect class="d-fill" x="20" y="120" width="120" height="40" rx="6"/>
+      <text class="d-text" x="80" y="145" text-anchor="middle">Combat</text>
+      <rect class="d-fill" x="20" y="190" width="120" height="40" rx="6"/>
+      <text class="d-text" x="80" y="215" text-anchor="middle">Physics</text>
+
+      <path class="d-stroke" d="M140 70 H170 M140 140 H170 M140 210 H170 M170 70 V210"/>
+      <path class="d-stroke" d="M170 70 H214 M170 150 H214"/>
+      <path class="d-accent-fill" d="M220 70 L211 65 L211 75 Z"/>
+      <path class="d-accent-fill" d="M220 150 L211 145 L211 155 Z"/>
+
+      <rect class="d-box" x="220" y="40" width="180" height="60" rx="8"/>
+      <text class="d-text" x="310" y="65" text-anchor="middle">Debug draw list</text>
+      <text class="d-muted" x="310" y="85" text-anchor="middle">shapes for this frame only</text>
+
+      <rect class="d-box" x="220" y="120" width="180" height="60" rx="8"/>
+      <text class="d-text" x="310" y="145" text-anchor="middle">Log ring buffer</text>
+      <text class="d-muted" x="310" y="165" text-anchor="middle">time, level, category, text</text>
+
+      <path class="d-stroke" d="M400 70 H464 M400 150 H464"/>
+      <path class="d-accent-fill" d="M470 70 L461 65 L461 75 Z"/>
+      <path class="d-accent-fill" d="M470 150 L461 145 L461 155 Z"/>
+
+      <rect class="d-accent-soft" x="470" y="40" width="150" height="60" rx="8"/>
+      <text class="d-text" x="545" y="65" text-anchor="middle">Overlays</text>
+      <text class="d-muted" x="545" y="85" text-anchor="middle">drawn after the world</text>
+
+      <rect class="d-accent-soft" x="470" y="120" width="150" height="60" rx="8"/>
+      <text class="d-text" x="545" y="145" text-anchor="middle">Filtered log</text>
+      <text class="d-muted" x="545" y="165" text-anchor="middle">minimum level, category</text>
+
+      <rect class="d-box" x="220" y="230" width="180" height="50" rx="8"/>
+      <text class="d-text" x="310" y="251" text-anchor="middle">Console</text>
+      <text class="d-muted" x="310" y="269" text-anchor="middle">command name → function</text>
+
+      <path class="d-accent" d="M220 255 H80 V240"/>
+      <path class="d-accent-fill" d="M80 232 L75 241 L85 241 Z"/>
+      <text class="d-label" x="150" y="248" text-anchor="middle">writes state</text>
+    </svg>
+    <figcaption>Drawing and logging only read the game. The console is the one tool that writes back, so it is the one to remove from release builds.</figcaption>
+  </figure>
+
+  <h2>Debug drawing</h2>
+  <p>Debug drawing is usually <dfn>immediate mode</dfn>: any code can say "draw a line here this frame". The request goes into a list, and nothing stays unless it is requested again next frame, so there is nothing to clean up. The order inside a frame matters:</p>
+  <ol>
+    <li><strong>Update.</strong> Systems run and add shapes as they work, such as the AI's chosen path.</li>
+    <li><strong>Draw the world.</strong> Sprites, tiles, effects.</li>
+    <li><strong>Draw the debug list</strong> on top, using the same camera as the world, so a hitbox lines up with its sprite.</li>
+    <li><strong>Draw the interface</strong>, then empty the list.</li>
+  </ol>
+  <p>The demo and the Lua code skip the list and draw straight from the state at step 3: the same idea, less plumbing.</p>
+
+  <div class="callout">
+    <p class="callout-title">Rule of thumb</p>
+    <p>A debug overlay reads state and never changes it. If turning an overlay on changes how the game behaves, the debug code has a side effect, and you can no longer trust what it shows.</p>
+  </div>
+
+  <h2>Logging with levels and categories</h2>
+  <p>A <dfn>log</dfn> is a list of timestamped messages. Two labels make it usable:</p>
+  <ul>
+    <li>A <dfn>level</dfn> says how serious a message is. Common levels are <em>debug</em> (chatty detail), <em>info</em> (a notable event), <em>warn</em> (unexpected, but the game carries on) and <em>error</em> (something broke).</li>
+    <li>A <dfn>category</dfn>, also called a channel, says which system wrote it: ai, combat, physics.</li>
+  </ul>
+  <p>A filter shows only messages at or above a minimum level, from the categories you pick. The game records everything; you choose what to read. Storage is a <dfn>ring buffer</dfn>: a fixed-size list where each new entry pushes out the oldest, so memory use never grows.</p>
+
+  <h2>The console</h2>
+  <p>An in-game console is a text box plus a table that maps command names to functions. <code>timescale 0.25</code> slows a fast bug down, <code>tp 240 150</code> jumps to where it happens, and <code>god</code> stops you dying while you look.</p>
+
+  <h2>What each engine gives you</h2>
+  <p>Neither engine ships an in-game command console for your own commands, and neither has a separate debug level below info. Both give you the rest:</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Tool</th><th>Godot 4</th><th>Unity 6 / 2022 LTS</th></tr></thead>
+    <tbody>
+      <tr><td>Ready-made overlays</td><td><em>Debug &gt; Visible Collision Shapes</em> and <em>Visible Navigation</em> in the editor menu</td><td>Gizmos in the Scene view, and in the Game view with the Gizmos button on</td></tr>
+      <tr><td>Your own shapes</td><td><code>_draw()</code> with <code>draw_line</code> and <code>draw_rect</code>, redrawn after <code>queue_redraw()</code>. For 3D you build lines yourself or use an add-on</td><td><code>Debug.DrawLine</code> and <code>Debug.DrawRay</code> for one frame or a duration; <code>OnDrawGizmos</code> with the <code>Gizmos</code> class</td></tr>
+      <tr><td>Logging</td><td><code>print</code>, <code>push_warning</code>, <code>push_error</code>. Warnings and errors appear in the Debugger's Errors tab</td><td><code>Debug.Log</code>, <code>LogWarning</code>, <code>LogError</code>. The Console window filters by type and text; <code>Application.logMessageReceived</code> lets your own code receive every message</td></tr>
+      <tr><td>Live state</td><td>The Remote tab of the Scene dock shows the running tree and lets you edit properties; the Monitors tab graphs engine numbers</td><td>The Inspector shows and edits components during Play mode</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>The trade-off: Unity's <code>Debug.DrawLine</code> works from any script with no setup, but only where gizmos are drawn, so never in a player build. Godot's <code>_draw</code> needs a node to draw on, but it is ordinary drawing, so it also works as an in-game overlay in builds.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>The player (P) stands still, yet the log fills with <em>B hit player</em> warnings and then a <em>player died</em> error, though guard B never touches P. Set <strong>Log level at least</strong> to Warn to cut the noise, then turn on overlays one at a time until one shows the bug.</p>
+  <p>Click the game and move with the arrow keys or WASD, or tap where to go. Walk near C with <strong>AI paths</strong> on to see its sight circle and the target it re-plans every half second. Try the console: <code>timescale 0.25</code>, <code>god</code>, <code>tp 60 150</code>, <code>help</code>.</p>
+
+  <figure class="demo wide" data-demo="debug-layer">
+    <canvas id="debug-layer"></canvas>
+    <div class="demo-controls"></div>
+    <form class="dbg-console" id="dbg-form" autocomplete="off">
+      <label for="dbg-cmd">Console</label>
+      <input id="dbg-cmd" type="text" spellcheck="false" autocapitalize="off" placeholder="type help, press Enter">
+      <button class="btn" type="submit">Run</button>
+    </form>
+    <div class="dbg-log" id="dbg-log" role="log" aria-live="off" aria-label="Game log" tabindex="0"></div>
+    <figcaption>Overlays draw after the game and only read its state. The log stores everything, up to 200 entries; the filters change only what you see. Console replies always show. The model leaves out cameras, a real draw list, and stripping debug code from builds.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The Lua keeps the buggy guard B with the demo's numbers: player speed 120 from (240, 150), five hit points, one second of invulnerability, and a guard patrolling (150, 110) to (320, 110) at 60 with a stale collider offset of 34.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code><span class="c">-- main.lua: a player, one guard and a debug layer.
+-- Arrows move. F1 hitboxes, F2 velocity, F3 paths. ` opens the console.</span>
+local LEVELS = { debug = 1, info = 2, warn = 3, error = 4 }
+local minLevel = LEVELS.debug
+local entries, MAX_ENTRIES = {}, 200
+local show = { hitboxes = false, velocity = false, paths = false }
+local clock, timeScale, god = 0, 1, false
+local consoleOpen, input = false, ""
+local player, guard
+
+local function resetPlayer()
+  player = { x = 240, y = 150, vx = 0, vy = 0, w = 16, h = 16,
+             offx = 0, offy = 0, hp = 5, hurt = 0 }
+end
+
+<span class="k">local function log(level, cat, msg)
+  table.insert(entries, { t = clock, level = level, cat = cat, msg = msg })
+  if #entries &gt; MAX_ENTRIES then table.remove(entries, 1) end  -- drop the oldest
+end</span>
+
+local function hitbox(e)
+  return e.x - e.w / 2 + e.offx, e.y - e.h / 2 + e.offy, e.w, e.h
+end
+
+local function overlap(a, b)
+  local ax, ay, aw, ah = hitbox(a)
+  local bx, by, bw, bh = hitbox(b)
+  return ax &lt; bx + bw and bx &lt; ax + aw and ay &lt; by + bh and by &lt; ay + ah
+end
+
+<span class="k">local commands = {</span>
+  heal = function() player.hp = 5 end,
+  god = function() god = not god end,
+  timescale = function(n) timeScale = math.max(0.1, math.min(2, tonumber(n) or 1)) end,
+  tp = function(x, y)
+    player.x = tonumber(x) or player.x
+    player.y = tonumber(y) or player.y
+  end,
+  show = function(name) if show[name] ~= nil then show[name] = not show[name] end end,
+  level = function(name) minLevel = LEVELS[name] or minLevel end,
+}
+
+local function run(line)
+  local words = {}
+  for word in line:gmatch("%S+") do words[#words + 1] = word end
+  if not words[1] then return end                    <span class="c">-- empty line</span>
+  log("info", "console", "&gt; " .. line)
+  local command = commands[words[1]]
+  if command then
+    command(words[2], words[3])
+  else
+    log("error", "console", "unknown command: " .. words[1])
+  end
+end
+
+function love.load()
+  resetPlayer()
+  guard = { x = 150, y = 110, vx = 0, vy = 0, w = 20, h = 20,
+            offx = 0, offy = 34,                    <span class="c">-- the bug: a stale collider offset</span>
+            path = { { 150, 110 }, { 320, 110 } }, target = 2, speed = 60 }
+end
+
+function love.update(dt)
+  dt = dt * timeScale
+  clock = clock + dt
+  local dx, dy = 0, 0
+  if not consoleOpen then
+    if love.keyboard.isDown("left") then dx = dx - 1 end
+    if love.keyboard.isDown("right") then dx = dx + 1 end
+    if love.keyboard.isDown("up") then dy = dy - 1 end
+    if love.keyboard.isDown("down") then dy = dy + 1 end
+  end
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len &gt; 0 then dx, dy = dx / len, dy / len end
+  player.vx, player.vy = dx * 120, dy * 120
+  player.x = player.x + player.vx * dt
+  player.y = player.y + player.vy * dt
+
+  local p = guard.path[guard.target]
+  local gx, gy = p[1] - guard.x, p[2] - guard.y
+  local d = math.sqrt(gx * gx + gy * gy)
+  if d &lt; 0.5 then
+    guard.target = guard.target % #guard.path + 1
+    log("debug", "ai", "B next waypoint " .. guard.target)
+  else
+    local step = math.min(d, guard.speed * dt)
+    guard.vx, guard.vy = gx / d * guard.speed, gy / d * guard.speed
+    guard.x = guard.x + gx / d * step
+    guard.y = guard.y + gy / d * step
+  end
+
+  player.hurt = math.max(0, player.hurt - dt)
+  if player.hurt == 0 and overlap(player, guard) then
+    player.hurt = 1
+    if god then
+      log("info", "combat", "B hit player, no damage (god mode)")
+    else
+      player.hp = player.hp - 1
+      log("warn", "combat", "B hit player (hp " .. player.hp .. ")")
+      if player.hp &lt;= 0 then
+        log("error", "combat", "player died, respawning at (240, 150)")
+        resetPlayer()
+      end
+    end
+  end
+end
+
+function love.draw()
+  <span class="c">-- 1. the game</span>
+  love.graphics.setColor(0.3, 0.5, 1)
+  love.graphics.rectangle("fill", player.x - 8, player.y - 8, 16, 16)
+  love.graphics.setColor(0.5, 0.5, 0.5)
+  love.graphics.rectangle("fill", guard.x - 10, guard.y - 10, 20, 20)
+
+  <span class="c">-- 2. overlays: drawn after the game, they read state and never change it</span>
+  if show.hitboxes then
+    love.graphics.setColor(1, 0.2, 0.2)
+<span class="k">    love.graphics.rectangle("line", hitbox(player))
+    love.graphics.rectangle("line", hitbox(guard))</span>
+  end
+  if show.velocity then
+    love.graphics.setColor(1, 0.8, 0)
+    for _, e in ipairs({ player, guard }) do
+      if e.vx ~= 0 or e.vy ~= 0 then
+        love.graphics.line(e.x, e.y, e.x + e.vx * 0.4, e.y + e.vy * 0.4)
+      end
+    end
+  end
+  if show.paths then
+    love.graphics.setColor(0.3, 0.9, 0.4)
+    local a, b = guard.path[1], guard.path[2]
+    love.graphics.line(a[1], a[2], b[1], b[2])
+    local t = guard.path[guard.target]
+    love.graphics.circle("line", t[1], t[2], 5)
+  end
+
+  <span class="c">-- 3. the filtered log and the console, drawn last</span>
+  love.graphics.setColor(1, 1, 1)
+  local y = love.graphics.getHeight() - 20
+  if consoleOpen then love.graphics.print("&gt; " .. input, 8, y) end
+  local shown = 0
+  for i = #entries, 1, -1 do
+    local e = entries[i]
+<span class="k">    if (e.cat == "console" or LEVELS[e.level] &gt;= minLevel) and shown &lt; 8 then</span>
+      shown = shown + 1
+      love.graphics.print(string.format("%6.1f %-5s %s: %s",
+        e.t, e.level:upper(), e.cat, e.msg), 8, y - 16 * shown)
+    end
+  end
+end
+
+function love.keypressed(key)
+  if key == "`" then
+    consoleOpen = not consoleOpen
+    input = ""
+  elseif consoleOpen then
+    if key == "return" then
+      run(input)
+      input = ""
+    elseif key == "backspace" then
+      input = input:sub(1, -2)
+    end
+  elseif key == "f1" then show.hitboxes = not show.hitboxes
+  elseif key == "f2" then show.velocity = not show.velocity
+  elseif key == "f3" then show.paths = not show.paths
+  end
+end
+
+function love.textinput(text)
+  if consoleOpen and text ~= "`" then input = input .. text end
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4. Attach to a Node2D in a new scene and run it.
+# Arrow keys move. F1 hitboxes, F2 velocity, F3 paths. Logs go to the Output
+# panel; warnings and errors also appear in the Debugger's Errors tab.</span>
+extends Node2D
+
+enum Level { DEBUG, INFO, WARN, ERROR }
+var min_level := Level.DEBUG
+var overlays := { "hitboxes": false, "velocity": false, "paths": false }
+
+var player := { "pos": Vector2(240, 150), "vel": Vector2.ZERO,
+    "size": Vector2(16, 16), "offset": Vector2.ZERO }
+var guard := { "pos": Vector2(150, 110), "vel": Vector2.ZERO,
+    "size": Vector2(20, 20), "offset": Vector2(0, 34),  <span class="c"># the bug</span>
+    "path": [Vector2(150, 110), Vector2(320, 110)], "target": 1 }
+var hp := 5
+var hurt := 0.0
+
+<span class="k">func dbg_log(level: Level, cat: String, msg: String) -&gt; void:
+    if level &lt; min_level:
+        return
+    var line := "%s %s: %s" % [Level.keys()[level], cat, msg]
+    match level:
+        Level.WARN: push_warning(line)
+        Level.ERROR: push_error(line)
+        _: print(line)</span>
+
+func hitbox(e: Dictionary) -&gt; Rect2:
+    return Rect2(e.pos - e.size / 2 + e.offset, e.size)
+
+func _process(delta: float) -&gt; void:
+    player.vel = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down") * 120.0
+    player.pos += player.vel * delta
+    var goal: Vector2 = guard.path[guard.target]
+    if guard.pos.distance_to(goal) &lt; 0.5:
+        guard.target = (guard.target + 1) % guard.path.size()
+        dbg_log(Level.DEBUG, "ai", "B next waypoint %d" % (guard.target + 1))
+        goal = guard.path[guard.target]
+    guard.vel = guard.pos.direction_to(goal) * 60.0
+    guard.pos = guard.pos.move_toward(goal, 60.0 * delta)
+    hurt = maxf(0.0, hurt - delta)
+    if hurt == 0.0 and hitbox(player).intersects(hitbox(guard)):
+        hurt = 1.0
+        hp -= 1
+        dbg_log(Level.WARN, "combat", "B hit player (hp %d)" % hp)
+        if hp &lt;= 0:
+            dbg_log(Level.ERROR, "combat", "player died, respawning at (240, 150)")
+            hp = 5
+            player.pos = Vector2(240, 150)
+    queue_redraw()
+
+func _draw() -&gt; void:
+    draw_rect(Rect2(player.pos - player.size / 2, player.size), Color.CORNFLOWER_BLUE)
+    draw_rect(Rect2(guard.pos - guard.size / 2, guard.size), Color.DIM_GRAY)
+    <span class="c"># Overlays: drawn after the game, read only.</span>
+    if overlays.hitboxes:
+        draw_rect(hitbox(player), Color.RED, false, 1.0)
+        draw_rect(hitbox(guard), Color.RED, false, 1.0)
+    if overlays.velocity:
+        for e in [player, guard]:
+            draw_line(e.pos, e.pos + e.vel * 0.4, Color.YELLOW, 2.0)
+    if overlays.paths:
+        draw_line(guard.path[0], guard.path[1], Color.GREEN, 1.0)
+        draw_arc(guard.path[guard.target], 5.0, 0.0, TAU, 16, Color.GREEN, 1.0)
+
+func _unhandled_input(event: InputEvent) -&gt; void:
+    if event is InputEventKey and event.pressed and not event.echo:
+        match event.keycode:
+            KEY_F1: overlays.hitboxes = not overlays.hitboxes
+            KEY_F2: overlays.velocity = not overlays.velocity
+            KEY_F3: overlays.paths = not overlays.paths</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// Unity 6 or 2022 LTS. Add to an empty GameObject and press Play.
+// Tick the Show boxes in the Inspector while it runs and watch the Scene view,
+// or turn on Gizmos in the Game view. The player stands still so that no input
+// setup is needed. Numbers are the lesson's divided by 100, and y points up,
+// so the stale offset is (0, -0.34) and the player sits below the guard.</span>
+using UnityEngine;
+
+public class DebugLayer : MonoBehaviour
+{
+    public enum Level { Debug, Info, Warn, Error }
+    public Level minLevel = Level.Debug;
+    public bool showHitboxes, showVelocity, showPaths;
+
+    Vector2 playerPos = new Vector2(2.4f, 0.7f), playerSize = new Vector2(0.16f, 0.16f);
+    Vector2 guardPos = new Vector2(1.5f, 1.1f), guardVel, guardSize = new Vector2(0.2f, 0.2f);
+    Vector2 guardOffset = new Vector2(0f, -0.34f);       <span class="c">// the bug: a stale collider offset</span>
+    Vector2[] path = { new Vector2(1.5f, 1.1f), new Vector2(3.2f, 1.1f) };
+    int target = 1, hp = 5;
+    float hurt;
+    Transform playerQuad, guardQuad;
+
+    void Start()
+    {
+        playerQuad = MakeQuad(playerSize);
+        guardQuad = MakeQuad(guardSize);
+    }
+
+    static Transform MakeQuad(Vector2 size)
+    {
+        Transform t = GameObject.CreatePrimitive(PrimitiveType.Quad).transform;
+        t.localScale = new Vector3(size.x, size.y, 1f);
+        return t;
+    }
+
+<span class="k">    void Log(Level level, string cat, string msg)
+    {
+        if (level &lt; minLevel) return;
+        string line = $"{level.ToString().ToUpper()} {cat}: {msg}";
+        if (level == Level.Warn) Debug.LogWarning(line, this);   // click it to select this object
+        else if (level == Level.Error) Debug.LogError(line, this);
+        else Debug.Log(line, this);
+    }</span>
+
+    static Rect Box(Vector2 centre, Vector2 size, Vector2 offset)
+    {
+        return new Rect(centre - size / 2f + offset, size);
+    }
+
+    void Update()
+    {
+        float dt = Time.deltaTime;
+        Vector2 goal = path[target];
+        if (Vector2.Distance(guardPos, goal) &lt; 0.005f)
+        {
+            target = (target + 1) % path.Length;
+            Log(Level.Debug, "ai", $"B next waypoint {target + 1}");
+            goal = path[target];
+        }
+        guardVel = (goal - guardPos).normalized * 0.6f;
+        guardPos = Vector2.MoveTowards(guardPos, goal, 0.6f * dt);
+
+        hurt = Mathf.Max(0f, hurt - dt);
+        Rect p = Box(playerPos, playerSize, Vector2.zero);
+        Rect g = Box(guardPos, guardSize, guardOffset);
+        if (hurt == 0f &amp;&amp; p.Overlaps(g))
+        {
+            hurt = 1f;
+            hp--;
+            Log(Level.Warn, "combat", $"B hit player (hp {hp})");
+            if (hp &lt;= 0)
+            {
+                Log(Level.Error, "combat", "player died, respawning");
+                hp = 5;
+            }
+        }
+        playerQuad.position = playerPos;
+        guardQuad.position = guardPos;
+<span class="k">        if (showVelocity) Debug.DrawRay(guardPos, guardVel * 0.4f, Color.yellow);  // this frame only</span>
+    }
+
+    void OnDrawGizmos()                                  <span class="c">// overlays, read only</span>
+    {
+        if (!Application.isPlaying) return;
+        if (showHitboxes)
+        {
+            Gizmos.color = Color.red;
+            Rect p = Box(playerPos, playerSize, Vector2.zero);
+            Rect g = Box(guardPos, guardSize, guardOffset);
+            Gizmos.DrawWireCube(p.center, p.size);
+            Gizmos.DrawWireCube(g.center, g.size);
+        }
+        if (showPaths)
+        {
+            Gizmos.color = Color.green;
+            Gizmos.DrawLine(path[0], path[1]);
+            Gizmos.DrawWireSphere(path[target], 0.05f);
+        }
+    }
+}</code></pre>
+  </div>
+  <p>Lua filters when it draws, like the demo, so lowering the level reveals older messages. Godot and Unity filter when they log, because the engine's output panel is the store.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Debug code with side effects.</strong> If an overlay calls a function that also advances a timer or re-plans a path, the game changes when the overlay is on. You get a <dfn>heisenbug</dfn>: a bug that changes or vanishes when you look at it.</li>
+    <li><strong>Drawing in the wrong space.</strong> A hitbox drawn in screen pixels under a moving camera drifts from its sprite, and you chase a bug that exists only in the overlay. Use the same transform as the thing you describe.</li>
+    <li><strong>Logging every frame.</strong> A message per frame per object buries the warning that matters, and building the text costs time even when filtered. Log changes (<em>patrol to chase</em>, not <em>still chasing</em>), summarise once a second like the demo's physics line, and check the level before formatting in hot code.</li>
+    <li><strong>Shipping the console.</strong> A console that can teleport and grant god mode is a cheat menu. Godot's <code>OS.is_debug_build()</code> and Unity's <code>Debug.isDebugBuild</code> tell you whether you are in a debug build. Unity's <code>Debug.Log</code> calls stay in release builds unless you remove them, for example by wrapping them in a method marked <code>[System.Diagnostics.Conditional("UNITY_EDITOR")]</code>.</li>
+    <li><strong>Overlays hidden under the world.</strong> Draw them last. In Godot, a <code>_draw</code> on a node that is behind other sprites is covered by them; give the debug node a higher draw order or put it on its own layer.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>id Software's <em>Quake</em> (1996) has a drop-down console, opened with the tilde key, where you type commands and change settings while the game runs. Valve's Source engine has a developer console where commands such as <code>noclip</code> need <code>sv_cheats 1</code> first, an example of gating debug commands. Unreal Engine's console accepts <code>stat fps</code> and <code>stat unit</code> to draw frame timing on top of the game. In the editors covered here, Godot's <em>Visible Collision Shapes</em> and Unity's gizmos are the same hitbox overlay you just used.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>In your own project, add one key that toggles a hitbox overlay for everything that collides, drawn after the world. Add a <code>log(level, category, text)</code> function backed by a ring buffer with a minimum level you can change at runtime. Add two commands, typed or on debug keys: change the time scale, and teleport the player. You are done when every hitbox sits on its sprite (or you have found one that does not) and one command hides all debug-level messages.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>Bugs hide in the gap between what the game draws and what it stores. Debug tools show the stored part.</li>
+    <li>Debug drawing is immediate mode: request shapes every frame, draw them after the world with the same camera, and they vanish when you stop.</li>
+    <li>Give every log message a level and a category, keep them in a ring buffer, and filter what you read, not what you record.</li>
+    <li>A console maps command names to functions. It is the one debug tool that writes state, so keep it out of release builds.</li>
+    <li>Godot and Unity provide overlays, logging and live inspection; a command console and a debug log level are yours to build.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we follow the game out of the editor: what a build pipeline does between pressing Build and a game running on a player's device.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Jason Gregory, <cite>Game Engine Architecture</cite>, the chapter on tools for debugging and development (logging, debug drawing, in-game menus and consoles).</li>
+    <li>Godot Engine documentation, <cite>Overview of debugging tools</cite>.</li>
+    <li>Unity Manual, <cite>Console window</cite>, and the Unity Scripting API pages for <cite>Debug.DrawLine</cite> and <cite>Gizmos</cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var W = 360, H = 220, HUD = 52;
+  var LEVELS = ['debug', 'info', 'warn', 'error'];
+  var MAX_ENTRIES = 200, MAX_SHOWN = 60;
+  var PLAYER_SPEED = 120, START_X = 240, START_Y = 150, MAX_HP = 5;
+  var MONO = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+  var ui = DemoKit.controls('[data-demo="debug-layer"]');
+  var showHit = ui.toggle({ label: 'Hitboxes', value: false, onChange: redraw });
+  var showVel = ui.toggle({ label: 'Velocity vectors', value: false, onChange: redraw });
+  var showPath = ui.toggle({ label: 'AI paths', value: false, onChange: redraw });
+  var showLabel = ui.toggle({ label: 'State labels', value: false, onChange: redraw });
+  var levelSel = ui.select({
+    label: 'Log level at least',
+    options: [
+      { value: 'debug', label: 'Debug (everything)' },
+      { value: 'info', label: 'Info' },
+      { value: 'warn', label: 'Warn' },
+      { value: 'error', label: 'Error' }
+    ],
+    value: 'debug',
+    onChange: function () { renderLog(); }
+  });
+  var catSel = ui.select({
+    label: 'Category',
+    options: [
+      { value: 'all', label: 'All' },
+      { value: 'ai', label: 'ai' },
+      { value: 'combat', label: 'combat' },
+      { value: 'physics', label: 'physics' },
+      { value: 'console', label: 'console' }
+    ],
+    value: 'all',
+    onChange: function () { renderLog(); }
+  });
+  var countOut = ui.readout({ label: 'Log lines matching' });
+
+  var OVERLAYS = { hitboxes: showHit, velocity: showVel, paths: showPath, labels: showLabel };
+
+  var form = document.getElementById('dbg-form');
+  var cmdInput = document.getElementById('dbg-cmd');
+  var logBox = document.getElementById('dbg-log');
+
+  var clock = 0, timeScale = 1, god = false;
+  var player, enemies;
+  var entries = [], logDirty = true, lastRender = -1;
+  var tests = 0, touching = 0, statTimer = 0;
+  var history = [], historyAt = 0;
+  var demo = null;
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function redraw() { if (demo) demo.redraw(); }
+
+  // ---------------------------------------------------------------- the log
+  function log(level, cat, msg) {
+    entries.push({ t: clock, level: level, cat: cat, msg: msg });
+    if (entries.length > MAX_ENTRIES) entries.shift();   // ring buffer: drop the oldest
+    logDirty = true;
+  }
+
+  function passes(e, min, cat) {
+    var levelOk = e.cat === 'console' || LEVELS.indexOf(e.level) >= min;
+    return levelOk && (cat === 'all' || e.cat === cat);
+  }
+
+  function renderLog(now) {
+    if (now !== undefined) lastRender = now;
+    logDirty = false;
+    var min = LEVELS.indexOf(levelSel.value), cat = catSel.value;
+    var shown = [], i;
+    for (i = 0; i < entries.length; i++) {
+      if (passes(entries[i], min, cat)) shown.push(entries[i]);
+    }
+    countOut.set(shown.length + ' of ' + entries.length + ' stored');
+    var atBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 24;
+    var frag = document.createDocumentFragment();
+    for (i = Math.max(0, shown.length - MAX_SHOWN); i < shown.length; i++) {
+      var e = shown[i];
+      var line = document.createElement('div');
+      line.className = 'dbg-line dbg-' + e.level;
+      line.textContent = ('      ' + e.t.toFixed(1)).slice(-6) + '  ' +
+        (e.level.toUpperCase() + '     ').slice(0, 5) + '  ' + e.cat + ': ' + e.msg;
+      frag.appendChild(line);
+    }
+    if (!shown.length) {
+      var empty = document.createElement('div');
+      empty.className = 'dbg-empty';
+      empty.textContent = 'No messages match the filters.';
+      frag.appendChild(empty);
+    }
+    logBox.textContent = '';
+    logBox.appendChild(frag);
+    if (atBottom) logBox.scrollTop = logBox.scrollHeight;
+  }
+
+  // ---------------------------------------------------------------- the world
+  function resetPlayer() {
+    player = { name: 'P', x: START_X, y: START_Y, vx: 0, vy: 0, w: 16, h: 16, offx: 0, offy: 0,
+               hp: MAX_HP, hurt: 0, tx: null, ty: null, edge: '' };
+  }
+
+  function resetWorld() {
+    resetPlayer();
+    enemies = [
+      { name: 'A', x: 40, y: 40, vx: 0, vy: 0, w: 20, h: 20, offx: 0, offy: 0,
+        path: [[40, 40], [120, 40], [120, 80], [40, 80]], loop: true, target: 1, speed: 50, state: 'patrol' },
+      { name: 'B', x: 150, y: 110, vx: 0, vy: 0, w: 20, h: 20, offx: 0, offy: 34,   // the bug
+        path: [[150, 110], [320, 110]], loop: false, target: 1, speed: 60, state: 'patrol' },
+      { name: 'C', x: 50, y: 180, vx: 0, vy: 0, w: 20, h: 20, offx: 0, offy: 0,
+        path: [[50, 180], [130, 180]], loop: false, target: 1, speed: 45, state: 'patrol',
+        chaseSpeed: 70, sight: 70, lose: 100, repath: 0, cx: 0, cy: 0 }
+    ];
+  }
+
+  function hitbox(e) {
+    return { x: e.x - e.w / 2 + e.offx, y: e.y - e.h / 2 + e.offy, w: e.w, h: e.h };
+  }
+
+  function overlap(a, b) {
+    var p = hitbox(a), q = hitbox(b);
+    return p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
+  }
+
+  function dist(a, b) {
+    var dx = a.x - b.x, dy = a.y - b.y;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  // Moves e towards (gx, gy) without overshooting. Returns the distance left.
+  function moveTo(e, gx, gy, speed, dt) {
+    var dx = gx - e.x, dy = gy - e.y, d = Math.sqrt(dx * dx + dy * dy);
+    if (d < 0.001) { e.vx = 0; e.vy = 0; return 0; }
+    var step = Math.min(d, speed * dt);
+    e.vx = dx / d * speed;
+    e.vy = dy / d * speed;
+    e.x += dx / d * step;
+    e.y += dy / d * step;
+    return d - step;
+  }
+
+  function updatePlayer(dt, keys) {
+    var dx = 0, dy = 0;
+    if (keys.has('arrowleft') || keys.has('a')) dx -= 1;
+    if (keys.has('arrowright') || keys.has('d')) dx += 1;
+    if (keys.has('arrowup') || keys.has('w')) dy -= 1;
+    if (keys.has('arrowdown') || keys.has('s')) dy += 1;
+    if (dx !== 0 || dy !== 0) {
+      var len = Math.sqrt(dx * dx + dy * dy);
+      player.tx = null;
+      player.vx = dx / len * PLAYER_SPEED;
+      player.vy = dy / len * PLAYER_SPEED;
+      player.x += player.vx * dt;
+      player.y += player.vy * dt;
+    } else if (player.tx !== null) {
+      if (moveTo(player, player.tx, player.ty, PLAYER_SPEED, dt) < 0.5) {
+        player.tx = null;
+        player.vx = 0;
+        player.vy = 0;
+      }
+    } else {
+      player.vx = 0;
+      player.vy = 0;
+    }
+    var edge = '';
+    if (player.x < 8) { player.x = 8; edge = 'left'; }
+    else if (player.x > W - 8) { player.x = W - 8; edge = 'right'; }
+    if (player.y < 8) { player.y = 8; edge = 'top'; }
+    else if (player.y > H - 8) { player.y = H - 8; edge = 'bottom'; }
+    if (edge && edge !== player.edge) log('debug', 'physics', 'player clamped at ' + edge + ' edge');
+    player.edge = edge;
+  }
+
+  function patrol(e, dt) {
+    var wp = e.path[e.target];
+    if (moveTo(e, wp[0], wp[1], e.speed, dt) < 0.5) {
+      e.target = (e.target + 1) % e.path.length;
+      log('debug', 'ai', e.name + ' next waypoint ' + (e.target + 1));
+    }
+  }
+
+  function updateEnemy(e, dt) {
+    if (e.sight) {
+      var d = dist(e, player);
+      if (e.state === 'patrol' && d < e.sight) {
+        e.state = 'chase';
+        e.repath = 0;
+        log('info', 'ai', e.name + ' patrol -> chase (player ' + Math.round(d) + ' away)');
+      } else if (e.state === 'chase' && d > e.lose) {
+        e.state = 'patrol';
+        log('info', 'ai', e.name + ' chase -> patrol (lost player)');
+      }
+    }
+    if (e.state === 'chase') {
+      e.repath -= dt;
+      if (e.repath <= 0) {
+        e.repath = 0.5;
+        e.cx = player.x;
+        e.cy = player.y;
+        log('debug', 'ai', e.name + ' repath to (' + Math.round(e.cx) + ', ' + Math.round(e.cy) + ')');
+      }
+      moveTo(e, e.cx, e.cy, e.chaseSpeed, dt);
+    } else {
+      patrol(e, dt);
+    }
+  }
+
+  function updateCombat(dt) {
+    player.hurt = Math.max(0, player.hurt - dt);
+    for (var i = 0; i < enemies.length; i++) {
+      var e = enemies[i];
+      tests += 1;
+      if (!overlap(player, e)) continue;
+      touching += 1;
+      if (player.hurt > 0) continue;
+      player.hurt = 1;
+      if (god) {
+        log('info', 'combat', e.name + ' hit player, no damage (god mode)');
+        continue;
+      }
+      player.hp -= 1;
+      log('warn', 'combat', e.name + ' hit player (hp ' + player.hp + ')');
+      if (player.hp <= 0) {
+        log('error', 'combat', 'player died, respawning at (240, 150)');
+        resetPlayer();
+        return;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- the console
+  function runCommand(raw) {
+    var line = raw.trim();
+    if (!line) return;
+    var w = line.split(/\s+/), cmd = w[0].toLowerCase(), v, x, y, t;
+    log('info', 'console', '> ' + line);
+    if (cmd === 'help') {
+      log('info', 'console', 'commands: help, heal, god, timescale <0.1-2>, tp <x> <y>, ' +
+        'show <hitboxes|velocity|paths|labels>, level <debug|info|warn|error>, clear');
+    } else if (cmd === 'heal') {
+      player.hp = MAX_HP;
+      log('info', 'console', 'player hp set to ' + MAX_HP);
+    } else if (cmd === 'god') {
+      god = !god;
+      log('info', 'console', 'god mode ' + (god ? 'on' : 'off'));
+    } else if (cmd === 'timescale') {
+      v = parseFloat(w[1]);
+      if (isNaN(v)) {
+        log('error', 'console', 'timescale needs a number, for example: timescale 0.25');
+      } else {
+        timeScale = clamp(v, 0.1, 2);
+        log('info', 'console', 'time scale is now ' + timeScale.toFixed(2));
+      }
+    } else if (cmd === 'tp') {
+      x = parseFloat(w[1]);
+      y = parseFloat(w[2]);
+      if (isNaN(x) || isNaN(y)) {
+        log('error', 'console', 'tp needs two numbers, x 0-360 and y 0-220');
+      } else {
+        player.x = clamp(x, 8, W - 8);
+        player.y = clamp(y, 8, H - 8);
+        player.tx = null;
+        log('info', 'console', 'player moved to (' + Math.round(player.x) + ', ' + Math.round(player.y) + ')');
+      }
+    } else if (cmd === 'show') {
+      t = OVERLAYS[(w[1] || '').toLowerCase()];
+      if (!t) {
+        log('error', 'console', 'show what? hitboxes, velocity, paths or labels');
+      } else {
+        t.set(!t.value);
+        log('info', 'console', w[1].toLowerCase() + ' overlay ' + (t.value ? 'on' : 'off'));
+      }
+    } else if (cmd === 'level') {
+      v = (w[1] || '').toLowerCase();
+      if (LEVELS.indexOf(v) < 0) {
+        log('error', 'console', 'level must be debug, info, warn or error');
+      } else {
+        levelSel.set(v);
+        log('info', 'console', 'showing ' + v + ' and above');
+      }
+    } else if (cmd === 'clear') {
+      entries.length = 0;
+    } else {
+      log('error', 'console', 'unknown command "' + cmd + '", type help');
+    }
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var text = cmdInput.value;
+    if (text.trim()) {
+      history.push(text);
+      historyAt = history.length;
+    }
+    runCommand(text);
+    cmdInput.value = '';
+    renderLog();
+    redraw();
+  });
+
+  cmdInput.addEventListener('keydown', function (event) {
+    if (event.key === 'ArrowUp' && history.length) {
+      event.preventDefault();
+      historyAt = Math.max(0, historyAt - 1);
+      cmdInput.value = history[historyAt];
+    } else if (event.key === 'ArrowDown' && history.length) {
+      event.preventDefault();
+      historyAt = Math.min(history.length, historyAt + 1);
+      cmdInput.value = historyAt < history.length ? history[historyAt] : '';
+    }
+  });
+
+  // ---------------------------------------------------------------- drawing
+  function layout(s) {
+    var scale = Math.min((s.width - 8) / W, (s.height - HUD - 8) / H);
+    if (scale <= 0) scale = 0.1;
+    return { scale: scale, ox: (s.width - W * scale) / 2, oy: 4 };
+  }
+
+  function fit(ctx, text, maxW) {
+    if (maxW <= 0) return '';
+    if (ctx.measureText(text).width <= maxW) return text;
+    while (text.length > 1 && ctx.measureText(text + '…').width > maxW) text = text.slice(0, -1);
+    return text + '…';
+  }
+
+  function arrow(ctx, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 2) return;
+    var ux = dx / len, uy = dy / len, hs = Math.min(7, len * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - ux * hs - uy * hs * 0.5, y2 - uy * hs + ux * hs * 0.5);
+    ctx.lineTo(x2 - ux * hs + uy * hs * 0.5, y2 - uy * hs - ux * hs * 0.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function outlinedText(ctx, c, text, x, y) {
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = c.bg;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = c.ink;
+    ctx.fillText(text, x, y);
+  }
+
+  function draw(ctx, s) {
+    var c = s.colors, L = layout(s), k = L.scale, i, e, b;
+    function X(x) { return L.ox + x * k; }
+    function Y(y) { return L.oy + y * k; }
+
+    // Floor.
+    ctx.fillStyle = c.surface2;
+    ctx.fillRect(L.ox, L.oy, W * k, H * k);
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(L.ox + 0.5, L.oy + 0.5, W * k - 1, H * k - 1);
+
+    // Tap target: game feedback, always shown.
+    if (player.tx !== null) {
+      ctx.strokeStyle = c.ink3;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(X(player.tx), Y(player.ty), 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 1. The game: sprites only.
+    var letterFont = 'bold ' + Math.round(Math.max(10, 11 * k)) + 'px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = letterFont;
+    for (i = 0; i < enemies.length; i++) {
+      e = enemies[i];
+      ctx.fillStyle = e.state === 'chase' ? c.bad : c.ink2;
+      ctx.fillRect(X(e.x - e.w / 2), Y(e.y - e.h / 2), e.w * k, e.h * k);
+      ctx.fillStyle = c.bg;
+      ctx.fillText(e.name, X(e.x), Y(e.y) + 1);
+    }
+    var blink = player.hurt > 0 && Math.floor(player.hurt * 10) % 2 === 0;
+    ctx.globalAlpha = blink ? 0.35 : 1;
+    ctx.fillStyle = c.topic;
+    ctx.fillRect(X(player.x - player.w / 2), Y(player.y - player.h / 2), player.w * k, player.h * k);
+    ctx.fillStyle = c.bg;
+    ctx.fillText('P', X(player.x), Y(player.y) + 1);
+    ctx.globalAlpha = 1;
+
+    // 2. Overlays: drawn after the game, reading its state.
+    if (showPath.value) {
+      for (i = 0; i < enemies.length; i++) {
+        e = enemies[i];
+        ctx.strokeStyle = c.good;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (var j = 0; j < e.path.length; j++) {
+          if (j === 0) ctx.moveTo(X(e.path[j][0]), Y(e.path[j][1]));
+          else ctx.lineTo(X(e.path[j][0]), Y(e.path[j][1]));
+        }
+        if (e.loop) ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (j = 0; j < e.path.length; j++) {
+          ctx.fillStyle = c.good;
+          ctx.beginPath();
+          ctx.arc(X(e.path[j][0]), Y(e.path[j][1]), 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (e.state === 'patrol') {
+          ctx.strokeStyle = c.good;
+          ctx.beginPath();
+          ctx.arc(X(e.path[e.target][0]), Y(e.path[e.target][1]), 6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (e.sight) {
+          ctx.strokeStyle = c.warn;
+          ctx.setLineDash([3, 5]);
+          ctx.beginPath();
+          ctx.arc(X(e.x), Y(e.y), e.sight * k, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (e.state === 'chase') {
+            ctx.strokeStyle = c.bad;
+            ctx.beginPath();
+            ctx.moveTo(X(e.x), Y(e.y));
+            ctx.lineTo(X(e.cx), Y(e.cy));
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(X(e.cx) - 4, Y(e.cy) - 4);
+            ctx.lineTo(X(e.cx) + 4, Y(e.cy) + 4);
+            ctx.moveTo(X(e.cx) + 4, Y(e.cy) - 4);
+            ctx.lineTo(X(e.cx) - 4, Y(e.cy) + 4);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    if (showHit.value) {
+      var all = enemies.concat([player]);
+      ctx.lineWidth = 1.5;
+      for (i = 0; i < all.length; i++) {
+        e = all[i];
+        b = hitbox(e);
+        ctx.strokeStyle = e === player ? c.good : c.bad;
+        ctx.strokeRect(X(b.x), Y(b.y), b.w * k, b.h * k);
+      }
+    }
+
+    if (showVel.value) {
+      var movers = enemies.concat([player]);
+      ctx.strokeStyle = c.warn;
+      ctx.fillStyle = c.warn;
+      ctx.lineWidth = 2;
+      for (i = 0; i < movers.length; i++) {
+        e = movers[i];
+        arrow(ctx, X(e.x), Y(e.y), X(e.x + e.vx * 0.4), Y(e.y + e.vy * 0.4));
+      }
+    }
+
+    if (showLabel.value) {
+      ctx.font = MONO;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      for (i = 0; i < enemies.length; i++) {
+        e = enemies[i];
+        outlinedText(ctx, c, e.name + ' ' + e.state, X(e.x), Y(e.y - e.h / 2) - 3);
+      }
+      outlinedText(ctx, c, 'P hp ' + player.hp + (god ? ' god' : ''),
+        X(player.x), Y(player.y - player.h / 2) - 3);
+    }
+
+    // 3. Interface, kept left of the Pause button corner.
+    var maxW = s.width - 100;
+    var y1 = L.oy + H * k + 20;
+    ctx.font = MONO;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = c.ink;
+    ctx.fillText(fit(ctx, 'HP ' + player.hp + '/' + MAX_HP + '   time scale ' + timeScale.toFixed(2) +
+      (god ? '   god mode' : ''), maxW), 8, y1);
+    ctx.fillStyle = c.ink3;
+    ctx.fillText(fit(ctx, 'Arrows, WASD or tap to move', maxW), 8, y1 + 18);
+  }
+
+  // ---------------------------------------------------------------- start
+  resetWorld();
+  log('info', 'console', 'debug console ready, type help');
+  log('info', 'ai', 'A and B patrol; C patrols and chases what it sees');
+
+  demo = DemoKit.canvas('#debug-layer', {
+    aspect: 360 / 270,
+    minHeight: 260,
+    maxHeight: 340,
+    keys: true,
+    label: 'A small top-down game with a player and three guards. Debug overlays, a filtered log and a console below reveal its hidden state.',
+    update: function (dt, s) {
+      var sdt = dt * timeScale;
+      clock += sdt;
+      updatePlayer(sdt, s.keys);
+      for (var i = 0; i < enemies.length; i++) updateEnemy(enemies[i], sdt);
+      updateCombat(sdt);
+      statTimer += sdt;
+      if (statTimer >= 1) {
+        log('debug', 'physics', tests + ' overlap tests, ' + touching + ' overlapping in the last second');
+        statTimer -= 1;
+        tests = 0;
+        touching = 0;
+      }
+      if (logDirty && (s.time - lastRender > 0.2 || s.time < lastRender)) renderLog(s.time);
+    },
+    draw: draw,
+    onDown: function (p, s) {
+      var L = layout(s);
+      var wx = (p.x - L.ox) / L.scale, wy = (p.y - L.oy) / L.scale;
+      if (wx < 0 || wy < 0 || wx > W || wy > H) return;
+      player.tx = clamp(wx, 8, W - 8);
+      player.ty = clamp(wy, 8, H - 8);
+    }
+  });
+
+  renderLog();
+})();
+</script>
+</body>
+</html>
