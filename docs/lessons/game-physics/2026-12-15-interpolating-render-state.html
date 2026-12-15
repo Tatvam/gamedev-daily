@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interpolating render state: smooth motion from a fixed step · Game Dev Daily</title>
+<meta name="description" content="Why a fixed physics step stutters on screen when the display rate differs, and how blending the last two physics states makes motion smooth again.">
+<meta name="gdd:topic" content="game-physics">
+<meta name="gdd:date" content="2026-12-15">
+<meta name="gdd:level" content="intermediate">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="10">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="game-physics">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Interpolating render state: smooth motion from a fixed step</h1>
+  <p class="lede">Why a fixed physics step stutters on screen when the display rate differs, and how blending the last two physics states makes motion smooth again.</p>
+</header>
+
+<section data-section="hook">
+  <p>You moved your physics into a fixed timestep and the jumps are now the same height on every machine. But on a 144 Hz monitor the player seems to hiccup as it runs: move, move, move, pause, move. Nothing is wrong with the physics. The screen is drawing the same position twice.</p>
+  <p>This lesson removes that hiccup without touching the simulation at all. Only the drawing changes.</p>
+</section>
+
+<section data-section="concept">
+  <h2>Why a fixed step stutters</h2>
+  <p>With a fixed timestep, the physics advances in equal <dfn>steps</dfn> and the screen draws <dfn>frames</dfn> at whatever rate the display runs. The accumulator from the <a href="2026-09-27-fix-your-timestep.html">fix your timestep</a> lesson decides how many steps each frame runs: sometimes zero, sometimes one, sometimes two.</p>
+  <p>Take physics at 50 steps per second (20 ms each) and a display at 60 frames per second (16.7 ms each). A box moves at 240 pixels per second, so each step moves it 4.8 pixels. Follow the accumulator for six frames:</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Frame</th><th class="num">Accumulator after adding the frame</th><th class="num">Steps run</th><th class="num">Box moves on screen</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1</td><td class="num">16.7 ms</td><td class="num">0</td><td class="num">0 px</td></tr>
+      <tr><td>2</td><td class="num">33.3 ms</td><td class="num">1</td><td class="num">4.8 px</td></tr>
+      <tr><td>3</td><td class="num">30.0 ms</td><td class="num">1</td><td class="num">4.8 px</td></tr>
+      <tr><td>4</td><td class="num">26.7 ms</td><td class="num">1</td><td class="num">4.8 px</td></tr>
+      <tr><td>5</td><td class="num">23.3 ms</td><td class="num">1</td><td class="num">4.8 px</td></tr>
+      <tr><td>6</td><td class="num">20.0 ms</td><td class="num">1</td><td class="num">4.8 px</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>One frame in six shows no movement at all. The eye is very good at noticing an uneven rhythm, much better than it is at noticing the size of each move. That repeating pause is the stutter.</p>
+  <p>When the physics rate is half the display rate, for example 30 and 60, the pattern is regular instead: 8 pixels, 0, 8, 0. It does not hiccup, but the motion looks like a 30 frames per second game on a 60 Hz screen.</p>
+
+  <h2>The fix: draw between the last two steps</h2>
+  <p>The leftover time in the accumulator tells you exactly where real time is. It is past the latest step, but not yet far enough to pay for the next one. Turn it into a fraction of a step:</p>
+<pre><code>alpha = accumulator / STEP</code></pre>
+  <p>In words: <em>alpha</em> is how far, as a fraction of one step, time has moved since the latest step. It is always at least 0 and less than 1.</p>
+  <p>Keep two copies of everything you draw: the <dfn>previous state</dfn> (before the latest step) and the <dfn>current state</dfn> (after it). Then draw a blend of them:</p>
+<pre><code>drawX = previousX + (currentX - previousX) * alpha</code></pre>
+  <p>In words: start at the previous position and go <em>alpha</em> of the way towards the current one. This is <dfn>interpolation</dfn>: estimating a value between two known ones.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 232" role="img" aria-label="A time line with a previous step, a current step and a next step. The present moment lies 0.4 of a step after the current step, and that gap is the accumulator. Below, the box is drawn 0.4 of the way from its previous position to its current position, so the picture is up to one step behind the present.">
+      <text class="d-muted" x="12" y="54">Time</text>
+      <path class="d-thin" d="M60 50 H620"/>
+      <path class="d-stroke" d="M120 42 V58"/>
+      <path class="d-stroke" d="M360 42 V58"/>
+      <path class="d-stroke" d="M600 42 V58"/>
+      <path class="d-accent" d="M456 38 V62"/>
+      <path class="d-thin" d="M120 34 V28 H360 V34"/>
+      <text class="d-muted" x="240" y="20" text-anchor="middle">one step = 1/30 s</text>
+      <path class="d-accent" d="M360 34 V28 H456 V34"/>
+      <text class="d-label" x="408" y="20" text-anchor="middle">accumulator</text>
+      <g text-anchor="middle">
+        <text class="d-text" x="120" y="76">previous step</text>
+        <text class="d-text" x="360" y="76">current step</text>
+        <text class="d-text" x="600" y="76">next step</text>
+        <text class="d-label" x="456" y="78">now</text>
+      </g>
+      <path class="d-dash" d="M120 84 V132"/>
+      <path class="d-dash" d="M360 84 V132"/>
+
+      <text class="d-muted" x="12" y="154">Drawn</text>
+      <path class="d-thin" d="M60 164 H400"/>
+      <rect class="d-dash" x="106" y="136" width="28" height="28"/>
+      <rect class="d-stroke" x="346" y="136" width="28" height="28"/>
+      <rect class="d-accent-fill" x="202" y="136" width="28" height="28"/>
+      <g text-anchor="middle">
+        <text class="d-text" x="120" y="184">previous</text>
+        <text class="d-label" x="216" y="184">drawn</text>
+        <text class="d-text" x="360" y="184">current</text>
+      </g>
+      <path class="d-accent" d="M120 196 V202 H216 V196"/>
+      <text class="d-label" x="168" y="222" text-anchor="middle">alpha = 0.4</text>
+      <text class="d-muted" x="420" y="132">The picture is 0.4 of the way</text>
+      <text class="d-muted" x="420" y="150">from previous to current, so it</text>
+      <text class="d-muted" x="420" y="168">is up to one step behind now.</text>
+    </svg>
+    <figcaption>The accumulator says how far "now" is past the current step. The same fraction, alpha, places the drawn box between the previous and current physics states.</figcaption>
+  </figure>
+
+  <p>Run the 50 and 60 example again with the blend. After frame 2, the accumulator holds 13.3 ms, so alpha is 0.667, and the box is drawn at 0 + 4.8 &times; 0.667 = 3.2 px. After frame 3, previous is 4.8, current is 9.6 and alpha is 0.5, so it is drawn at 7.2 px. Every frame from then on moves exactly 4.0 px, which is 240 pixels per second divided by 60 frames. The rhythm is even.</p>
+
+  <div class="callout">
+    <p class="callout-title">Correct versus good</p>
+    <p>The blended picture is always a little in the past: up to one physics step behind, which is 20 ms at 50 steps per second. A physically "correct" picture would show the present, but it would stutter. Almost every game accepts the small delay because smooth motion feels better than exact motion.</p>
+  </div>
+
+  <p>Only the drawing reads the blended values. Collisions, gameplay rules and the next step keep using the current state. Interpolation never feeds back into the simulation, which is why it cannot break it.</p>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Both lanes run the same box with the same fixed-step physics. The top lane draws the latest physics state. The bottom lane draws the blend. Below each lane, bars show how far the box moved on screen in each recent frame; a red mark is a frame where it did not move at all.</p>
+  <p>Set the physics rate to 50 and watch the red marks appear in the top lane only. Then turn on slow motion and debug drawing: the dashed outline is the previous state, the solid outline is the current state, and the bottom box slides between them.</p>
+
+  <figure class="demo" data-demo="interp">
+    <canvas id="interp"></canvas>
+    <figcaption>Even bars mean smooth motion. The top lane's bars come in lumps and gaps whenever the two rates do not divide evenly; the bottom lane's bars stay level at any setting. The display rate stops at 60 because most screens cannot show more than that.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>The demo's bottom lane in LÖVE, with the same numbers as the default settings: 30 physics steps per second and 240 pixels per second. The highlighted lines are the whole technique.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local STEP = 1 / 30        <span class="c">-- physics rate: 30 steps per second</span>
+local SPEED = 240          <span class="c">-- pixels per second</span>
+local MAX_FRAME = 0.25
+local accumulator = 0
+local box = { x = 0, previousX = 0 }
+
+local function physicsStep(b, dt)
+<span class="k">  b.previousX = b.x          <span class="c">-- remember the state before this step</span></span>
+  b.x = b.x + SPEED * dt
+end
+
+local function teleport(b, x)
+  b.x = x
+  b.previousX = x            <span class="c">-- no blend across a jump</span>
+end
+
+function love.update(dt)
+  accumulator = accumulator + math.min(dt, MAX_FRAME)
+  while accumulator &gt;= STEP do
+    physicsStep(box, STEP)
+    accumulator = accumulator - STEP
+  end
+end
+
+function love.draw()
+<span class="k">  local alpha = accumulator / STEP
+  local drawX = box.previousX + (box.x - box.previousX) * alpha</span>
+  local width = love.graphics.getWidth()
+  love.graphics.rectangle("fill", drawX % width, 100, 26, 26)
+end</code></pre>
+<pre data-lang="GDScript"><code><span class="c"># Godot 4.3 and later can do this for you: turn on</span>
+<span class="c"># Project Settings &gt; Physics &gt; Common &gt; Physics Interpolation.</span>
+<span class="c"># Call reset_physics_interpolation() on a node after teleporting it.</span>
+
+<span class="c"># By hand, with the setting off:</span>
+const SPEED := 240.0
+var previous_x := 0.0
+var current_x := 0.0
+
+func _physics_process(delta: float) -&gt; void:
+    previous_x = current_x
+    current_x += SPEED * delta
+
+func _process(_delta: float) -&gt; void:
+<span class="k">    var alpha := Engine.get_physics_interpolation_fraction()</span>
+    $Sprite2D.position.x = lerpf(previous_x, current_x, alpha)</code></pre>
+<pre data-lang="C# (Unity)"><code><span class="c">// For a Rigidbody2D, one setting does it (also in the Inspector):</span>
+body.interpolation = RigidbodyInterpolation2D.Interpolate;
+
+<span class="c">// By hand, for your own fixed-step object:</span>
+float previousX, currentX;
+
+void FixedUpdate()
+{
+    previousX = currentX;
+    currentX += speed * Time.fixedDeltaTime;
+}
+
+void Update()
+{
+<span class="k">    float alpha = (Time.time - Time.fixedTime) / Time.fixedDeltaTime;</span>
+    sprite.position = new Vector3(Mathf.Lerp(previousX, currentX, alpha), y, 0f);
+}</code></pre>
+  </div>
+  <p>Godot hands you alpha directly as <code>Engine.get_physics_interpolation_fraction()</code>. In Unity, <code>Time.fixedTime</code> is the time of the latest fixed step, so the gap to <code>Time.time</code> plays the part of the accumulator.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Saving the previous state once per frame.</strong> It must be saved at the start of every step. If a frame runs two steps and you saved only before the first, the blend spans two steps and the box jumps ahead.</li>
+    <li><strong>Blending across a teleport.</strong> A respawn or a portal moves the body far in one step, and the blend draws it sweeping across the level for one frame. Set previous and current to the new position together, as <code>teleport</code> does above.</li>
+    <li><strong>Blending angles the long way round.</strong> Going from 350 degrees to 10 degrees, a plain blend spins the sprite backwards through 180. Blend the shortest difference instead:
+<pre><code>local function lerpAngle(a, b, t)
+  local d = (b - a + math.pi) % (2 * math.pi) - math.pi
+  return a + d * t
+end</code></pre></li>
+    <li><strong>Camera follows the raw position.</strong> If the player is drawn blended but the camera tracks the unblended current state, the player jitters against the camera. Point the camera at the blended position too.</li>
+    <li><strong>Reading the blend in gameplay.</strong> Hit tests and rules use the current physics state. The blended value is for drawing only.</li>
+    <li><strong>Extrapolation instead.</strong> Guessing ahead with <code>current + velocity * alpha * STEP</code> has no delay, but it guesses wrong at every collision: the box is drawn inside a wall for a frame, then snaps back. Interpolation only ever shows states that really happened.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Unity's Rigidbody and Rigidbody2D components have an Interpolate option for exactly this, plus an Extrapolate option that predicts ahead. Godot 4.3 and later have a physics interpolation setting in the project settings. In both engines it exists because physics runs at a fixed rate (50 per second by default in Unity, 60 in Godot) while monitors run at 60, 120, 144 Hz or more.</p>
+  <p>The technique is the final part of Glenn Fiedler's widely read article on fixed timesteps, and it is the standard way to pair a fixed step with an uncapped or high frame rate.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <p>Take a project with a fixed step and set the step to 1/20 of a second on purpose, so the stutter is obvious. Move a sprite at a constant speed and watch it.</p>
+  <p>Add a <code>previousX</code> and <code>previousY</code> saved at the start of every step and draw the blend. You are done when the sprite glides smoothly at 20 steps per second, and a teleport key moves it instantly without a sweep across the screen.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A fixed step stutters on screen when frames run zero or two steps, because some frames repeat or skip motion.</li>
+    <li><code>alpha = accumulator / STEP</code> says how far real time is past the latest step.</li>
+    <li>Draw <code>previous + (current - previous) * alpha</code>. The motion becomes even at any pair of rates.</li>
+    <li>The cost is a delay of up to one physics step, which almost every game accepts.</li>
+    <li>Blend only what you draw, reset the blend on teleports, and let the camera follow the blended position.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next comes determinism: what makes a fixed-step simulation repeat exactly from the same inputs, so that replays work, and what quietly breaks it.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>Glenn Fiedler, <cite>Fix Your Timestep!</cite> (2004). The section on the final touch describes blending the previous and current state with the leftover accumulator time.</li>
+    <li>Robert Nystrom, <cite>Game Programming Patterns</cite>, chapter "Game Loop". Discusses rendering between updates and the leftover time.</li>
+    <li>Godot Engine documentation, <cite>Physics Interpolation</cite>. How the built-in option works and when to reset it.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var SPEED = 240;        // pixels per second
+  var MAX_FRAME = 0.25;   // cap on simulated time per frame
+  var BOX = 26;
+  var HISTORY = 40;       // frames shown in the bar strips
+  var SLOW = 0.25;        // slow motion factor
+
+  var ui = DemoKit.controls('[data-demo="interp"]');
+  var physicsRate = ui.slider({ label: 'Physics rate', min: 10, max: 120, step: 1, value: 30, unit: ' per second' });
+  var displayRate = ui.slider({ label: 'Display rate', min: 20, max: 60, step: 1, value: 60, unit: ' per second' });
+  var slow = ui.toggle({ label: 'Slow motion (quarter speed)', value: false });
+  var debug = ui.toggle({ label: 'Show physics states', value: false });
+  var info = ui.readout({ label: 'Last frame' });
+  ui.button({ label: 'Reset', onClick: function () { reset(); } });
+
+  var x, previousX, accumulator, alpha, clock, lastRaw, lastBlend, rawMoves, blendMoves, stepsRun;
+
+  function reset() {
+    x = 0;
+    previousX = 0;
+    accumulator = 0;
+    alpha = 0;
+    clock = 0;
+    lastRaw = 0;
+    lastBlend = 0;
+    rawMoves = [];
+    blendMoves = [];
+    stepsRun = 0;
+    info.set('0 steps, alpha 0.00');
+  }
+  reset();
+
+  function physicsStep(dt) {
+    previousX = x;            // remember the state before this step
+    x += SPEED * dt;
+  }
+
+  function push(list, value) {
+    list.push(value);
+    if (list.length > HISTORY) list.shift();
+  }
+
+  // One pretend display frame of length frameTime seconds.
+  function gameFrame(frameTime) {
+    var step = 1 / physicsRate.value;
+    accumulator += Math.min(frameTime, MAX_FRAME);
+    var n = 0;
+    while (accumulator >= step - 1e-9 && n < 100) {
+      physicsStep(step);
+      accumulator -= step;
+      n += 1;
+    }
+    if (accumulator < 0) accumulator = 0;
+    alpha = Math.min(accumulator / step, 1);
+    stepsRun = n;
+
+    var raw = x;
+    var blend = previousX + (x - previousX) * alpha;
+    if (previousX > 0) {      // wait until two physics states exist
+      push(rawMoves, raw - lastRaw);
+      push(blendMoves, blend - lastBlend);
+    }
+    lastRaw = raw;
+    lastBlend = blend;
+    info.set(n + (n === 1 ? ' step' : ' steps') + ', alpha ' + alpha.toFixed(2));
+  }
+
+  function wrap(value, length) {
+    var m = value % length;
+    return m < 0 ? m + length : m;
+  }
+
+  function drawLane(ctx, s, c, top, title, drawnX, moves, maxMove) {
+    var pad = 12;
+    var left = pad;
+    var width = s.width - 2 * pad;
+    var trackTop = top + 24;
+    var ground = trackTop + 40;
+    var span = width + BOX;
+
+    ctx.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.fillStyle = c.ink;
+    ctx.textAlign = 'left';
+    ctx.fillText(title, left, top + 14);
+
+    ctx.strokeStyle = c.ink2;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(left, ground);
+    ctx.lineTo(left + width, ground);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, trackTop - 4, width, ground - trackTop + 4);
+    ctx.clip();
+    var boxTop = ground - BOX - 1;
+    ctx.fillStyle = c.topic;
+    ctx.fillRect(left + wrap(drawnX, span) - BOX, boxTop, BOX, BOX);
+    if (debug.value) {
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = c.ink3;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(left + wrap(previousX, span) - BOX + 0.5, boxTop + 0.5, BOX - 1, BOX - 1);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = c.ink;
+      ctx.strokeRect(left + wrap(x, span) - BOX + 0.5, boxTop + 0.5, BOX - 1, BOX - 1);
+    }
+    ctx.restore();
+
+    // Bars: distance moved on screen in each of the recent drawn frames.
+    var barTop = ground + 8;
+    var barHeight = 32;
+    var base = barTop + barHeight;
+    var barWidth = width / HISTORY;
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(left, base + 0.5);
+    ctx.lineTo(left + width, base + 0.5);
+    ctx.stroke();
+    var offset = HISTORY - moves.length;
+    for (var i = 0; i < moves.length; i++) {
+      var bx = left + (offset + i) * barWidth;
+      var m = moves[i];
+      if (m < 0.01) {
+        ctx.fillStyle = c.bad;
+        ctx.fillRect(bx + 1, base - 4, Math.max(1, barWidth - 2), 4);
+      } else {
+        var h = Math.max(1, barHeight * m / maxMove);
+        ctx.fillStyle = c.ink3;
+        ctx.fillRect(bx + 1, base - h, Math.max(1, barWidth - 2), h);
+      }
+    }
+  }
+
+  DemoKit.canvas('#interp', {
+    height: 290,
+    label: 'Two lanes with a box moving right at the same speed. The top lane draws the latest physics state and moves unevenly. The bottom lane draws a blend of the last two physics states and moves evenly. Bars under each lane show the movement per drawn frame.',
+    update: function (dt) {
+      var factor = slow.value ? SLOW : 1;
+      clock += dt * factor;
+      var frameLength = 1 / displayRate.value;
+      var tolerance = 0.004 * factor;   // absorbs small timing noise from the real screen
+      var guard = 0;
+      while (clock >= frameLength - tolerance && guard < 20) {
+        clock -= frameLength;
+        gameFrame(frameLength);
+        guard += 1;
+      }
+      if (guard === 20) clock = 0;
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var maxMove = 1;
+      var i;
+      for (i = 0; i < rawMoves.length; i++) maxMove = Math.max(maxMove, rawMoves[i]);
+      for (i = 0; i < blendMoves.length; i++) maxMove = Math.max(maxMove, blendMoves[i]);
+
+      var blend = previousX + (x - previousX) * alpha;
+      drawLane(ctx, s, c, 6, 'Draw the latest state', x, rawMoves, maxMove);
+      drawLane(ctx, s, c, 126, 'Blend the last two states', blend, blendMoves, maxMove);
+    }
+  });
+})();
+</script>
+</body>
+</html>

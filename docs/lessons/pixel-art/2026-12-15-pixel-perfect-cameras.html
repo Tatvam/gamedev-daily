@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel-perfect cameras: snap to whole pixels · Game Dev Daily</title>
+<meta name="description" content="Why a camera that scrolls by fractions of a pixel makes pixel art shimmer, and how keeping the exact position but drawing at a rounded one fixes it.">
+<meta name="gdd:topic" content="pixel-art">
+<meta name="gdd:date" content="2026-12-15">
+<meta name="gdd:level" content="beginner">
+<meta name="gdd:engine" content="agnostic">
+<meta name="gdd:minutes" content="10">
+<link rel="stylesheet" href="../../assets/site.css">
+<script src="../../assets/site.js"></script>
+<script src="../../assets/demo-kit.js"></script>
+</head>
+<body class="lesson" data-topic="pixel-art">
+<main>
+<article>
+
+<header class="lesson-head">
+  <h1>Pixel-perfect cameras: snap to whole pixels</h1>
+  <p class="lede">Why a camera that scrolls by fractions of a pixel makes pixel art shimmer, and how keeping the exact position but drawing at a rounded one fixes it.</p>
+</header>
+
+<section data-section="hook">
+  <p>The level looks sharp in a screenshot. Then the camera starts to drift slowly to the right, and the brick edges pulse soft and hard, the fence posts flicker, and the whole screen seems to crawl. Nothing is wrong with the art. The camera is standing between two pixels.</p>
+</section>
+
+<section data-section="concept">
+  <h2>A screen pixel can only show one art pixel</h2>
+  <p>In the <a href="2026-10-17-integer-scaling-uneven-pixels.html">integer scaling lesson</a> you made every art pixel the same size on screen. That only holds while the art pixels line up with the screen's grid. The camera decides whether they do.</p>
+  <p>The <dfn>camera position</dfn> is the world coordinate shown at the left edge of the view. Movement code updates it every frame, usually by adding <code>speed * dt</code>, so it almost always has a fraction: 12.35, 12.45, 12.55. A camera at 12.5 asks each screen pixel to show half of one art pixel and half of the next. A pixel cannot do that, so the renderer has to make a choice, and both of its choices look bad in motion.</p>
+
+  <figure class="diagram">
+    <svg viewBox="0 0 640 272" role="img" aria-label="A row of ten world art pixels in two colours. Below it, a five pixel view placed at camera 3.0 lines up with the art and stays sharp. A view at camera 3.5 sits half a pixel off, so three of its pixels become blended in-between colours. A view at camera 3.5 drawn at 4 lines up again and stays sharp.">
+      <text class="d-label" x="12" y="45">World art pixels</text>
+      <rect class="d-fill" x="160" y="20" width="36" height="36"/>
+      <rect class="d-fill" x="200" y="20" width="36" height="36"/>
+      <rect class="d-accent-fill" x="240" y="20" width="36" height="36"/>
+      <rect class="d-accent-fill" x="280" y="20" width="36" height="36"/>
+      <rect class="d-fill" x="320" y="20" width="36" height="36"/>
+      <rect class="d-accent-fill" x="360" y="20" width="36" height="36"/>
+      <rect class="d-accent-fill" x="400" y="20" width="36" height="36"/>
+      <rect class="d-accent-fill" x="440" y="20" width="36" height="36"/>
+      <rect class="d-fill" x="480" y="20" width="36" height="36"/>
+      <rect class="d-fill" x="520" y="20" width="36" height="36"/>
+      <g text-anchor="middle">
+        <text class="d-muted" x="178" y="74">0</text>
+        <text class="d-muted" x="298" y="74">3</text>
+        <text class="d-muted" x="338" y="74">4</text>
+        <text class="d-muted" x="538" y="74">9</text>
+      </g>
+
+      <text class="d-text" x="12" y="117">Camera 3.0</text>
+      <rect class="d-accent-fill" x="280" y="92" width="36" height="36"/>
+      <rect class="d-fill" x="320" y="92" width="36" height="36"/>
+      <rect class="d-accent-fill" x="360" y="92" width="36" height="36"/>
+      <rect class="d-accent-fill" x="400" y="92" width="36" height="36"/>
+      <rect class="d-accent-fill" x="440" y="92" width="36" height="36"/>
+      <text class="d-muted" x="490" y="117">sharp</text>
+
+      <text class="d-text" x="12" y="177">Camera 3.5,</text>
+      <text class="d-text" x="12" y="193">blended</text>
+      <rect class="d-accent-soft" x="300" y="160" width="36" height="36"/>
+      <rect class="d-accent-soft" x="340" y="160" width="36" height="36"/>
+      <rect class="d-accent-fill" x="380" y="160" width="36" height="36"/>
+      <rect class="d-accent-fill" x="420" y="160" width="36" height="36"/>
+      <rect class="d-accent-soft" x="460" y="160" width="36" height="36"/>
+      <text class="d-muted" x="510" y="185">soft edges</text>
+      <path class="d-dash" d="M300 140 V156"/>
+
+      <text class="d-text" x="12" y="245">Camera 3.5,</text>
+      <text class="d-text" x="12" y="261">drawn at 4</text>
+      <rect class="d-fill" x="320" y="228" width="36" height="36"/>
+      <rect class="d-accent-fill" x="360" y="228" width="36" height="36"/>
+      <rect class="d-accent-fill" x="400" y="228" width="36" height="36"/>
+      <rect class="d-accent-fill" x="440" y="228" width="36" height="36"/>
+      <rect class="d-fill" x="480" y="228" width="36" height="36"/>
+      <text class="d-muted" x="530" y="253">sharp</text>
+    </svg>
+    <figcaption>A five pixel view over the same world. At 3.0 every view pixel covers exactly one art pixel. At 3.5 each one straddles two, and wherever the two colours differ the renderer blends them. Rounding the drawn position to 4 lines the grids up again.</figcaption>
+  </figure>
+
+  <h3>Choice one: blend</h3>
+  <p>With <dfn>linear filtering</dfn>, the renderer mixes the two art pixels by how much of each the screen pixel covers. At 12.5 every edge in the picture becomes a half-and-half colour. At 13.0 the edges are crisp again. A slowly moving camera cycles through this every pixel it travels, so the edges pulse several times a second. That pulsing is the <dfn>shimmer</dfn>.</p>
+
+  <h3>Choice two: round, separately for everything</h3>
+  <p>With nearest neighbour filtering nothing blurs, because each object is rounded to the screen grid when it is drawn. The trouble is that each object is rounded on its own. The player moves by a fraction of its own every frame, the tiles carry the camera's fraction, and the two cross the halfway point at different moments. So the player wobbles one pixel against the floor it stands on. When a position lands almost exactly on a half pixel, tiny floating point errors can also make a column inside a sprite double up or vanish for a frame.</p>
+
+  <h2>The fix: keep the fraction, draw the whole number</h2>
+  <p>The camera needs its fraction. A camera moving at 6 pixels per second travels a tenth of a pixel per frame at 60 frames per second. Round the stored position and it never gets anywhere. So the usual rule splits the camera into two numbers:</p>
+  <ul>
+    <li>The <strong>exact position</strong> lives in your game logic and is never rounded.</li>
+    <li>The <strong>drawn position</strong> is the exact one rounded to a whole art pixel, worked out once per frame just before drawing. Everything on screen is drawn relative to it.</li>
+  </ul>
+<pre><code>local drawX = math.floor(camX + 0.5)   -- round half up, once per frame</code></pre>
+  <p>Since <code>drawX</code> is a whole number, subtracting it from a tile's whole number position gives a whole number. Round the player's own position the same way and it lands on the same grid as the tiles, so the two can no longer disagree.</p>
+  <p>The word <dfn>art pixel</dfn> matters here. The snap must happen at the game's real resolution, before the picture is scaled up. Rounding to screen pixels at 5x zoom still leaves the world sliding in fifths of an art pixel, out of step with every sprite that moves in whole ones.</p>
+
+  <div class="callout">
+    <p class="callout-title">A convention, not a law</p>
+    <p>Some pixel art games deliberately scroll in screen pixels for smoother motion on a big display. That is a valid style. The price is that the scrolling layer moves on a finer grid than the sprites on top of it, so their pixels no longer line up. Whichever you pick, apply it to everything.</p>
+  </div>
+</section>
+
+<section data-section="demo">
+  <h2>Try it</h2>
+  <p>Both panels show the same 64 by 40 pixel view of the same world with the same camera. The left one draws at the exact camera position and blends, as linear filtering does. The right one draws at the rounded position. Under each panel is a real-size 1x copy.</p>
+  <ul>
+    <li>Leave the speed at 6 and watch the brick mortar and fence posts on the left pulse. The right side stays crisp.</li>
+    <li>Set the speed to 0 and press <em>Nudge 0.25 px</em> (or the right arrow key with the canvas focused) a few times. The right panel only moves on every fourth press, while the left grows softer and sharper again in between.</li>
+    <li>Set the speed to 45 and read the <em>Snapped steps</em> line. The camera moves 1, 1, 1, 0 pixels per frame. That uneven rhythm is the cost of snapping.</li>
+  </ul>
+
+  <figure class="demo wide" data-demo="pixel-camera">
+    <canvas id="pixel-camera"></canvas>
+    <figcaption>The game runs 60 steps per second whatever your screen's refresh rate. The panel titles show the position each camera is drawn at.</figcaption>
+  </figure>
+</section>
+
+<section data-section="code">
+  <h2>The code</h2>
+  <p>This LÖVE program renders the world into a canvas at the game's real resolution of 64 by 40, then scales it up 5 times. The camera moves at 6 pixels per second, like the demo's default. The highlighted lines are the whole fix: the fraction is kept in <code>camX</code> and thrown away only for drawing.</p>
+
+  <div class="code-tabs">
+<pre data-lang="Lua"><code>local VIEW_W, VIEW_H = 64, 40  <span class="c">-- the game's real resolution, in art pixels</span>
+local ZOOM = 5                 <span class="c">-- a whole number: every art pixel is 5 by 5 on screen</span>
+local SPEED = 6                <span class="c">-- camera speed, art pixels per second</span>
+local camX = 0                 <span class="c">-- exact camera position, keeps its fraction</span>
+local view
+
+function love.load()
+  love.graphics.setDefaultFilter("nearest", "nearest")
+  view = love.graphics.newCanvas(VIEW_W, VIEW_H)
+  love.window.setMode(VIEW_W * ZOOM, VIEW_H * ZOOM)
+end
+
+function love.update(dt)
+<span class="k">  camX = camX + SPEED * dt     -- the fraction is stored, never thrown away</span>
+  if camX &gt;= 64 then camX = camX - 64 end  <span class="c">-- this world repeats every 64 pixels</span>
+end
+
+local function drawWorld()
+  love.graphics.setColor(0.60, 0.84, 0.94)           <span class="c">-- sky</span>
+  love.graphics.rectangle("fill", 0, 0, 136, VIEW_H)
+  love.graphics.setColor(0.85, 0.63, 0.40)           <span class="c">-- blocks with 1 pixel gaps</span>
+  for i = 0, 16 do
+    love.graphics.rectangle("fill", i * 8, 16, 7, 7)
+  end
+  love.graphics.setColor(0.49, 0.76, 0.32)           <span class="c">-- ground</span>
+  love.graphics.rectangle("fill", 0, 32, 136, 8)
+end
+
+function love.draw()
+<span class="k">  local drawX = math.floor(camX + 0.5)  -- snap once, to a whole art pixel</span>
+  love.graphics.setCanvas(view)
+  love.graphics.clear(0, 0, 0, 1)
+  love.graphics.push()
+<span class="k">  love.graphics.translate(-drawX, 0)</span>
+  drawWorld()
+  <span class="c">-- draw sprites here at math.floor(x + 0.5), inside the same translate</span>
+  love.graphics.pop()
+  love.graphics.setCanvas()
+  love.graphics.setColor(1, 1, 1)
+  love.graphics.draw(view, 0, 0, 0, ZOOM, ZOOM)
+end</code></pre>
+  </div>
+  <p>To see the left panel's shimmer in LÖVE, change the filter to <code>"linear"</code> and translate by <code>-camX</code> instead of <code>-drawX</code>. Godot and Unity have built-in settings for the same job, listed under <em>In real games</em> below.</p>
+</section>
+
+<section data-section="pitfalls">
+  <h2>Pitfalls</h2>
+  <ul>
+    <li><strong>Rounding the stored position.</strong> <code>camX = math.floor(camX + 0.5)</code> in the update looks tidy, but at slow speeds each frame adds less than half a pixel, rounds straight back, and the camera never moves. Round a copy, never the original.</li>
+    <li><strong>Snapping in screen pixels.</strong> If you round after scaling up, the world still slides in fractions of an art pixel. Snap at the game's own resolution, or render into a small canvas as in the code.</li>
+    <li><strong>Rounding things in different ways.</strong> <code>math.floor</code> for the camera and <code>math.ceil</code> for the player brings the wobble back. Use one rounding function for every drawn position.</li>
+    <li><strong>Uneven steps at awkward speeds.</strong> At 45 pixels per second and 60 frames per second the snapped camera moves 1, 1, 1, 0. For long automatic scrolls, speeds that are whole pixels per frame, such as 60 or 120 pixels per second at 60 frames per second, move evenly. For a camera that follows the player, a slight unevenness is usually accepted.</li>
+    <li><strong>Smooth follow cameras.</strong> A camera that eases towards the player keeps producing fractions as it slows down. That is fine, as long as you snap the result and not the target.</li>
+  </ul>
+</section>
+
+<section data-section="in-the-wild">
+  <h2>In real games</h2>
+  <p>Snapping is common enough that the big engines ship settings for it. Godot 4 has project settings that snap 2D transforms and 2D vertices to the pixel grid, and its window stretch options can render the game at a small base resolution and scale it up by whole numbers. Unity's 2D Pixel Perfect package provides a Pixel Perfect Camera component that can snap sprites to the pixel grid and render to a low resolution texture before upscaling.</p>
+  <p>On older consoles the question rarely came up, because the hardware scroll registers took whole pixel values. Many games still tracked object positions more finely than a pixel internally, which is the same split between an exact and a drawn position.</p>
+</section>
+
+<section data-section="exercise">
+  <h2>Your turn (15 minutes)</h2>
+  <ol>
+    <li>Make your camera scroll slowly, about 5 art pixels per second, over a level with strong vertical edges.</li>
+    <li>Watch it with your current setup. Note whether the edges pulse, blur, or wobble against the player.</li>
+    <li>Add a separate <code>drawX</code> and <code>drawY</code>, rounded once per frame, and draw the world and every sprite relative to them.</li>
+  </ol>
+  <p>You are done when a slow scroll shows only crisp, same-sized pixels at 1x and at your normal zoom, and the player never shifts against the floor while standing still.</p>
+</section>
+
+<section data-section="takeaways">
+  <h2>Takeaways</h2>
+  <ul>
+    <li>A camera at a fractional position forces each screen pixel to show part of two art pixels, which blends (shimmer) or rounds unevenly (wobble).</li>
+    <li>Keep the exact camera position in your logic, and draw from a copy rounded to a whole art pixel.</li>
+    <li>Snap at the game's real resolution, then scale up by a whole number.</li>
+    <li>Round every drawn position with the same function so the world and the sprites share one grid.</li>
+  </ul>
+</section>
+
+<section data-section="next">
+  <h2>Next</h2>
+  <p>Next we give the camera depth with parallax scrolling, where layers move at different speeds, and each layer needs its own snapped position.</p>
+</section>
+
+<section data-section="sources">
+  <h2>Further reading</h2>
+  <ul>
+    <li>LÖVE wiki, <cite>love.graphics.setDefaultFilter</cite>, <cite>love.graphics.newCanvas</cite> and <cite>love.graphics.translate</cite>.</li>
+    <li>Godot documentation, <cite>Multiple resolutions</cite>, the sections on stretch mode and integer scaling, and the 2D snap project settings.</li>
+    <li>Unity documentation, <cite>2D Pixel Perfect</cite> package manual, the Pixel Perfect Camera component.</li>
+    <li>Game Dev Daily, <cite><a href="2026-10-17-integer-scaling-uneven-pixels.html">Integer scaling and uneven pixels</a></cite> and <cite><a href="2026-10-17-nearest-neighbour-scaling.html">Nearest neighbour scaling</a></cite>.</li>
+  </ul>
+</section>
+
+</article>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------------ world (256 x 40 art pixels)
+  var WW = 256, WH = 40;          // world size; it wraps around horizontally
+  var VW = 64, VH = 40;           // the view: the game's real resolution
+  var STEP = 1 / 60;              // the game runs 60 steps per second
+
+  var PAL = [
+    [154, 215, 240],  // 0 sky
+    [238, 248, 251],  // 1 cloud
+    [104, 156, 132],  // 2 hill
+    [78, 122, 108],   // 3 hill edge
+    [124, 194, 81],   // 4 grass
+    [78, 154, 58],    // 5 grass dark
+    [154, 106, 67],   // 6 dirt
+    [107, 68, 48],    // 7 dirt dark, fence
+    [42, 31, 46],     // 8 outline
+    [217, 160, 102],  // 9 brick
+    [110, 58, 34],    // 10 mortar
+    [255, 216, 74],   // 11 coin
+    [201, 138, 27]    // 12 coin shade
+  ];
+  var PAL_CSS = PAL.map(function (c) { return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; });
+
+  var world = new Uint8Array(WW * WH);
+  (function build() {
+    var rnd = DemoKit.rng(23);
+    var clouds = [[30, 7, 9, 3], [98, 5, 7, 2], [150, 9, 10, 3], [215, 6, 8, 2]];
+    var blocks = [5, 6, 7, 14, 22, 23];
+    var coins = [10, 11, 18, 27];
+    var x, y, i;
+    for (x = 0; x < WW; x++) {
+      var hill = 22 + Math.round(3 * Math.sin(x / 13) + 2 * Math.sin(x / 5.3));
+      for (y = 0; y < WH; y++) {
+        var v = 0;
+        for (i = 0; i < clouds.length; i++) {
+          var cl = clouds[i];
+          var dx = (x - cl[0]) / cl[2], dy = (y - cl[1]) / cl[3];
+          if (dx * dx + dy * dy <= 1) v = 1;
+        }
+        if (y >= hill && y < 32) v = y === hill ? 3 : 2;
+        if (x % 16 === 3 && y >= 26 && y < 32) v = 7;       // fence posts
+        if (y === 28) v = 7;                                // fence rail
+        if (y === 32) v = 4;
+        if (y === 33) v = rnd() < 0.4 ? 5 : 4;
+        if (y >= 34) v = rnd() < 0.12 ? 7 : 6;
+        world[y * WW + x] = v;
+      }
+    }
+    // Brick blocks, 8 x 8, at tile columns in blocks, rows 16 to 23.
+    for (i = 0; i < blocks.length; i++) {
+      for (y = 0; y < 8; y++) {
+        for (x = 0; x < 8; x++) {
+          var shift = (Math.floor(y / 4) % 2) * 4;
+          var mortar = y % 4 === 3 || (x + shift) % 8 === 7;
+          world[(16 + y) * WW + blocks[i] * 8 + x] = mortar ? 10 : 9;
+        }
+      }
+    }
+    // Coins, 4 x 6.
+    var COIN = ['.yy.', 'yYcy', 'yYcy', 'yYcy', 'yYcy', '.yy.'];
+    for (i = 0; i < coins.length; i++) {
+      for (y = 0; y < 6; y++) {
+        for (x = 0; x < 4; x++) {
+          var ch = COIN[y].charAt(x);
+          if (ch === '.') continue;
+          world[(18 + y) * WW + coins[i] * 8 + 2 + x] = ch === 'c' ? 12 : 11;
+        }
+      }
+    }
+  })();
+
+  function texel(x, y) {
+    return world[y * WW + (((x % WW) + WW) % WW)];
+  }
+
+  // ------------------------------------------------------------------ camera
+  var camX = 0;                     // exact position, keeps its fraction
+  var clock = 0;
+  var history = [];
+
+  function snapped(x) { return ((Math.floor(x + 0.5) % WW) + WW) % WW; }   // math.floor(camX + 0.5)
+
+  function moveCamera(by) {
+    var before = snapped(camX);
+    camX += by;
+    if (camX >= WW) camX -= WW;
+    if (camX < 0) camX += WW;
+    var after = snapped(camX);
+    var d = after - before;
+    if (d > WW / 2) d -= WW;
+    if (d < -WW / 2) d += WW;
+    history.push(d);
+    if (history.length > 12) history.shift();
+  }
+
+  // Build the two views as arrays of CSS colours, VW * VH each.
+  var smoothView = new Array(VW * VH);
+  var snapView = new Array(VW * VH);
+  function buildViews() {
+    var drawX = snapped(camX);
+    var base = Math.floor(camX);
+    var f = camX - base;            // the fraction the smooth camera has to deal with
+    for (var x = 0; x < VW; x++) {
+      for (var y = 0; y < VH; y++) {
+        var i = y * VW + x;
+        snapView[i] = PAL_CSS[texel(x + drawX, y)];
+        var a = texel(x + base, y), b = texel(x + base + 1, y);
+        if (a === b || f < 0.002) {
+          smoothView[i] = PAL_CSS[a];
+        } else {
+          var ca = PAL[a], cb = PAL[b];
+          smoothView[i] = 'rgb(' + Math.round(ca[0] + (cb[0] - ca[0]) * f) + ',' +
+            Math.round(ca[1] + (cb[1] - ca[1]) * f) + ',' + Math.round(ca[2] + (cb[2] - ca[2]) * f) + ')';
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ controls
+  var handle = null;
+  var ui = DemoKit.controls('[data-demo="pixel-camera"]');
+  var speed = ui.slider({ label: 'Camera speed', min: 0, max: 60, step: 1, value: 6, unit: ' art px/s' });
+  ui.button({ label: 'Nudge 0.25 px', onClick: function () { moveCamera(0.25); if (handle) handle.redraw(); } });
+  ui.button({ label: 'Reset', onClick: function () { camX = 0; history = []; if (handle) handle.redraw(); } });
+  var posOut = ui.readout({ label: 'Camera x' });
+  var stepOut = ui.readout({ label: 'Snapped steps, last 12 frames' });
+  var lastPos = '', lastSteps = '';
+
+  // ------------------------------------------------------------------ layout
+  var PAD = 12, GAP = 16, TITLE = 22;
+  function geometry(w) {
+    var side = w >= 2 * VW * 3 + 2 * PAD + GAP;
+    var z = side
+      ? DemoKit.clamp(Math.floor((w - 2 * PAD - GAP) / (2 * VW)), 2, 6)
+      : DemoKit.clamp(Math.floor((w - 2 * PAD) / VW), 2, 6);
+    var block = TITLE + VH * z + 10 + VH + 8;
+    var height = side ? PAD + block + 36 : PAD + 2 * block + 16 + 36;
+    return { side: side, z: z, block: block, height: height };
+  }
+
+  function paint(ctx, view, ox, oy, z) {
+    for (var y = 0; y < VH; y++) {
+      for (var x = 0; x < VW; x++) {
+        ctx.fillStyle = view[y * VW + x];
+        ctx.fillRect(ox + x * z, oy + y * z, z, z);
+      }
+    }
+  }
+
+  var FONT = '12px system-ui, -apple-system, "Segoe UI", sans-serif';
+  var BOLD = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  function drawPanel(ctx, c, view, ox, oy, z, title) {
+    ctx.font = BOLD;
+    ctx.fillStyle = c.ink;
+    ctx.textAlign = 'left';
+    ctx.fillText(title, ox, oy + 14);
+    var vy = oy + TITLE;
+    paint(ctx, view, ox, vy, z);
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox - 0.5, vy - 0.5, VW * z + 1, VH * z + 1);
+    var py = vy + VH * z + 10;
+    paint(ctx, view, ox, py, 1);
+    ctx.font = FONT;
+    ctx.fillStyle = c.ink2;
+    ctx.fillText('1x, real size', ox + VW + 10, py + VH / 2 + 4);
+  }
+
+  var opts = {
+    keys: true,
+    label: 'Two views of the same scrolling pixel world. The left view draws the camera at its exact fractional position and blends neighbouring pixels, so edges pulse soft and sharp. The right view draws at the rounded position and stays crisp. Each has a real-size copy below it.',
+    onKey: function (key, isDown) {
+      if (!isDown) return;
+      if (key === 'arrowright') moveCamera(0.25);
+      else if (key === 'arrowleft') moveCamera(-0.25);
+      else return;
+      if (handle) handle.redraw();
+    },
+    update: function (dt) {
+      clock += dt;
+      var guard = 0;
+      while (clock >= STEP && guard < 10) {
+        clock -= STEP;
+        if (speed.value > 0) moveCamera(speed.value * STEP);
+        guard += 1;
+      }
+      if (guard === 10) clock = 0;
+    },
+    draw: function (ctx, s) {
+      var c = s.colors;
+      var G = geometry(s.width);
+      ctx.imageSmoothingEnabled = false;
+      ctx.textBaseline = 'alphabetic';
+      buildViews();
+
+      var drawX = snapped(camX);
+      var leftX = PAD, leftY = PAD;
+      var rightX = G.side ? PAD + VW * G.z + GAP : PAD;
+      var rightY = G.side ? PAD : PAD + G.block + 16;
+      drawPanel(ctx, c, smoothView, leftX, leftY, G.z, 'Smooth camera: drawn at ' + camX.toFixed(2));
+      drawPanel(ctx, c, snapView, rightX, rightY, G.z, 'Snapped camera: drawn at ' + drawX);
+
+      var pos = camX.toFixed(2) + ' exact, ' + drawX + ' drawn';
+      if (pos !== lastPos) { posOut.set(pos); lastPos = pos; }
+      var steps = history.length ? history.join(' ') : 'none yet';
+      if (steps !== lastSteps) { stepOut.set(steps); lastSteps = steps; }
+    }
+  };
+
+  // The layout depends on the width only; DemoKit reads the height when the width changes.
+  Object.defineProperty(opts, 'height', {
+    get: function () {
+      var cv = document.getElementById('pixel-camera');
+      var w = cv && cv.parentElement ? cv.parentElement.clientWidth : 640;
+      return geometry(Math.max(1, w)).height;
+    }
+  });
+
+  handle = DemoKit.canvas('#pixel-camera', opts);
+})();
+</script>
+</body>
+</html>
